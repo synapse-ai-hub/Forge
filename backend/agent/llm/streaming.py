@@ -408,21 +408,27 @@ class StreamingMixin:
                     # chunks: each one is a new call, never a fragment.
                     if chunk.message and chunk.message.tool_calls:
                         for tc in chunk.message.tool_calls:
-                            idx = len(accumulated_tool_calls)
-                            accumulated_tool_calls[idx] = {"id": "", "name": "", "arguments": ""}
-                            # Ollama ToolCall may not have 'id' attribute
-                            tc_id = getattr(tc, 'id', None)
-                            if tc_id:
-                                accumulated_tool_calls[idx]["id"] = tc_id
-                            if tc.function:
-                                if tc.function.name:
-                                    accumulated_tool_calls[idx]["name"] = tc.function.name
-                                if tc.function.arguments:
-                                    # Ollama may send arguments as dict or string
-                                    args = tc.function.arguments
-                                    if isinstance(args, dict):
-                                        args = json.dumps(args, ensure_ascii=False)
-                                    accumulated_tool_calls[idx]["arguments"] += args
+                            tc_name = tc.function.name if (tc.function and tc.function.name) else ""
+                            tc_args = tc.function.arguments if (tc.function and tc.function.arguments) else {}
+                            if isinstance(tc_args, dict):
+                                tc_args_str = json.dumps(tc_args, ensure_ascii=False)
+                            else:
+                                tc_args_str = str(tc_args)
+                            
+                            existing_idx = None
+                            for idx, existing in accumulated_tool_calls.items():
+                                if existing["name"] == tc_name and existing["arguments"] == tc_args_str:
+                                    existing_idx = idx
+                                    break
+                            
+                            if existing_idx is None:
+                                idx = len(accumulated_tool_calls)
+                                tc_id = getattr(tc, 'id', None) or ""
+                                accumulated_tool_calls[idx] = {
+                                    "id": tc_id,
+                                    "name": tc_name,
+                                    "arguments": tc_args_str,
+                                }
             except Exception as _ex:
                 err = str(_ex)
                 if "does not support thinking" in err:
@@ -464,19 +470,27 @@ class StreamingMixin:
                                     yield {'type': 'chunk', 'content': clean_text}
                         if chunk.message and chunk.message.tool_calls:
                             for tc in chunk.message.tool_calls:
-                                idx = len(accumulated_tool_calls)
-                                accumulated_tool_calls[idx] = {"id": "", "name": "", "arguments": ""}
-                                tc_id = getattr(tc, 'id', None)
-                                if tc_id:
-                                    accumulated_tool_calls[idx]["id"] = tc_id
-                                if tc.function:
-                                    if tc.function.name:
-                                        accumulated_tool_calls[idx]["name"] = tc.function.name
-                                    if tc.function.arguments:
-                                        args = tc.function.arguments
-                                        if isinstance(args, dict):
-                                            args = json.dumps(args, ensure_ascii=False)
-                                        accumulated_tool_calls[idx]["arguments"] += args
+                                tc_name = tc.function.name if (tc.function and tc.function.name) else ""
+                                tc_args = tc.function.arguments if (tc.function and tc.function.arguments) else {}
+                                if isinstance(tc_args, dict):
+                                    tc_args_str = json.dumps(tc_args, ensure_ascii=False)
+                                else:
+                                    tc_args_str = str(tc_args)
+                                
+                                existing_idx = None
+                                for idx, existing in accumulated_tool_calls.items():
+                                    if existing["name"] == tc_name and existing["arguments"] == tc_args_str:
+                                        existing_idx = idx
+                                        break
+                                
+                                if existing_idx is None:
+                                    idx = len(accumulated_tool_calls)
+                                    tc_id = getattr(tc, 'id', None) or ""
+                                    accumulated_tool_calls[idx] = {
+                                        "id": tc_id,
+                                        "name": tc_name,
+                                        "arguments": tc_args_str,
+                                    }
                 else:
                     raise
 
