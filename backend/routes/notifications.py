@@ -18,6 +18,7 @@ router = APIRouter(tags=["notifications"])
 
 
 @router.get("/notifications")
+@router.get("/notifications/")
 async def get_notifications() -> JSONResponse:
     """List every notification, newest first.
 
@@ -31,6 +32,7 @@ async def get_notifications() -> JSONResponse:
 
 
 @router.post("/notifications/read")
+@router.post("/notifications/read/")
 async def read_notifications() -> JSONResponse:
     """Mark every notification as read (the user opened the bell).
 
@@ -69,6 +71,7 @@ def _full_output(notification: dict) -> str:
 
 
 @router.get("/notifications/{notification_id}/detail")
+@router.get("/notifications/{notification_id}/detail/")
 async def notification_detail(notification_id: int) -> JSONResponse:
     """Return a notification with its complete output (what the modal shows).
 
@@ -91,6 +94,7 @@ async def notification_detail(notification_id: int) -> JSONResponse:
 
 
 @router.post("/notifications/{notification_id}/review")
+@router.post("/notifications/{notification_id}/review/")
 async def review_notification(notification_id: int) -> JSONResponse:
     """Open a new conversation that already holds the output ("review with the agent").
 
@@ -137,6 +141,7 @@ async def review_notification(notification_id: int) -> JSONResponse:
 
 
 @router.delete("/notifications/{notification_id}")
+@router.delete("/notifications/{notification_id}/")
 async def delete_notification(notification_id: int) -> JSONResponse:
     """Delete one notification.
 
@@ -155,6 +160,7 @@ async def delete_notification(notification_id: int) -> JSONResponse:
 
 
 @router.delete("/notifications")
+@router.delete("/notifications/")
 async def clear_notifications() -> JSONResponse:
     """Delete every notification ("Clear").
 
