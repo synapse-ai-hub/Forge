@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -654,6 +655,7 @@ def _turn_metadata(
     session_id: str,
     session_title: str,
     turn_number: int,
+    attachment_names: list[str] | None = None,
 ) -> dict[str, Any]:
     """Build the metadata dict stored with every indexed turn.
 
@@ -661,13 +663,14 @@ def _turn_metadata(
         session_id: Identifier of the session the turn belongs to.
         session_title: Human-readable title of the session.
         turn_number: Turn number inside the session.
+        attachment_names: Optional names of files attached to the turn.
 
     Returns:
         Metadata dict with ``session_id``, ``session_title``, ``turn_number``,
         ``role``, ``created_at`` (ISO) and ``date`` (human-readable).
     """
     now = datetime.now()
-    return {
+    metadata = {
         "session_id": session_id,
         "session_title": session_title or "",
         "turn_number": int(turn_number),
@@ -675,6 +678,21 @@ def _turn_metadata(
         "created_at": now.isoformat(timespec="seconds"),
         "date": now.strftime("%d/%m/%Y %H:%M"),
     }
+    if attachment_names:
+        metadata["attachment_names"] = json.dumps(attachment_names, ensure_ascii=False)
+    return metadata
+
+
+def _get_turn_attachment_names(session_id: str, turn_number: int) -> list[str]:
+    """Fetch the names of files attached to one conversation turn."""
+    from backend.agent.utils.db import get_connection
+
+    with get_connection() as conn:
+        rows = conn.execute(
+            "SELECT file_name FROM attachments WHERE session_id = ? AND turn_number = ? ORDER BY id",
+            (session_id, turn_number),
+        ).fetchall()
+    return [row["file_name"] for row in rows]
 
 
 def strip_media_data_urls(text: str) -> str:
@@ -762,7 +780,12 @@ def index_media_turn(
 
         session_title = session_manager.get_session_title(session_id)
         document = build_turn_document(user_message, stripped)
-        metadata = _turn_metadata(session_id, session_title, turn_number)
+        metadata = _turn_metadata(
+            session_id,
+            session_title,
+            turn_number,
+            _get_turn_attachment_names(session_id, turn_number),
+        )
         doc_id = f"{session_id}__turn_{turn_number}"
 
         db = get_vector_db()
@@ -885,7 +908,12 @@ def _index_turn_sync(
 
         session_title = session_manager.get_session_title(session_id)
         document = build_turn_document(user_message, assistant_message)
-        metadata = _turn_metadata(session_id, session_title, turn_number)
+        metadata = _turn_metadata(
+            session_id,
+            session_title,
+            turn_number,
+            _get_turn_attachment_names(session_id, turn_number),
+        )
         doc_id = f"{session_id}__turn_{turn_number}"
 
         db = get_vector_db()
