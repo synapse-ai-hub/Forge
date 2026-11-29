@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback } from "react";
-import { Wrench, Puzzle, Brain, Server, Globe, Database, Trash2, RefreshCw, Workflow, Play, Square, Loader2 } from "lucide-react";
+import { Wrench, Puzzle, Brain, Server, Globe, Database, Trash2, RefreshCw, Workflow, Play, Square, Loader2, KeyRound } from "lucide-react";
 import configService, { type SkillInfo, type ToolInfo, type AgentInfo, type McpServerStatus } from "../services/configService";
 import workflowService, { type WorkflowItem } from "../services/workflowService";
+import { CredentialsModal } from "./CredentialsModal";
 
 type AgentTab = "tools" | "skills" | "agents" | "mcp" | "rag" | "workflows";
 
@@ -11,6 +12,7 @@ export function AgentInfoTab() {
   const [mcpLoading, setMcpLoading] = useState(true);
   const [mcpError, setMcpError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [credentialsOpen, setCredentialsOpen] = useState(false);
 
   const loadMcp = useCallback(async () => {
     try {
@@ -71,6 +73,14 @@ export function AgentInfoTab() {
             <span>{item.label}</span>
           </button>
         ))}
+        <button
+          type="button"
+          onClick={() => setCredentialsOpen(true)}
+          className="flex items-center gap-2 border-l-2 border-transparent px-3 py-2.5 text-xs font-medium text-app-text-secondary transition-colors hover:bg-app-bg-tertiary hover:text-app-text"
+        >
+          <KeyRound size={14} />
+          <span>Credenciales</span>
+        </button>
         {/* Refresh button at bottom of nav */}
         <button
           type="button"
@@ -93,6 +103,7 @@ export function AgentInfoTab() {
         {tab === "rag" && <RagPanel onRefresh={refreshAll} />}
         {tab === "workflows" && <WorkflowsPanel />}
       </div>
+      <CredentialsModal open={credentialsOpen} onOpenChange={setCredentialsOpen} />
     </div>
   );
 }
@@ -520,6 +531,7 @@ function WorkflowsPanel() {
   const [starting, setStarting] = useState<string | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, string>>({});
+  const [inputValues, setInputValues] = useState<Record<string, Record<string, string>>>({});
 
   const load = useCallback(async () => {
     try {
@@ -553,16 +565,20 @@ function WorkflowsPanel() {
     return () => window.clearInterval(timer);
   }, [anyRunning, load]);
 
-  const play = async (name: string) => {
-    setStarting(name);
-    setErrors((prev) => ({ ...prev, [name]: "" }));
+  const play = async (item: WorkflowItem) => {
+    const values = inputValues[item.name] || {};
+    if (item.running || (item.inputs || []).some((input) => !(values[input] || "").trim())) {
+      return;
+    }
+    setStarting(item.name);
+    setErrors((prev) => ({ ...prev, [item.name]: "" }));
     try {
-      await workflowService.run(name);
+      await workflowService.run(item.name, values);
       await load();
     } catch (err) {
       setErrors((prev) => ({
         ...prev,
-        [name]: err instanceof Error ? err.message : "No se pudo ejecutar el workflow.",
+        [item.name]: err instanceof Error ? err.message : "No se pudo ejecutar el workflow.",
       }));
     } finally {
       setStarting(null);
@@ -614,6 +630,9 @@ function WorkflowsPanel() {
       {items.map((w) => {
         const last = w.last_run;
         const attempt = w.running && last?.attempt && last.attempt > 1 ? last.attempt : null;
+        const missingInput = (w.inputs || []).some(
+          (input) => !(inputValues[w.name]?.[input] || "").trim(),
+        );
         return (
           <div key={w.name} className="group rounded-lg border border-app-primary-light bg-white px-3 py-2">
             <div className="flex items-start justify-between gap-2">
@@ -621,6 +640,30 @@ function WorkflowsPanel() {
                 <span className="text-sm font-medium text-app-text break-words">{w.name}</span>
                 {w.description && (
                   <p className="text-xs text-app-text-secondary mt-0.5 break-words">{w.description}</p>
+                )}
+                {(w.inputs || []).length > 0 && (
+                  <div className="mt-2 space-y-2">
+                    {w.inputs.map((input) => (
+                      <label key={input} className="block text-xs text-app-text-secondary">
+                        <span className="mb-1 block">{input}</span>
+                        <input
+                          type="text"
+                          required
+                          value={inputValues[w.name]?.[input] || ""}
+                          onChange={(event) => setInputValues((previous) => ({
+                            ...previous,
+                            [w.name]: {
+                              ...(previous[w.name] || {}),
+                              [input]: event.target.value,
+                            },
+                          }))}
+                          disabled={w.running || starting === w.name}
+                          className="w-full rounded border border-app-border px-2 py-1 text-sm text-app-text disabled:opacity-60"
+                          aria-label={`Argumento obligatorio ${input} de ${w.name}`}
+                        />
+                      </label>
+                    ))}
+                  </div>
                 )}
                 {w.running ? (
                   <p className="text-xs text-app-primary mt-0.5 flex items-center gap-1">
@@ -661,8 +704,8 @@ function WorkflowsPanel() {
                   <>
                     <button
                       type="button"
-                      disabled={starting === w.name}
-                      onClick={() => play(w.name)}
+                      disabled={starting === w.name || missingInput}
+                      onClick={() => play(w)}
                       className="action-btn opacity-0 group-hover:opacity-100 transition-all"
                       title="Ejecutar workflow"
                       aria-label={`Ejecutar ${w.name}`}

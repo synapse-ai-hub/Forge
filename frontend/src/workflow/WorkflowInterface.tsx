@@ -3,6 +3,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type ClipboardEvent,
   type KeyboardEvent,
   type ChangeEvent,
   type FormEvent,
@@ -25,6 +26,13 @@ import { CreatorHistory } from "../components/CreatorHistory";
 import { newCreatorId, type CreatorConversation } from
 "../services/creatorHistoryService";
 import { useCreatorVerify, VerifyToastBanner } from "../hooks/useCreatorVerify";
+import { useImageInputSupport } from "../hooks/useImageInputSupport";
+import {
+  getPastedImageFiles,
+  isSupportedImageFile,
+  withOptionalImageAccept,
+} from "../utils/fileAttachments";
+import workflowService from "../services/workflowService";
 
 const API = API_BASE_URL + "/api";
 
@@ -42,7 +50,9 @@ const ALLOWED_FILE_TYPES = [
   "text/xml",
 ];
 const MAX_FILES = 3;
-const MAX_TOTAL_SIZE = 1 * 1024 * 1024;
+const MAX_FILE_SIZE = 10 * 1024 * 1024;
+const MAX_TOTAL_SIZE = 25 * 1024 * 1024;
+const CREATOR_DOCUMENT_ACCEPT = ".md,.txt,.json,.csv,.yaml,.yml,.xml,.pdf,.docx,.doc,.xlsx,.xls";
 
 /** Generate a unique ID with safe fallback when crypto is unavailable. */
 function generateId(): string {
@@ -62,6 +72,11 @@ export function WorkflowInterface() {
   /* Selección efímera de modelo cloud para esta tarea (no se persiste) */
   const [createModel, setCreateModel] = useState<string | null>(null);
   const [createProvider, setCreateProvider] = useState<string | null>(null);
+  const { imageInputSupported, imageSupportError } = useImageInputSupport(
+    createModel,
+    createProvider,
+    true,
+  );
   /* Sin proveedores cloud configurados: la creación queda bloqueada */
   const [noProviders, setNoProviders] = useState(false);
 
@@ -84,6 +99,11 @@ export function WorkflowInterface() {
   const [createdWorkflowName, setCreatedWorkflowName] = useState<string | null>(null);
   const [runMsg, setRunMsg] = useState<string | null>(null);
   const [runLoading, setRunLoading] = useState(false);
+  const [createdWorkflowInputs, setCreatedWorkflowInputs] = useState<string[]>([]);
+  const [createdWorkflowInputValues, setCreatedWorkflowInputValues] = useState<Record<string, string>>({});
+  const [createdWorkflowInputsLoading, setCreatedWorkflowInputsLoading] = useState(false);
+  const [createdWorkflowInputsError, setCreatedWorkflowInputsError] = useState(false);
+  const [createdWorkflowInputsLoaded, setCreatedWorkflowInputsLoaded] = useState(false);
 
   /* ---- refs ---- */
   const messagesContainerRef = useRef<HTMLDivElement>(null);
@@ -99,6 +119,45 @@ export function WorkflowInterface() {
   const wheelUpRef = useRef(false);
   const isProgrammaticScrollRef = useRef(false);
   const programmaticScrollTimeoutRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!createdWorkflowName) {
+      setCreatedWorkflowInputs([]);
+      setCreatedWorkflowInputValues({});
+      setCreatedWorkflowInputsLoading(false);
+      setCreatedWorkflowInputsError(false);
+      setCreatedWorkflowInputsLoaded(false);
+      return;
+    }
+
+    let active = true;
+    setCreatedWorkflowInputsLoading(true);
+    setCreatedWorkflowInputsError(false);
+    setCreatedWorkflowInputsLoaded(false);
+    setCreatedWorkflowInputs([]);
+    setCreatedWorkflowInputValues({});
+    void workflowService.list()
+      .then((items) => {
+        if (!active) return;
+        const workflow = items.find((item) => item.name === createdWorkflowName);
+        if (!workflow) throw new Error("No se encontró el workflow creado en la lista.");
+        setCreatedWorkflowInputs(workflow.inputs || []);
+        setCreatedWorkflowInputsLoaded(true);
+      })
+      .catch((err) => {
+        if (!active) return;
+        setCreatedWorkflowInputsError(true);
+        setRunMsg(
+          "Error cargando los argumentos del workflow: " +
+          (err instanceof Error ? err.message : "Error desconocido"),
+        );
+      })
+      .finally(() => {
+        if (active) setCreatedWorkflowInputsLoading(false);
+      });
+
+    return () => { active = false; };
+  }, [createdWorkflowName]);
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
     if (messagesContainerRef.current) {
@@ -170,15 +229,27 @@ export function WorkflowInterface() {
   }, [input]);
 
   /* ---- file validation (igual que chat principal y skill) ---- */
-  const handleFilesSelected = useCallback(
-    (e: ChangeEvent<HTMLInputElement>) => {
-      const selected = Array.from(e.target.files || []);
+  const addFiles = useCallback(
+    (selected: File[]) => {
       const valid: File[] = [];
       let warning: string | null = null;
       let currentTotalSize = files.reduce((sum, f) => sum + f.size, 0);
       for (const f of selected) {
-        if (!ALLOWED_FILE_TYPES.includes(f.type) && !f.name.match(/\.(csv|xlsx|xls|md|txt|json|xml|yaml|yml|pdf|docx|doc)$/i)) {
-          warning = `Tipo de archivo no soportado: ${f.name}. Permitidos: PDF, DOCX, XLSX, TXT, CSV, JSON, XML.`;
+        const isImage = isSupportedImageFile(f);
+        if (isImage && !imageInputSupported) {
+          warning = `El modelo seleccionado no admite imágenes: ${f.name}.`;
+          continue;
+        }
+        if (
+          !ALLOWED_FILE_TYPES.includes(f.type) &&
+          !f.name.match(/\.(csv|xlsx|xls|md|txt|json|xml|yaml|yml|pdf|docx|doc)$/i) &&
+          !(imageInputSupported && isImage)
+        ) {
+          warning = `Tipo de archivo no soportado: ${f.name}.`;
+          continue;
+        }
+        if (f.size > MAX_FILE_SIZE) {
+          warning = `Archivo demasiado grande: ${f.name} (máx 10 MB).`;
           continue;
         }
         if (valid.length + files.length >= MAX_FILES) {
@@ -194,10 +265,27 @@ export function WorkflowInterface() {
       }
       if (warning) setFileWarning(warning);
       setFiles((prev) => [...prev, ...valid]);
+    },
+    [files, imageInputSupported],
+  );
+
+  const handleFilesSelected = useCallback(
+    (e: ChangeEvent<HTMLInputElement>) => {
+      addFiles(Array.from(e.target.files || []));
       if (fileInputRef.current) fileInputRef.current.value = "";
       if (setupFileInputRef.current) setupFileInputRef.current.value = "";
     },
-    [files],
+    [addFiles],
+  );
+
+  const handlePaste = useCallback(
+    (e: ClipboardEvent<HTMLTextAreaElement>) => {
+      const pastedImages = getPastedImageFiles(e.clipboardData);
+      if (pastedImages.length === 0) return;
+      e.preventDefault();
+      addFiles(pastedImages);
+    },
+    [addFiles],
   );
 
   const removeFile = useCallback((index: number) => {
@@ -224,6 +312,10 @@ export function WorkflowInterface() {
   const enviar = useCallback(
     async (texto: string, archivos: File[]) => {
       if (isStreaming) return;
+      if (!imageInputSupported && archivos.some(isSupportedImageFile)) {
+        setFileWarning("El modelo seleccionado no admite imágenes; quitá las imágenes adjuntas antes de enviar.");
+        return;
+      }
       setInput("");
       setFiles([]);
       setChatError(null);
@@ -518,7 +610,7 @@ export function WorkflowInterface() {
         setHistoryKey((k) => k + 1);
       }
     },
-    [isStreaming, nombre, createModel, createProvider, seleccion],
+    [isStreaming, nombre, createModel, createProvider, seleccion, imageInputSupported],
   );
 
   /* ---- enviar desde el chat ---- */
@@ -554,10 +646,14 @@ export function WorkflowInterface() {
       const desc = descripcion.trim();
       if (!desc) { setSetupError("Completá la descripción."); return; }
       if (nameVal && !validarNombre(nameVal)) { setSetupError("Corregí el campo Nombre."); return; }
+      if (!imageInputSupported && files.some(isSupportedImageFile)) {
+        setSetupError("El modelo seleccionado no admite imágenes. Quitá las imágenes adjuntas.");
+        return;
+      }
       setSetupDone(true);
       enviar(desc, files);
     },
-    [nombre, descripcion, enviar, validarNombre, files],
+    [nombre, descripcion, enviar, validarNombre, files, imageInputSupported],
   );
 
   const setupKeyDown = useCallback(
@@ -720,6 +816,7 @@ export function WorkflowInterface() {
                   rows={4}
                   value={descripcion}
                   onChange={(e) => setDescripcion(e.target.value)}
+                  onPaste={handlePaste}
                   className="w-full border border-app-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-app-primary-light focus:border-app-primary resize-y"
                   placeholder="Ej: Un workflow que busque ventas del día con una tool, las analice con un agente y guarde el resumen. Dos steps: búsqueda y análisis."
                 />
@@ -747,9 +844,9 @@ export function WorkflowInterface() {
                 <span className="block text-sm font-medium text-gray-700 mb-1">
                   Archivos adjuntos <span className="text-xs text-app-text-secondary">(opcional)</span>
                 </span>
-                <p className="text-xs text-app-text-secondary mb-2">
-                  Podés adjuntar <strong>.md</strong>, <strong>.txt</strong>, <strong>.json</strong>, <strong>.csv</strong>, <strong>.pdf</strong>, <strong>.docx</strong>, <strong>.xlsx</strong> como referencia. Se inyectan en el prompt como en el chat principal.
-                </p>
+                {imageSupportError && (
+                  <p className="text-xs text-app-text-secondary mb-2">{imageSupportError}</p>
+                )}
                 {fileWarning && (
                   <FileWarningBanner message={fileWarning} onDismiss={() => setFileWarning(null)} />
                 )}
@@ -764,13 +861,14 @@ export function WorkflowInterface() {
                   ref={setupFileInputRef}
                   type="file"
                   multiple
-                  accept=".md,.txt,.json,.csv,.yaml,.yml,.xml,.pdf,.docx,.doc,.xlsx,.xls"
+                  accept={withOptionalImageAccept(CREATOR_DOCUMENT_ACCEPT, imageInputSupported)}
                   className="hidden"
                   onChange={handleFilesSelected}
                 />
                 <button
                   type="button"
                   onClick={() => setupFileInputRef.current?.click()}
+                  title="Adjuntar archivos"
                   className="inline-flex items-center gap-1 text-xs text-app-primary hover:text-app-primary-light font-medium border border-app-border rounded-lg px-3 py-2 bg-white"
                 >
                   <Paperclip size={14} />
@@ -865,40 +963,74 @@ export function WorkflowInterface() {
                     </div>
                   )}
 
-                  <p className="text-xs text-app-text-secondary mb-2">
-                    Podés adjuntar <strong>.md</strong>, <strong>.txt</strong>, <strong>.json</strong>, <strong>.csv</strong>, <strong>.pdf</strong>, <strong>.docx</strong>, <strong>.xlsx</strong> como referencia. Se inyectan en el prompt como en el chat principal.
-                  </p>
+                  {imageSupportError && (
+                    <p className="text-xs text-app-text-secondary mb-2">{imageSupportError}</p>
+                  )}
 
                   <input
                     ref={fileInputRef}
                     type="file"
                     multiple
-                    accept=".md,.txt,.json,.csv,.yaml,.yml,.xml,.pdf,.docx,.doc,.xlsx,.xls"
+                    accept={withOptionalImageAccept(CREATOR_DOCUMENT_ACCEPT, imageInputSupported)}
                     className="hidden"
                     onChange={handleFilesSelected}
                   />
 
+                  {createdWorkflowName && createdWorkflowInputsLoading && (
+                    <p className="text-xs text-app-text-secondary mb-2">Cargando argumentos del workflow...</p>
+                  )}
+                  {createdWorkflowInputs.length > 0 && (
+                    <div className="grid gap-2 mb-2">
+                      {createdWorkflowInputs.map((argument) => (
+                        <label key={argument} className="block text-xs text-app-text-secondary">
+                          <span className="mb-1 block">{argument}</span>
+                          <input
+                            type="text"
+                            required
+                            value={createdWorkflowInputValues[argument] || ""}
+                            onChange={(event) => setCreatedWorkflowInputValues((previous) => ({
+                              ...previous,
+                              [argument]: event.target.value,
+                            }))}
+                            disabled={runLoading}
+                            className="w-full rounded-lg border border-app-border px-3 py-2 text-sm text-app-text"
+                            aria-label={`Argumento obligatorio ${argument} de ${createdWorkflowName}`}
+                          />
+                        </label>
+                      ))}
+                    </div>
+                  )}
+
                   <div className="flex gap-2 mb-2">
                     <button
                       type="button"
-                      disabled={!createdWorkflowName || runLoading}
+                      disabled={
+                        !createdWorkflowName ||
+                        runLoading ||
+                        createdWorkflowInputsLoading ||
+                        createdWorkflowInputsError ||
+                        !createdWorkflowInputsLoaded ||
+                        createdWorkflowInputs.some(
+                          (argument) => !(createdWorkflowInputValues[argument] || "").trim(),
+                        )
+                      }
                       title={createdWorkflowName ? `Probar ${createdWorkflowName}` : "Todavía no hay workflow creado"}
                       onClick={async () => {
-                        if (!createdWorkflowName) return;
+                        if (
+                          !createdWorkflowName ||
+                          !createdWorkflowInputsLoaded ||
+                          createdWorkflowInputsError ||
+                          createdWorkflowInputs.some(
+                            (argument) => !(createdWorkflowInputValues[argument] || "").trim(),
+                          )
+                        ) return;
                         try {
                           setRunLoading(true);
                           setRunMsg(null);
-                          const resp = await fetch(`${API}/workflows/${encodeURIComponent(createdWorkflowName)}/run`, {
-                            method: "POST",
-                          });
-                          const json: ApiResponse | null = await resp.json().catch(() => null);
-                          if (resp.ok && json && json.status === "success") {
-                            setRunMsg(json.message || `Workflow «${createdWorkflowName}» en ejecución.`);
-                          } else {
-                            setRunMsg("Error: " + ((json && json.message) || "No se pudo ejecutar el workflow."));
-                          }
+                          await workflowService.run(createdWorkflowName, createdWorkflowInputValues);
+                          setRunMsg(`Workflow «${createdWorkflowName}» en ejecución.`);
                         } catch (err) {
-                          setRunMsg("Error de conexión: " + (err instanceof Error ? err.message : "Error desconocido"));
+                          setRunMsg("Error: " + (err instanceof Error ? err.message : "No se pudo ejecutar el workflow."));
                         } finally {
                           setRunLoading(false);
                         }
@@ -948,6 +1080,7 @@ export function WorkflowInterface() {
                       ref={textareaRef}
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
+                      onPaste={handlePaste}
                       onKeyDown={handleKeyDown}
                       placeholder="Escribí tu consulta..."
                       rows={1}
@@ -969,6 +1102,7 @@ export function WorkflowInterface() {
                                  bg-app-primary/10 hover:bg-app-primary/20
                                  text-app-primary transition-all duration-150"
                       aria-label="Adjuntar archivos"
+                      title="Adjuntar archivos"
                     >
                       <Paperclip size={16} />
                     </button>

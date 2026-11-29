@@ -100,24 +100,34 @@ OUTPUT_ATTEMPTS = 3
 """Tries of the output call."""
 
 
-def _load_output_instructions(workflow_name: str) -> str:
+def _load_output_instructions(
+    agent: Agent,
+    workflow_name: str,
+    inputs: dict[str, str],
+) -> str:
     """Load the optional per-workflow output instructions.
 
     Args:
-        workflow_name: Workflow name (``<name>_output.toml`` in the prompts dir).
+        agent: Agent singleton used to render the Jinja template.
+        workflow_name: Workflow name (``<name>_output.jinja`` in the prompts dir).
+        inputs: Values supplied for the workflow's declared inputs.
 
     Returns:
-        The rendered toml text, or an empty string when absent.
-    """
-    try:
-        from backend.agent.utils.workflow_loader import load_prompt_file
+        Rendered instructions, or an empty string when absent.
 
-        loaded = load_prompt_file(f"{workflow_name}_output")
-        if isinstance(loaded, dict) and loaded.get("status") == "success":
-            return str(loaded.get("data") or "").strip()
-    except Exception:
-        pass
-    return ""
+    Raises:
+        ValueError: If the output prompt exists but cannot be loaded.
+    """
+    from backend.agent.utils.workflow_loader import load_prompt_file
+
+    prompt_name = f"{workflow_name}_output"
+    loaded = load_prompt_file(prompt_name)
+    if loaded.get("status") == "success":
+        return agent.prompt(f"workflow:{prompt_name}", **inputs).strip()
+    message = str(loaded.get("message") or "")
+    if "No existe el prompt" in message:
+        return ""
+    raise ValueError(message or f"No se pudo cargar el prompt de salida '{prompt_name}'.")
 
 
 async def generate_output(
@@ -127,6 +137,7 @@ async def generate_output(
     description: str,
     nodes: list[dict[str, Any]],
     results: dict[str, str],
+    inputs: dict[str, str] | None = None,
 ) -> str | None:
     """Generate the output of a run from the results of all its nodes.
 
@@ -142,9 +153,13 @@ async def generate_output(
         description: Workflow description (what is expected of it).
         nodes: Normalized workflow nodes.
         results: Node id → committed result.
+        inputs: Values supplied for the workflow's declared inputs.
 
     Returns:
         The generated output, or ``None`` when it could not be produced.
+
+    Raises:
+        asyncio.CancelledError: If output generation is cancelled.
     """
     try:
         model, provider = _chat_model(agent)
@@ -159,7 +174,7 @@ async def generate_output(
             f"#### {node_id} ({node_type})\n\n{text}" for node_id, node_type, text in items
         ) or "(sin nodos)"
         system = agent.prompt("output_workflow")
-        specific = _load_output_instructions(workflow_name)
+        specific = _load_output_instructions(agent, workflow_name, inputs or {})
         user_parts = [
             f"### Workflow\n\n{workflow_name}",
             f"### Qué hace el workflow\n\n{description or '(sin descripción)'}",

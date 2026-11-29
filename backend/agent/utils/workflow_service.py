@@ -28,6 +28,7 @@ Local time everywhere (``datetime.now()``).
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from datetime import datetime
 from typing import Any
@@ -148,6 +149,7 @@ class WorkflowService:
         name: str,
         source: str = "play",
         parent_session_id: str | None = None,
+        inputs: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         """Validate a workflow and launch it in the background.
 
@@ -155,6 +157,7 @@ class WorkflowService:
             name: Workflow name (the id).
             source: ``"play"``, ``"tool"`` or ``"schedule"``.
             parent_session_id: Session of the calling agent (tool only).
+            inputs: Values for the workflow's required input names.
 
         Returns:
             ``{"ok": True, "run_id", "task"}`` when started, or
@@ -171,6 +174,28 @@ class WorkflowService:
             code = "not_found" if "no existe" in message else "invalid"
             return {"ok": False, "code": code, "message": message}
         workflow = loaded["data"]
+        provided_inputs = {} if inputs is None else inputs
+        if not isinstance(provided_inputs, dict) or any(
+            not isinstance(key, str) or not isinstance(value, str)
+            for key, value in provided_inputs.items()
+        ):
+            return {"ok": False, "code": "invalid", "message": "Los argumentos del workflow deben ser un objeto de texto."}
+        required_inputs = workflow.get("inputs", [])
+        unexpected = sorted(set(provided_inputs) - set(required_inputs))
+        if unexpected:
+            return {
+                "ok": False, "code": "invalid",
+                "message": f"Argumentos no declarados en el workflow: {', '.join(unexpected)}.",
+            }
+        missing = [
+            key for key in required_inputs
+            if not isinstance(provided_inputs.get(key), str) or not provided_inputs[key].strip()
+        ]
+        if missing:
+            return {
+                "ok": False, "code": "invalid",
+                "message": f"Completá los argumentos obligatorios: {', '.join(missing)}.",
+            }
 
         if self.is_running(name):
             return {
@@ -194,11 +219,11 @@ class WorkflowService:
                 "message": f"No se puede ejecutar el workflow «{name}»: {detail} Crealos o revisá el workflow.",
             }
 
-        run_id = workflow_db.create_run(name, parent_session_id, source)
+        run_id = workflow_db.create_run(name, parent_session_id, source, provided_inputs)
         if run_id is None:
             return {"ok": False, "code": "error", "message": "No se pudo registrar la ejecución."}
 
-        task = self._launch(run_id, name, workflow, source, 1)
+        task = self._launch(run_id, name, workflow, source, 1, provided_inputs)
         await self._emit_run(run_id, name, "running", 1)
         return {"ok": True, "run_id": run_id, "task": task}
 
@@ -209,6 +234,7 @@ class WorkflowService:
         workflow: dict[str, Any],
         source: str,
         start_attempt: int,
+        inputs: dict[str, str],
     ) -> asyncio.Task:
         """Create and register the background task of a run.
 
@@ -218,6 +244,7 @@ class WorkflowService:
             workflow: Validated workflow data.
             source: ``"play"``, ``"tool"`` or ``"schedule"``.
             start_attempt: Attempt the task starts from (1..3).
+            inputs: Values supplied for the workflow's required inputs.
 
         Returns:
             The task that executes the run.
@@ -225,7 +252,7 @@ class WorkflowService:
         active = _ActiveRun(name, asyncio.Event())
         self._active[run_id] = active
         task = asyncio.create_task(
-            self._execute(run_id, name, workflow, source, active.cancel_event, start_attempt)
+            self._execute(run_id, name, workflow, source, active.cancel_event, start_attempt, inputs)
         )
         active.task = task
         return task
@@ -312,6 +339,23 @@ class WorkflowService:
                         explanation="La ejecución se interrumpió porque la aplicación se cerró.",
                     )
                     continue
+                try:
+                    inputs = json.loads(run.get("inputs_json") or "{}")
+                except (TypeError, ValueError) as exc:
+                    log_error(str(exc), source="workflow_service.py:resume_inputs")
+                    await self._finalize_error(
+                        run_id, name, source, loaded["data"],
+                        [{"node": "-", "type": "workflow", "error": "No se pudieron recuperar los argumentos de la ejecución."}],
+                        attempt,
+                    )
+                    continue
+                if not isinstance(inputs, dict) or set(inputs) != set(loaded["data"].get("inputs", [])):
+                    await self._finalize_error(
+                        run_id, name, source, loaded["data"],
+                        [{"node": "-", "type": "workflow", "error": "Los argumentos guardados no coinciden con la definición actual del workflow."}],
+                        attempt,
+                    )
+                    continue
                 if attempt >= MAX_ATTEMPTS:
                     await self._finalize_error(
                         run_id, name, source, loaded["data"],
@@ -320,7 +364,7 @@ class WorkflowService:
                         attempt,
                     )
                     continue
-                self._launch(run_id, name, loaded["data"], source, attempt + 1)
+                self._launch(run_id, name, loaded["data"], source, attempt + 1, inputs)
                 resumed += 1
             except Exception as exc:
                 log_error(str(exc), source="workflow_service.py:resume_interrupted")
@@ -376,6 +420,7 @@ class WorkflowService:
         source: str,
         cancel_event: asyncio.Event,
         start_attempt: int,
+        inputs: dict[str, str],
     ) -> dict[str, Any]:
         """Run the task body: attempts, output, judge and finalization of a run.
 
@@ -386,14 +431,18 @@ class WorkflowService:
             source: ``"play"`` or ``"tool"``.
             cancel_event: Set when the user cancels the run.
             start_attempt: Attempt the run starts from (1..3).
+            inputs: Values supplied for the workflow's required inputs.
 
         Returns:
             The outcome ``{status, run_id, result, error_text}``.
+
+        Raises:
+            asyncio.CancelledError: If backend shutdown interrupts the run.
         """
         token = set_error_context(turn_number=1)
         try:
             return await self._attempts(
-                run_id, name, workflow, source, cancel_event, start_attempt
+                run_id, name, workflow, source, cancel_event, start_attempt, inputs
             )
         except asyncio.CancelledError:
             if not cancel_event.is_set():
@@ -423,6 +472,7 @@ class WorkflowService:
         source: str,
         cancel_event: asyncio.Event,
         start_attempt: int,
+        inputs: dict[str, str],
     ) -> dict[str, Any]:
         """Run attempts with exponential backoff until success or exhaustion.
 
@@ -436,6 +486,7 @@ class WorkflowService:
             source: ``"play"`` or ``"tool"``.
             cancel_event: Set when the user cancels the run.
             start_attempt: Attempt the run starts from (1..3).
+            inputs: Values supplied for the workflow's required inputs.
 
         Returns:
             The outcome ``{status, run_id, result, error_text}``.
@@ -451,7 +502,7 @@ class WorkflowService:
             workflow_db.set_run_attempt(run_id, attempt)
             if attempt > 1:
                 await self._emit_run(run_id, name, "running", attempt)
-            outcome = await runner.execute_attempt(run_id, workflow, attempt, cancel_event)
+            outcome = await runner.execute_attempt(run_id, workflow, attempt, cancel_event, inputs)
             if outcome["status"] != "error":
                 break
             for failure in outcome["failures"]:
@@ -473,7 +524,7 @@ class WorkflowService:
         if outcome["status"] == "success":
             generated = await generate_output(
                 agent, name, run_id, str(workflow.get("description", "")),
-                workflow.get("nodes", []), outcome["results"],
+                workflow.get("nodes", []), outcome["results"], inputs=inputs,
             )
             if (generated or "").strip():
                 outcome = {**outcome, "final_text": generated}

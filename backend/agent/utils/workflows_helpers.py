@@ -318,7 +318,22 @@ def verificar_refs(workflow: dict[str, Any]) -> dict[str, Any]:
         logger.warning("No se pudieron listar colecciones RAG: %s", exc)
         colecciones = set()
 
+    nodes_to_check: list[dict[str, Any]] = []
     for node in nodes:
+        if not isinstance(node, dict):
+            continue
+        if node.get("type") == "for_each":
+            parent_id = str(node.get("id", "") or "")
+            body = node.get("body") if isinstance(node.get("body"), list) else []
+            nodes_to_check.extend(
+                {**child, "id": f"{parent_id}.{child.get('id', '')}"}
+                for child in body
+                if isinstance(child, dict)
+            )
+        else:
+            nodes_to_check.append(node)
+
+    for node in nodes_to_check:
         try:
             if not isinstance(node, dict):
                 continue

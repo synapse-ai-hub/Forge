@@ -6,6 +6,7 @@ from pathlib import Path
 
 from jinja2 import meta
 
+from backend.agent.utils.workflow_routes import list_route_functions
 from backend.instances import agent
 
 PROMPTS = Path(__file__).resolve().parents[2] / "backend" / "agent" / "prompts"
@@ -37,6 +38,7 @@ STRUCTURED = {
     "skills_disponibles": [{"name": "<<skill>>", "description": "<<descripcion-skill>>"}],
     "rag_disponibles": ["<<coleccion>>"],
     "mcp_disponibles": [{"label": "<<mcp>>"}],
+    "route_functions": list_route_functions(),
 }
 """Samples for the variables that are lists or dicts (the rest get a placeholder text)."""
 
@@ -88,6 +90,16 @@ def test_every_template_renders_without_falling_back_to_raw_text() -> None:
         for value in context.values():
             if isinstance(value, str):
                 assert value in out, f"{name}: la variable {value} no llegó al texto"
+
+
+def test_workflow_prompt_uses_registered_routes_without_version_metadata() -> None:
+    """The workflow prompt exposes graph routes without implementation metadata."""
+    out = agent.prompt("create_workflow", **_context_for("create_workflow"))
+
+    assert "route_on_truthiness" in out
+    assert "route_on_status" in out
+    assert "edges" in out
+    assert "schema_version" not in out
 
 
 def test_missing_variable_does_not_break_the_chat() -> None:

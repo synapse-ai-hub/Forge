@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS workflow_run_steps (
     args TEXT,  -- JSON with the arguments of the node
     state TEXT NOT NULL DEFAULT 'open',  -- open | done | failed | stale
     result TEXT,  -- complete output of the node
+    result_json TEXT,  -- typed JSON result for deterministic route evaluation
     error TEXT,  -- failure message when state is failed
     created_at TEXT NOT NULL,  -- local time the node was dispatched
     updated_at TEXT NOT NULL  -- local time of the last change

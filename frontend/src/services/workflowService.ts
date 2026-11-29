@@ -23,6 +23,7 @@ export interface WorkflowRun {
 export interface WorkflowItem {
   name: string;
   description: string;
+  inputs: string[];
   running: boolean;
   run_id: string | null;
   last_run: WorkflowRun | null;
@@ -44,9 +45,11 @@ async function list(): Promise<WorkflowItem[]> {
 }
 
 /** Start a run in the background (the play button). */
-async function run(name: string): Promise<{ run_id: string }> {
+async function run(name: string, inputs: Record<string, string> = {}): Promise<{ run_id: string }> {
   const res = await fetch(`${API_BASE_URL}/api/workflows/${encodeURIComponent(name)}/run`, {
     method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ inputs }),
   });
   const data = await res.json().catch(() => null);
   if (!res.ok || data?.status === "error") {

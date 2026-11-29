@@ -322,7 +322,7 @@ def get_workflows_dir() -> Path:
 
 
 def get_workflow_prompts_dir() -> Path:
-    """Locate the directory with the prompts (toml) of the workflow agent nodes.
+    """Locate the directory with workflow Jinja prompt templates.
 
     Returns:
         Path of the prompts directory, created if needed.

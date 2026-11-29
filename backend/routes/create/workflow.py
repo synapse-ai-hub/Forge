@@ -26,10 +26,17 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
 from backend.agent.creator_session import CreatorSessionManager
-from backend.agent.utils.config_dir import get_workflow_prompts_dir, get_workflows_dir, get_workspace_dir
+from backend.agent.utils.config_dir import (
+    get_agents_dir,
+    get_tools_dir,
+    get_workflow_prompts_dir,
+    get_workflows_dir,
+    get_workspace_dir,
+)
 from backend.agent.utils.create_helpers import build_resource_context, resolve_create_model_provider
 from backend.agent.utils.creators import is_valid_id
 from backend.agent.utils.workflow_validator import normalize_schedule
+from backend.agent.utils.workflow_routes import list_route_functions
 from backend.agent.utils.workflows_helpers import _workflow_file_path
 from backend.instances import agent
 from backend.routes.create.common import (
@@ -133,7 +140,7 @@ def _setup_text(req: CreateWorkflowRequest, descripcion: str) -> str:
     return "\n".join(lines)
 
 
-@router.post("/workflow")
+@router.post("/workflow", response_model=None)
 async def post_create_workflow_stream(
     descripcion: str = Form(...),
     name: str | None = Form(None),
@@ -146,7 +153,7 @@ async def post_create_workflow_stream(
     model: str | None = Form(None),
     provider: str | None = Form(None),
     files: Optional[list[UploadFile]] = File(None),
-):
+) -> StreamingResponse | JSONResponse:
     """Stream one turn of the workflow creator.
 
     Accepts setup fields as ``FormData`` with optional file attachments
@@ -188,8 +195,21 @@ async def post_create_workflow_stream(
     schedule_dict = parse_creator_dict(schedule) or None
     schedule_norm = normalize_schedule(schedule_dict) if schedule_dict else None
 
+    parameters: dict | None = None
+    resolved_model: str | None = None
+    resolved_provider: str | None = None
+    if model or provider:
+        resolved_model, resolved_provider = resolve_create_model_provider(model, provider)
+        parameters = {"model": resolved_model, "provider": resolved_provider}
+
     try:
-        file_contents, raw_files = await process_creator_attachments(files, cid, creator_sessions)
+        file_contents, raw_files, image_contents = await process_creator_attachments(
+            files,
+            cid,
+            creator_sessions,
+            model=resolved_model,
+            provider=resolved_provider,
+        )
     except ValueError as exc:
         return error_response(str(exc))
 
@@ -222,11 +242,6 @@ async def post_create_workflow_stream(
         user_message = descripcion
         user_setup = None
 
-    parameters: dict | None = None
-    if model or provider:
-        resolved_model, resolved_provider = resolve_create_model_provider(model, provider)
-        parameters = {"model": resolved_model, "provider": resolved_provider}
-
     try:
         recursos = await build_resource_context(
             agentes=agentes_list, tools=tools_list, tool_args=tool_args_dict,
@@ -240,6 +255,9 @@ async def post_create_workflow_stream(
             carpeta_workflows=_WORKFLOWS_DIR.as_posix(),
             carpeta_prompts=get_workflow_prompts_dir().as_posix(),
             carpeta_workspace=get_workspace_dir().as_posix(),
+            carpeta_agentes=get_agents_dir().as_posix(),
+            carpeta_tools=get_tools_dir().as_posix(),
+            route_functions=list_route_functions(),
             **recursos,
         )
     except Exception:
@@ -256,6 +274,7 @@ async def post_create_workflow_stream(
             user_setup=user_setup,
             parameters=parameters,
             file_contents=file_contents or None,
+            image_contents=image_contents or None,
         ),
         media_type="text/event-stream",
     )

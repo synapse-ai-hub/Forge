@@ -12,11 +12,13 @@ import re
 
 from fastapi import APIRouter
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
 from backend.agent.utils import workflow_db
 from backend.agent.utils.config_dir import get_workflows_dir
 from backend.agent.utils.error_logger import log_error
 from backend.agent.utils.workflow_service import workflow_service
+from backend.agent.utils.workflow_loader import load_workflow
 
 logger = logging.getLogger(__name__)
 
@@ -31,6 +33,12 @@ _STATUS_BY_CODE = {
     "conflict": 409,
     "error": 500,
 }
+
+
+class WorkflowRunRequest(BaseModel):
+    """Required input values for a workflow run."""
+
+    inputs: dict[str, str] = Field(default_factory=dict)
 
 
 def _public_run(run: dict | None) -> dict | None:
@@ -72,9 +80,12 @@ async def list_workflows_with_state() -> JSONResponse:
         for entry in _listar_workflows_locales():
             name = entry["name"]
             active_id = workflow_service.active_run_id(name)
+            loaded = load_workflow(name)
+            inputs = loaded["data"].get("inputs", []) if loaded.get("status") == "success" else []
             items.append({
                 "name": name,
                 "description": entry.get("description", ""),
+                "inputs": inputs,
                 "running": active_id is not None,
                 "run_id": active_id,
                 "last_run": _public_run(last_runs.get(name)),
@@ -89,17 +100,20 @@ async def list_workflows_with_state() -> JSONResponse:
 
 
 @router.post("/workflows/{name}/run")
-async def run_workflow(name: str) -> JSONResponse:
+async def run_workflow(name: str, request: WorkflowRunRequest | None = None) -> JSONResponse:
     """Start a run of a workflow in the background (the play button).
 
     Args:
         name: Workflow name.
+        request: Required workflow input values, when the workflow declares any.
 
     Returns:
         JSON response with the run id, or the reason it could not start.
     """
     try:
-        started = await workflow_service.start_run(name, source="play")
+        started = await workflow_service.start_run(
+            name, source="play", inputs=request.inputs if request else {},
+        )
         if not started.get("ok"):
             return JSONResponse(
                 status_code=_STATUS_BY_CODE.get(started.get("code", "error"), 500),

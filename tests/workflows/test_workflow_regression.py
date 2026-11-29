@@ -962,7 +962,7 @@ def test_the_creator_prompt_has_the_scheduled_task_section_only_for_a_task() -> 
     # The folders are absolute paths and prompt_file goes without the extension.
     for rendered in (task, plain):
         assert "{%" not in rendered and "~/.config" not in rendered
-        assert "C:/wf/n.yaml" in rendered and "C:/wf/prompts/analizar.toml" in rendered
+        assert "C:/wf/n.yaml" in rendered and "C:/wf/prompts/analizar.jinja" in rendered
         assert 'prompt_file: "analizar"' in rendered
 
 

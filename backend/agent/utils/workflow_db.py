@@ -53,6 +53,7 @@ def create_run(
     name: str,
     parent_session_id: str | None = None,
     source: str = "play",
+    inputs: dict[str, str] | None = None,
 ) -> str | None:
     """Open a run in ``running`` state (a run never opens a session).
 
@@ -62,6 +63,7 @@ def create_run(
             through the tool, if any.
         source: ``"play"`` (UI), ``"tool"`` (called by an agent) or ``"schedule"``
             (started by the scheduler).
+        inputs: Required input values for this run, stored for recovery after a restart.
 
     Returns:
         The new run id, or ``None`` when it could not be stored.
@@ -72,7 +74,10 @@ def create_run(
         with db_transaction() as conn:
             conn.execute(
                 load_query("workflows/insert_run.sql"),
-                (run_id, name, parent_session_id, source, _now()),
+                (
+                    run_id, name, parent_session_id, source,
+                    json.dumps(inputs or {}, ensure_ascii=False), _now(),
+                ),
             )
         return run_id
     except Exception as exc:
@@ -248,12 +253,13 @@ def open_step(
         return None
 
 
-def commit_step(row_id: int | None, result: str) -> None:
+def commit_step(row_id: int | None, result: str, result_json: str | None = None) -> None:
     """Commit the complete result of a node (the row goes to ``done``).
 
     Args:
         row_id: Commit row id (``None`` is ignored).
         result: Complete output of the node.
+        result_json: JSON serialization of the typed result, when available.
     """
     if row_id is None:
         return
@@ -261,7 +267,7 @@ def commit_step(row_id: int | None, result: str) -> None:
         with db_transaction() as conn:
             conn.execute(
                 load_query("workflows/mark_step_done.sql"),
-                (result, _now(), row_id),
+                (result, result_json, _now(), row_id),
             )
     except Exception as exc:
         log_error(str(exc), source="workflow_db.py:commit_step")

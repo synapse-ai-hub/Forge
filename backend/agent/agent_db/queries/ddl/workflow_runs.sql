@@ -1,8 +1,8 @@
 -- Everything a workflow run does, in one table laid out like messages. A run is the group of rows
 -- that share run_id, and kind says what each row is. A run never opens a session nor writes in
 -- messages: everything it does is here.
---   run: the execution itself (source, status, attempt, started_at, finished_at, result, error_text
---     and the session of the agent that called it, if any). It is the only row of the run that has a
+--   run: the execution itself (source, status, attempt, inputs, started_at, finished_at, result,
+--     error_text and the session of the agent that called it, if any). It is the only row of the run that has a
 --     source.
 --   node: one execution of a node (step, substep, node_id, node_type, status, result or error_text).
 --     The nodes of a step run in parallel, each with its own substep. An agent node runs in memory
@@ -40,6 +40,7 @@ CREATE TABLE IF NOT EXISTS workflow_runs (
     status TEXT,  -- run: running | success | error | cancelled; node: success | error | cancelled; tool: success | error; decision, judge: approved | rejected | error; output, explain: success | error
     source TEXT,  -- play | tool | schedule (run row)
     parent_session_id TEXT,  -- session of the agent that called the workflow (run row, source tool)
+    inputs_json TEXT NOT NULL DEFAULT '{}',  -- required input values, used to resume an interrupted run
     result TEXT,  -- output of the run, of the node or of the call
     error_text TEXT,  -- failure message of a node, or plain-language explanation of a failed run
     provider TEXT,  -- provider of the model that produced the row
