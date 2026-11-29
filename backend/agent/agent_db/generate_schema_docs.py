@@ -225,6 +225,12 @@ _NO_RELATION_REASONS = {
     "decision_catalog": (
         "Its providers are not necessarily configured, so `provider` has no foreign key to `providers`."
     ),
+    "environment_variables": (
+        "Each variable is independently managed and can be consumed by tools or child processes, so it has no relation to another table."
+    ),
+    "secrets": (
+        "Each credential is independently managed and encrypted for runtime use, so it has no relation to another table."
+    ),
 }
 """Why each table without relations has none (shown in the ER section of the dictionary)."""
 

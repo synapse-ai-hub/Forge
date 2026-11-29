@@ -65,6 +65,23 @@ export interface ProviderKeysResponse {
   keys: ProviderKeyStatus[];
 }
 
+export interface EnvironmentVariableEntry {
+  name: string;
+  value: string;
+  updated_at: string;
+}
+
+export interface SecretEntry {
+  name: string;
+  updated_at: string;
+}
+
+export interface CredentialsResponse {
+  status: string;
+  environment_variables: EnvironmentVariableEntry[];
+  secrets: SecretEntry[];
+}
+
 export interface EmailAccount {
   alias: string;
   email: string;
@@ -408,6 +425,74 @@ export const configService = {
     const result = await response.json();
     if (!response.ok || result.status === "error") {
       throw new Error(result.message || `HTTP ${response.status}`);
+    }
+  },
+
+  /** List visible environment variables and secret metadata without secret values. */
+  async getCredentials(): Promise<CredentialsResponse> {
+    const response = await fetch(`${API_BASE_URL}/api/config/credentials`, {
+      method: "GET",
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result || result.status === "error") {
+      throw new Error((result && result.message) || `HTTP ${response.status}`);
+    }
+    return result;
+  },
+
+  /** Create or edit an environment variable. */
+  async saveEnvironmentVariable(originalName: string, name: string, value: string): Promise<void> {
+    const response = await fetch(
+      `${API_BASE_URL}/api/config/credentials/environment-variables/${encodeURIComponent(originalName)}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, value }),
+      }
+    );
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result || result.status === "error") {
+      throw new Error((result && result.message) || `HTTP ${response.status}`);
+    }
+  },
+
+  /** Delete an environment variable. */
+  async deleteEnvironmentVariable(name: string): Promise<void> {
+    const response = await fetch(
+      `${API_BASE_URL}/api/config/credentials/environment-variables/${encodeURIComponent(name)}`,
+      { method: "DELETE" }
+    );
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result || result.status === "error") {
+      throw new Error((result && result.message) || `HTTP ${response.status}`);
+    }
+  },
+
+  /** Create or replace an encrypted secret; the stored value is never returned. */
+  async saveSecret(originalName: string, name: string, value: string): Promise<void> {
+    const response = await fetch(
+      `${API_BASE_URL}/api/config/credentials/secrets/${encodeURIComponent(originalName)}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, value }),
+      }
+    );
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result || result.status === "error") {
+      throw new Error((result && result.message) || `HTTP ${response.status}`);
+    }
+  },
+
+  /** Delete an encrypted secret. */
+  async deleteSecret(name: string): Promise<void> {
+    const response = await fetch(
+      `${API_BASE_URL}/api/config/credentials/secrets/${encodeURIComponent(name)}`,
+      { method: "DELETE" }
+    );
+    const result = await response.json().catch(() => null);
+    if (!response.ok || !result || result.status === "error") {
+      throw new Error((result && result.message) || `HTTP ${response.status}`);
     }
   },
 

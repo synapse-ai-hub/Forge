@@ -41,6 +41,8 @@ _DDL_SCRIPTS: tuple[str, ...] = (
     "ddl/router_config.sql",
     "ddl/email_accounts.sql",
     "ddl/email_domains.sql",
+    "ddl/environment_variables.sql",
+    "ddl/secrets.sql",
 )
 
 
@@ -50,10 +52,10 @@ def setup_database(conn: sqlite3.Connection) -> None:
     Idempotent: uses ``CREATE TABLE IF NOT EXISTS`` so calling it repeatedly
     (or after the tables already exist) adds no latency and recreates nothing.
 
-    Also migrates legacy ``turn_latency`` and ``attachments`` tables that
-    still carry a ``FOREIGN KEY (session_id) REFERENCES sessions``
-    (creator conversations have no row in ``sessions`` and must never
-    fail the turn).
+    Adds persisted workflow inputs to existing run tables and migrates legacy
+    ``turn_latency`` and ``attachments`` tables that still carry a
+    ``FOREIGN KEY (session_id) REFERENCES sessions`` (creator conversations
+    have no row in ``sessions`` and must never fail the turn).
 
     Args:
         conn: An open ``sqlite3.Connection`` (already configured with PRAGMAs).
@@ -63,8 +65,21 @@ def setup_database(conn: sqlite3.Connection) -> None:
     """
     script = "\n".join(load_query(name) for name in _DDL_SCRIPTS)
     conn.executescript(script)
+    _migrate_workflow_run_inputs(conn)
     _migrate_turn_latency_no_fk(conn)
     _migrate_attachments_no_fk(conn)
+
+
+def _migrate_workflow_run_inputs(conn: sqlite3.Connection) -> None:
+    """Add persisted workflow inputs to databases created by older versions.
+
+    Args:
+        conn: Open database connection.
+    """
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(workflow_runs)")}
+    if "inputs_json" not in columns:
+        conn.execute("ALTER TABLE workflow_runs ADD COLUMN inputs_json TEXT NOT NULL DEFAULT '{}'")
+        conn.commit()
 
 
 def _migrate_turn_latency_no_fk(conn: sqlite3.Connection) -> None:

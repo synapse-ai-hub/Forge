@@ -95,7 +95,13 @@ def _build_stdio_params(config: McpServerConfig) -> StdioServerParameters:
         cmd = [cmd_raw] + config.get("args", [])
     if not cmd or not cmd[0]:
         raise ValueError("stdio MCP server without 'command'")
-    env = {**os.environ, **config.get("environment", config.get("env", {}))}
+    from backend.agent.utils.environment_store import get_runtime_environment
+
+    env = {
+        **os.environ,
+        **config.get("environment", config.get("env", {})),
+        **get_runtime_environment(),
+    }
     return StdioServerParameters(command=cmd[0], args=cmd[1:], env=env)
 
 

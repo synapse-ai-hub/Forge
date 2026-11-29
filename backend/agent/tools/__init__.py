@@ -60,8 +60,6 @@ from backend.agent.utils.mcp_helper import (
 from backend.agent.utils.skill_loader import format_skills_section, find_skill_folder, parse_skill_md
 from backend.agent.utils.email_parser import parse_email, parse_relative_date, is_older_than
 
-from dotenv import load_dotenv
-
 # ---------------------------------------------------------------------------
 # Ensure the project root is in sys.path so absolute imports (backend.*)
 # resolve correctly regardless of how the file is invoked.

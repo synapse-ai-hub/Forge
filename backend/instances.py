@@ -27,6 +27,7 @@ if _project_root not in sys.path:
 from backend.agent.session import SessionManager
 from backend.agent.agent import Agent
 from backend.agent.tools import Tools
+from backend.agent.utils.environment_store import refresh_process_environment
 
 __all__ = [
     "agent",
@@ -41,14 +42,17 @@ load_dotenv()
 # ---------------------------------------------------------------------------
 # Module-level singletons (created on import — no global, no async init).
 # ---------------------------------------------------------------------------
+session_manager = SessionManager()
+# Initialize the schema and apply DB-managed credentials before external
+# tools are imported by Agent/Tools constructors.
+session_manager.get_config("__environment_store_initialization__")
+refresh_process_environment()
+
 agent = Agent()
 
 # Create the canonical Tools singleton and inject it into the agent so that
 # both ``agent.tools`` and ``instances.tools`` reference the same object.
 tools = Tools()
-
-
-session_manager = SessionManager()
 
 _logger.info("Agent and Tools initialized successfully")
 

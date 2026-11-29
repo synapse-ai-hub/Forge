@@ -7,6 +7,7 @@ Provides endpoints to:
   parameters (temperature, top_p, reasoning) via ``/models/select`` and
   ``/parameters``.
 - Manage provider API keys (list status, save encrypted, delete).
+- Manage visible environment variables and encrypted runtime secrets.
 - List skills, tools, agents and MCP servers for the settings panel.
 
 Each topic lives in its own sub-module with its own router; this package
@@ -20,6 +21,7 @@ from fastapi import APIRouter
 from backend.routes.config import (
     decision,
     emails,
+    credentials,
     listings,
     models,
     parameters,
@@ -47,5 +49,5 @@ __all__ = [
 
 router = APIRouter(prefix="/config", tags=["config"])
 
-for _sub in (runtime, providers, parameters, models, decision, listings, workflows, router_config, emails):
+for _sub in (runtime, providers, parameters, models, decision, listings, workflows, router_config, emails, credentials):
     router.include_router(_sub.router)

@@ -31,13 +31,6 @@ import argparse
 import asyncio
 import os
 import sys
-from pathlib import Path
-
-from dotenv import load_dotenv
-
-# ── Entorno ─────────────────────────────────────────────────────
-_TOOLS_DIR = Path(__file__).resolve().parent
-load_dotenv(dotenv_path=_TOOLS_DIR / "lib" / ".env")
 
 
 async def <nombre_tool>(<param1>: <tipo>, <param2>: <tipo> = <default>) -> dict:
@@ -88,7 +81,7 @@ if __name__ == "__main__":
 - El módulo docstring (primera línea) es la descripción que ve el LLM. Describir QUÉ hace, no CÓMO.
 - Modo CLI en `if __name__ == "__main__"` usando `asyncio.run(...)` para que pueda probarse standalone.
 - Sin imports del proyecto (`backend.*`). El código propio compartido va en `tools/lib/`. Las librerías de terceros se instalan con `python -m pip install` (ver LIBRERÍAS DE TERCEROS).
-- Si necesita credenciales, leerlas con `os.getenv("VAR")` o `os.environ["VAR"]` (cargadas vía `lib/.env`).
+- Si necesita credenciales o variables de entorno, leerlas con `os.getenv("VAR")` o `os.environ["VAR"]`. synapseForge las carga desde la sección **Agentes > Credenciales**; no agregues `load_dotenv` ni leas archivos `.env`.
 - Si la tool trae contenido web, devolvé texto limpio (markdown o texto plano con lo relevante) y no el HTML crudo: el resultado entra completo al contexto del modelo y el ruido de scripts y estilos cuesta tokens.
 - **No uses backticks** en el contenido del archivo.
 
@@ -145,7 +138,6 @@ Metodología:
 │   ├── mi_tool.py              # ← Tool suelta en la raíz (una por archivo)
 │   ├── otra_tool.py
 │   └── lib/                    # ← Carpeta COMPARTIDA (opcional)
-│       ├── .env                # Variables de entorno de las tools (API keys, tokens)
 │       ├── requirements.txt    # Librerías de terceros de las tools (lo escribe el sistema al instalar)
 │       ├── data/               # Datos estáticos compartidos
 │       └── tests/              # Scripts de test (test_<nombre>.py)
@@ -154,7 +146,7 @@ Metodología:
 **El scanner SOLO busca `.py` en la raíz de `tools/`. NO entra a subcarpetas.**
 Cada tool es un archivo `.py` individual. Código compartido va en `tools/lib/`.
 
-NO declares en el código los valores de los secretos. Usá `os.getenv("API_KEY")` o `os.environ["VAR"]` y avisale al usuario qué variables tiene que poner en `tools/lib/.env`.
+NO declares en el código los valores de los secretos. Usá `os.getenv("API_KEY")` o `os.environ["VAR"]` y avisale al usuario qué nombres debe agregar en **Agentes > Credenciales**. Los secrets se guardan cifrados y no se pueden volver a mostrar desde la UI.
 
 ## CARPETA DE LA TOOL (ruta absoluta)
 
