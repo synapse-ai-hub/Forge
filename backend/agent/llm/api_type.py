@@ -10,6 +10,7 @@ _LEGACY_API_TYPES: dict[str, str] = {
     "openai": "openai-compatible",
     "deepseek": "openai-compatible",
     "xai": "openai-compatible",
+    "xiaomi": "openai-compatible",
     "togetherai": "openai-compatible",
     "fireworks-ai": "openai-compatible",
     "cerebras": "openai-compatible",
@@ -20,6 +21,7 @@ _LEGACY_API_TYPES: dict[str, str] = {
     "zhipuai": "openai-compatible",
     "alibaba": "openai-compatible",
     "google": "google",
+    "anthropic": "anthropic",
     "LOCAL": "ollama",
 }
 
@@ -39,7 +41,7 @@ def _resolve_api_type(effective_provider: str | None) -> tuple[str, str]:
     Returns:
         Tuple ``(provider, api_type)`` where ``provider`` is the name
         as configured (``""`` when missing) and ``api_type`` is
-        ``"openai-compatible"``, ``"google"``, ``"ollama"`` or
+        ``"openai-compatible"``, ``"google"``, ``"anthropic"``, ``"ollama"`` or
         ``"unknown"``.
     """
     provider_u = (effective_provider or "").strip()

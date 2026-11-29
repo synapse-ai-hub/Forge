@@ -8,16 +8,18 @@ import logging
 from typing import Any, Dict
 
 from dotenv import load_dotenv
-from jinja2 import Environment, FileSystemLoader, StrictUndefined, TemplateError, TemplateNotFound
+from jinja2 import Environment, StrictUndefined, TemplateError, TemplateNotFound
 from google import genai
+from anthropic import AsyncAnthropic
 from openai import AsyncOpenAI
 
 from backend.agent.utils.error_logger import log_error
-from backend.agent.utils.prompt_loader import find_prompt_file, prompt_searchpath
+from backend.agent.utils.prompt_loader import build_prompt_loader, find_prompt_file
 from backend.agent.utils import provider_keys
 from backend.agent.tools import Tools
 from backend.agent.utils.spend_handler import calculate_cost, record_spend
 from backend.agent.llm.tool_calls import ToolCallsMixin
+from backend.agent.llm.anthropic import AnthropicMixin
 from backend.agent.llm.gemini import GeminiMixin
 from backend.agent.llm.completion import CompletionMixin
 from backend.agent.llm.decision import DecisionMixin
@@ -57,6 +59,7 @@ load_dotenv()
 
 class Agent(
     ToolCallsMixin,
+    AnthropicMixin,
     GeminiMixin,
     CompletionMixin,
     DecisionMixin,
@@ -87,6 +90,8 @@ class Agent(
           curated provider with a stored key.
         - google_client (genai.Client | None): Instantiated Google GenAI
           client (only if a Google API key is available).
+        - anthropic_client (AsyncAnthropic | None): Instantiated Anthropic
+          client (only if an Anthropic API key is available).
         - ollama_client (AsyncClient | None): Instantiated Ollama client
           (only if the local service is reachable).
         - usage (tuple | None): Last request usage metrics in the form
@@ -97,6 +102,7 @@ class Agent(
         - For any curated OpenAI-compatible provider:
           requires its API key stored in the DB.
         - For provider ``GOOGLE``: requires a Google API key stored in the DB.
+        - For provider ``ANTHROPIC``: requires an Anthropic API key stored in the DB.
         - For provider ``LOCAL``: requires ``ollama`` installed
           (``pip install ollama``) and the service running.
         - Methods that call the API catch exceptions and print errors rather
@@ -117,8 +123,8 @@ class Agent(
         Initialize the Agent.
 
         Always tries to instantiate the LLM clients (every curated
-        OpenAI-compatible provider with a stored key, plus Ollama and
-        Google) regardless of availability.  If a client cannot be created (e.g.
+        OpenAI-compatible provider with a stored key, plus Ollama, Google,
+        and Anthropic) regardless of availability. If a client cannot be created (e.g.
         missing API key or Ollama not running), the corresponding attribute
         is set to ``None``.
 
@@ -134,6 +140,7 @@ class Agent(
 
         # Resolve API keys: encrypted DB storage only (no env fallback).
         self.__google_api_key = provider_keys.resolve_api_key('google')
+        self.__anthropic_api_key = provider_keys.resolve_api_key('anthropic')
         self.provider: str | None = None
         self._resolved_model: str | None = None
         self._context_window: int | None = None
@@ -181,6 +188,16 @@ class Agent(
             self.ollama_client = None
             
         try:
+            self.anthropic_client = (
+                AsyncAnthropic(api_key=self.__anthropic_api_key)
+                if self.__anthropic_api_key
+                else None
+            )
+        except Exception as e:
+            log_error(str(e), source="agent.py:__init__(anthropic)")
+            self.anthropic_client = None
+
+        try:
             # Sin key no se construye el cliente: genai.Client(api_key=None)
             # levanta a mitad de __init__ y el objeto a medio construir
             # dispara "Task exception was never retrieved" en aclose()
@@ -199,10 +216,9 @@ class Agent(
 
         self.usage = None
 
-        # Prompts: templates Jinja de prompts/ (ver ``prompt``). Un error de
-        # variable faltante o de sintaxis nunca corta el chat (ver ``prompt``).
+        # Prompts: templates Jinja del árbol de prompts y el namespace workflow.
         self._prompt_env = Environment(
-            loader=FileSystemLoader(prompt_searchpath()),
+            loader=build_prompt_loader(),
             undefined=StrictUndefined,
             trim_blocks=True,
             lstrip_blocks=True,
@@ -234,6 +250,12 @@ class Agent(
                 self.google_client = genai.Client(
                     api_key=key, http_options={"api_version": "v1beta"}
                 ) if key else None
+            elif provider_u == 'anthropic':
+                key = provider_keys.resolve_api_key('anthropic')
+                self.__anthropic_api_key = key
+                self.anthropic_client = (
+                    AsyncAnthropic(api_key=key) if key else None
+                )
             elif provider_u in provider_keys.PROVIDER_REGISTRY:
                 info = provider_keys.PROVIDER_REGISTRY[provider_u]
                 if str(info.get("api_type") or "") != "openai-compatible":
@@ -391,17 +413,17 @@ class Agent(
         return text
 
     def prompt(self, prompt_name: str, **context: Any) -> str:
-        """Render a prompt template from the ``prompts/`` tree.
+        """Render a built-in prompt or a namespaced workflow template.
 
         Reads ``{name}.jinja`` (unique across the scope subfolders of
-        ``prompts/``, e.g. ``router/``, ``creadores/``) where
-        ``current_dir`` is the directory of this file (``backend/agent/``)
-        and renders it with *context*. If the template has a syntax error or
+        ``prompts/``) or ``workflow:{name}.jinja`` from the user's workflow
+        prompts directory,         and renders it with *context*. If a template has a syntax error or
         uses a variable missing from *context*, the error is logged and the
         raw file text is returned, so a bad edit never stops the chat.
 
         Args:
-            prompt_name: Template name (without the ``.jinja`` extension).
+            prompt_name: Template name without ``.jinja``. User workflow
+                templates use the ``workflow:`` namespace.
             **context: Template variables (e.g. ``tools`` = enabled tool names).
 
         Returns:
@@ -417,6 +439,8 @@ class Agent(
         except TemplateError as exc:
             log_error(str(exc), source=f'agent.py:prompt({prompt_name})')
             found = find_prompt_file(prompt_name)
+            if found is None:
+                raise
             with open(found, 'r', encoding='utf-8') as f:
                 return f.read()
 

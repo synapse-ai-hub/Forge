@@ -1,4 +1,4 @@
-"""Non-streaming LLM completion across providers (OpenAI-compatible, Ollama, Google)."""
+"""Non-streaming LLM completion across OpenAI-compatible, Ollama, Google, and Anthropic."""
 
 from __future__ import annotations
 
@@ -17,6 +17,7 @@ from backend.agent.utils.model_catalog import translate_reasoning
 from backend.agent.llm.decision import _is_model_not_found
 from backend.agent.llm.api_type import _resolve_api_type
 from backend.agent.llm.gemini import _signature_to_str
+from backend.agent.utils.media_inputs import to_ollama_messages
 
 class CompletionMixin:
     """Single-shot completion."""
@@ -67,6 +68,8 @@ class CompletionMixin:
                         not broken.
             budget_tokens: Token budget for reasoning (OpenRouter/Gemini).
                         ``None`` means the provider default.
+            output: Requested output modality or format hint, when supported by
+                the selected provider.
             provider: Optional provider override (any curated provider id,
                         e.g. ``"OPENAI"``, ``"GOOGLE"``, or ``"LOCAL"``).
                        When ``None``, falls back to ``self.provider`` so existing
@@ -80,6 +83,9 @@ class CompletionMixin:
             - ``data`` — text content (cleaned if requested).
             - ``tool_calls`` — normalized list ``{"id", "name", "args"}`` or ``None``.
             - ``usage`` — token / time report.
+
+        Raises:
+            Exception: If a provider request fails outside a supported fallback.
         """
         effective_provider = provider if provider is not None else self.provider
         provider_u, api_type = _resolve_api_type(effective_provider)
@@ -109,6 +115,8 @@ class CompletionMixin:
                 if system_content:
                     msgs.append({'role': 'system', 'content': system_content})
                 msgs.append({'role': 'user', 'content': prompt or ''})
+            if api_type == "ollama":
+                msgs = to_ollama_messages(msgs)
 
             api_kwargs = {}
             if temperature is not None:
@@ -205,6 +213,43 @@ class CompletionMixin:
                 completion_tokens = response.usage.completion_tokens
                 prompt_tokens = response.usage.prompt_tokens
                 total_tokens = response.usage.total_tokens
+                total_time = round(time.time() - _proc_t0, 2)
+
+            elif api_type == "anthropic":
+                client = self.anthropic_client
+                if client is None:
+                    return validate_response(make_error_response(
+                        message="Cliente de Anthropic no disponible: falta la API key."
+                    ))
+                anthropic_system, anthropic_messages = self._to_anthropic_messages(msgs)
+                anthropic_kwargs = self._build_anthropic_request(
+                    model=model,
+                    messages=anthropic_messages,
+                    system=anthropic_system,
+                    tools=tools,
+                    temperature=temperature,
+                    top_p=top_p,
+                    max_tokens=max_tokens,
+                    json_mode=json_format or response_format == "json",
+                    extra_kwargs=kwargs,
+                )
+                response = await client.messages.create(**anthropic_kwargs)
+                output = "".join(
+                    str(block.text)
+                    for block in (getattr(response, "content", None) or [])
+                    if getattr(block, "type", None) == "text"
+                )
+                raw_tc = self._anthropic_tool_calls(response)
+                usage_data = self._anthropic_usage(getattr(response, "usage", None)) or {
+                    "prompt_tokens": 0,
+                    "completion_tokens": 0,
+                    "total_tokens": 0,
+                }
+                if cleaned_output and output:
+                    output = self.clean(output)
+                prompt_tokens = usage_data["prompt_tokens"]
+                completion_tokens = usage_data["completion_tokens"]
+                total_tokens = usage_data["total_tokens"]
                 total_time = round(time.time() - _proc_t0, 2)
 
             elif api_type == 'ollama':

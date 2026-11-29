@@ -176,10 +176,12 @@ export function ConfigTab({ verboseMode, onVerboseModeChange }: ConfigTabProps) 
   const KEY_PROVIDER_OPTIONS: Array<{ provider: string; label: string }> = [
     { provider: "groq", label: "Groq" },
     { provider: "google", label: "Google Gemini" },
+    { provider: "anthropic", label: "Anthropic" },
     { provider: "openrouter", label: "OpenRouter" },
     { provider: "openai", label: "OpenAI" },
     { provider: "deepseek", label: "DeepSeek" },
     { provider: "xai", label: "xAI" },
+    { provider: "xiaomi", label: "Xiaomi MiMo" },
     { provider: "togetherai", label: "Together AI" },
     { provider: "fireworks-ai", label: "Fireworks AI" },
     { provider: "cerebras", label: "Cerebras" },
@@ -1635,21 +1637,24 @@ export function ConfigTab({ verboseMode, onVerboseModeChange }: ConfigTabProps) 
         )}
         <div className="space-y-2">
           {emails.map((m) => (
-            <div key={m.alias} className="flex items-center justify-between rounded-lg border border-app-border bg-white px-2 py-1.5">
-              <div className="min-w-0 flex-1">
-                <div className="text-xs text-app-text break-all" title={`${m.alias} — ${m.email}`}>{m.alias} — {m.email}</div>
-                <div className="text-[10px] text-app-text-secondary">{m.provider} · {m.last_status}</div>
+            <div key={m.alias} className="rounded-lg border border-app-border bg-white px-2 py-1.5">
+              <div className="text-xs text-app-text">
+                {m.alias && <div>{m.alias}</div>}
+                <div className="truncate">{m.email}</div>
               </div>
-              <button
-                type="button"
-                onClick={() => handleDeleteMail(m.alias)}
-                disabled={savingMail}
-                className="text-app-text-secondary hover:text-red-500 transition-colors disabled:opacity-50 ml-2 shrink-0"
-                aria-label={`Eliminar ${m.alias}`}
-                title={`Eliminar ${m.alias}`}
-              >
-                <Trash2 size={14} />
-              </button>
+              <div className="mt-0.5 flex items-center justify-between gap-2">
+                <div className="min-w-0 text-[10px] text-app-text-secondary">{m.provider} · {m.last_status}</div>
+                <button
+                  type="button"
+                  onClick={() => handleDeleteMail(m.alias)}
+                  disabled={savingMail}
+                  className="text-app-text-secondary hover:text-red-500 transition-colors disabled:opacity-50 shrink-0"
+                  aria-label={`Eliminar ${m.alias}`}
+                  title={`Eliminar ${m.alias}`}
+                >
+                  <Trash2 size={14} />
+                </button>
+              </div>
             </div>
           ))}
           <div className="rounded-lg border border-app-border bg-white p-2.5 space-y-2">

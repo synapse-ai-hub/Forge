@@ -74,6 +74,12 @@ PROVIDER_REGISTRY: dict[str, dict[str, str | None]] = {
         "base_url": "https://api.x.ai/v1",
         "key_url": "https://console.x.ai/",
     },
+    "xiaomi": {
+        "label": "Xiaomi MiMo",
+        "api_type": "openai-compatible",
+        "base_url": "https://api.xiaomimimo.com/v1",
+        "key_url": None,
+    },
     "togetherai": {
         "label": "Together AI",
         "api_type": "openai-compatible",
@@ -135,12 +141,19 @@ PROVIDER_REGISTRY: dict[str, dict[str, str | None]] = {
         "base_url": None,
         "key_url": "https://aistudio.google.com/apikey",
     },
+    "anthropic": {
+        "label": "Anthropic",
+        "api_type": "anthropic",
+        "base_url": None,
+        "key_url": "https://console.anthropic.com/settings/keys",
+    },
 }
 """Curated providers whose API keys can be managed through this module.
 
 ``api_type`` is ``"openai-compatible"`` (validated and called through the
 OpenAI-compatible ``{base_url}/models`` + chat-completions endpoints) or
-``"google"`` (validated and called through the Gemini SDK).
+``"google"`` (validated and called through the Gemini SDK), or
+``"anthropic"`` (validated and called through the Anthropic SDK).
 """
 
 
@@ -703,6 +716,15 @@ def validate_key(provider: str, api_key: str) -> dict:
                 return {
                     "status": "error",
                     "message": f"API key de Google inválida: {e}",
+                }
+        elif provider_id == "anthropic":
+            from anthropic import Anthropic
+
+            models = list(Anthropic(api_key=key).models.list(limit=1))
+            if not models:
+                return {
+                    "status": "error",
+                    "message": "API key de Anthropic inválida o sin modelos disponibles.",
                 }
         elif PROVIDER_REGISTRY[provider_id].get("api_type") == "openai-compatible":
             # Validate by listing models via the provider's

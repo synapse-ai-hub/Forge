@@ -28,12 +28,14 @@ class ToolCallsMixin:
             # Gemini style dict built in the GOOGLE branch:
             # {"name", "args", "signature"}.
             if isinstance(tc, dict):
-                entry["id"] = f"call_{uuid.uuid4().hex}"
+                entry["id"] = tc.get("id") or f"call_{uuid.uuid4().hex}"
                 entry["name"] = tc.get("name") or ""
                 args = tc.get("args")
                 entry["args"] = args if isinstance(args, dict) else {}
                 if tc.get("signature"):
                     entry["thought_signature"] = tc["signature"]
+                if tc.get("anthropic_content"):
+                    entry["anthropic_content"] = tc["anthropic_content"]
                 normalized.append(entry)
                 continue
             # Gemini FunctionCall style: name/args directly on the object,

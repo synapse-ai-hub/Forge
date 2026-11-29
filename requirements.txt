@@ -12,6 +12,7 @@ anyio>=4.13.0
 # --- LLM ---
 ollama>=0.1.0
 google-genai>=2.25.0
+anthropic>=0.40.0
 openai>=1.0.0
 typesafe-sdk>=0.7.0
 

@@ -1048,6 +1048,7 @@ _NPM_TO_API_TYPE: dict[str, str] = {
     "@ai-sdk/azure": "openai-compatible",
     "@ai-sdk/google": "google",
     "@ai-sdk/google-vertex": "google",
+    "@ai-sdk/anthropic": "anthropic",
     "@ai-sdk/ollama": "ollama",
 }
 """Map models.dev ``npm`` package → provider API type.
@@ -1069,7 +1070,7 @@ def get_provider_api_type(provider: str) -> str:
         provider: Provider name (e.g. ``"openrouter"``, ``"LOCAL"``).
 
     Returns:
-        ``"openai-compatible"``, ``"google"``, ``"ollama"`` or
+        ``"openai-compatible"``, ``"google"``, ``"anthropic"``, ``"ollama"`` or
         ``"unknown"`` (never assumed; unknown must be rejected by the
         caller with a clear message).
     """

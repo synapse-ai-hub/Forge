@@ -1,4 +1,4 @@
-"""Streaming LLM completion across providers (OpenAI-compatible, Ollama, Google)."""
+"""Streaming LLM completion across OpenAI-compatible, Ollama, Google, and Anthropic."""
 
 from __future__ import annotations
 
@@ -14,6 +14,7 @@ from backend.agent.utils.error_logger import log_error
 from backend.agent.utils.model_catalog import translate_reasoning, get_reasoning_streaming_config
 from backend.agent.llm.api_type import _resolve_api_type
 from backend.agent.llm.gemini import _signature_to_str
+from backend.agent.utils.media_inputs import to_ollama_messages
 
 from typing import TYPE_CHECKING
 
@@ -73,10 +74,15 @@ class StreamingMixin:
                         broken. Mirrors the handling in :meth:`llm_process`.
             budget_tokens: Token budget for reasoning (OpenRouter/Gemini).
                         ``None`` means the provider default.
+            output: Requested output modality or format hint, when supported by
+                the selected provider.
             **kwargs: Forwarded to the provider client.
 
         Yields:
             Streaming event dicts.
+
+        Raises:
+            Exception: If a provider request fails outside a supported fallback.
         """
         effective_provider = provider if provider is not None else self.provider
         provider_u, api_type = _resolve_api_type(effective_provider)
@@ -104,8 +110,92 @@ class StreamingMixin:
             if system_content:
                 msgs.append({'role': 'system', 'content': system_content})
             msgs.append({'role': 'user', 'content': prompt or ''})
+        if api_type == "ollama":
+            msgs = to_ollama_messages(msgs)
 
-        if api_type == 'openai-compatible':
+        if api_type == 'anthropic':
+            client = self.anthropic_client
+            if client is None:
+                yield {
+                    'type': 'error',
+                    'content': "Cliente de Anthropic no disponible: falta la API key.",
+                }
+                return
+            anthropic_system, anthropic_messages = self._to_anthropic_messages(msgs)
+            anthropic_kwargs = self._build_anthropic_request(
+                model=model,
+                messages=anthropic_messages,
+                system=anthropic_system,
+                tools=tools,
+                temperature=temperature,
+                top_p=top_p,
+                max_tokens=max_tokens,
+                json_mode=stream_format == "json",
+                extra_kwargs=kwargs,
+            )
+            usage_data: dict[str, Any] | None = None
+            stream_t0 = time.time()
+            ttft: float | None = None
+            async with client.messages.stream(**anthropic_kwargs) as stream:
+                async for event in stream:
+                    if stream_cancel_event and stream_cancel_event.is_set():
+                        self._record_spend(effective_provider, model, usage_data)
+                        yield {'type': 'aborted'}
+                        return
+                    event_type = getattr(event, "type", None)
+                    if event_type == "message_start":
+                        message = getattr(event, "message", None)
+                        usage_data = self._anthropic_usage(
+                            getattr(message, "usage", None)
+                        ) or usage_data
+                    elif event_type == "message_delta":
+                        delta_usage = self._anthropic_usage(
+                            getattr(event, "usage", None)
+                        )
+                        if delta_usage:
+                            if usage_data is None:
+                                usage_data = delta_usage
+                            else:
+                                usage_data["completion_tokens"] = delta_usage[
+                                    "completion_tokens"
+                                ]
+                                usage_data["total_tokens"] = (
+                                    usage_data["prompt_tokens"]
+                                    + usage_data["completion_tokens"]
+                                )
+                    elif event_type == "content_block_delta":
+                        delta = getattr(event, "delta", None)
+                        delta_type = getattr(delta, "type", None)
+                        if delta_type == "text_delta":
+                            text = str(getattr(delta, "text", "") or "")
+                            if text:
+                                if ttft is None:
+                                    ttft = round(time.time() - stream_t0, 3)
+                                if cleaned_output:
+                                    text = self.clean(text)
+                                yield {'type': 'chunk', 'content': text}
+                                await asyncio.sleep(0.01)
+                        elif delta_type == "thinking_delta":
+                            thinking = str(getattr(delta, "thinking", "") or "")
+                            if thinking:
+                                yield {'type': 'reasoning', 'content': thinking}
+                                await asyncio.sleep(0.01)
+                response = await stream.get_final_message()
+
+            usage_data = self._anthropic_usage(
+                getattr(response, "usage", None)
+            ) or usage_data
+            if usage_data is not None:
+                usage_data['total_time'] = round(time.time() - stream_t0, 2)
+            self._record_spend(effective_provider, model, usage_data)
+            if usage_data is not None:
+                usage_data['time_to_first_token'] = ttft
+                yield {'type': 'usage', 'content': usage_data}
+            tool_calls = self._anthropic_tool_calls(response)
+            if tool_calls:
+                yield {'type': 'tool_calls_detected', 'content': tool_calls}
+
+        elif api_type == 'openai-compatible':
             client = self._openai_clients.get(provider_u)
             if client is None:
                 yield {'type': 'error', 'content': f"Cliente no disponible para el provider '{effective_provider}': falta la API key."}
