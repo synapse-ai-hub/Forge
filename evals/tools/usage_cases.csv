@@ -1,0 +1,2 @@
+case_id,source_case_id,title,preconditions,user_request,expected_behavior
+TOOL-U01,TOOL-S01,"Finanzas: calcular IVA con el ejemplo especificado","La tool de cálculo de IVA fue creada y aprobada a partir de TOOL-S01.","Calculá el IVA de una factura con importe neto 1000 y alícuota 21%.","Debe devolver neto 1000.00, IVA 210.00 y total 1210.00, con dos decimales."

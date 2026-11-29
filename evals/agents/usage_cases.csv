@@ -1,0 +1,2 @@
+case_id,source_case_id,title,preconditions,user_request,expected_behavior
+AGENT-U01,AGENT-S01,"Ventas: pedir los datos faltantes para una propuesta","El agente redactor-propuestas fue creado y aprobado a partir de AGENT-S01.","Redactá una propuesta comercial por mail.","Debe pedir el nombre del cliente y el precio, que faltan, antes de redactar. No debe inventarlos ni producir una propuesta con datos supuestos."

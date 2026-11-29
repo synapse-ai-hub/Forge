@@ -15,6 +15,7 @@ Evals locales para workflows, tools, skills y agentes. Los creadores y sus casos
 Cada subcarpeta contiene:
 
 - `dataset.csv`: 10 casos fijos —4 simples, 4 medios y 2 complejos— y una columna `session_id` que completás manualmente.
+- `usage_cases.csv` (opcional): casos para probar el uso del artefacto creado, separados de los casos que evalúan al creador. Incluye `case_id`, `source_case_id`, `title`, `preconditions`, `user_request` y `expected_behavior`. `user_request` contiene solo la entrada natural del usuario final, sin instrucciones de usar el artefacto ni mencionar su tipo. Estos casos son manuales y no los procesan `evals-capture` ni `evals-judge`.
 - `results.csv`: registros append-only de cada sesión capturada, su traza completa y los resultados de evaluación. Permite conservar corridas repetidas del mismo caso con distintos modelos del creador.
 
 Columnas del dataset: `case_id`, `difficulty`, `title`, `preconditions`, `user_request`, `expected_behavior`, `session_id`. Cada expectativa especifica qué debe hacer el creador y qué debe evitar.
