@@ -55,7 +55,7 @@ export interface Message {
   reasoning?: string;
   blocks?: ContentBlock[];
   /** Attached files for user messages (shown as chips) */
-  files?: Array<{ name: string; size?: number }>;
+  files?: Array<{ id?: number; name: string; size?: number }>;
   /** Legacy – kept for backward compat during streaming */
   toolCalls?: Array<{ tool: string; parameters: Record<string, any> }>;
   toolResults?: Array<{ tool: string; result: any }>;

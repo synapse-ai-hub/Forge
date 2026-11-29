@@ -44,13 +44,13 @@ router = APIRouter(tags=["sessions"])
 
 
 def _fetch_attachments(session_id: str) -> dict[int, list[dict]]:
-    """Fetch attachment file names and sizes grouped by turn_number for a session.
+    """Fetch attachment ids, file names, and sizes grouped by turn_number.
 
     Args:
         session_id: Session identifier.
 
     Returns:
-        Dict mapping turn_number -> list of {"name": str, "size": int} dicts.
+        Dict mapping turn_number to attachment metadata dictionaries.
     """
     try:
         with get_connection() as conn:
@@ -62,7 +62,9 @@ def _fetch_attachments(session_id: str) -> dict[int, list[dict]]:
         attachments: dict[int, list[dict]] = {}
         for row in rows:
             tn = row["turn_number"]
-            attachments.setdefault(tn, []).append({"name": row["file_name"], "size": row["size"]})
+            attachments.setdefault(tn, []).append(
+                {"id": row["id"], "name": row["file_name"], "size": row["size"]}
+            )
         return attachments
     except Exception as exc:
         log_error(str(exc), source="sessions.py:_fetch_attachments")
@@ -397,6 +399,49 @@ async def open_attachment_by_name(session_id: str, file_name: str):
     except Exception as exc:
         log_error(str(exc), source="sessions.py:open_attachment_by_name")
         logger.exception("Error opening attachment %s: %s", file_name, exc)
+        return JSONResponse(
+            status_code=500,
+            content=validate_response(make_error_response(message="Error al abrir el archivo", usage=zero_usage())),
+        )
+
+
+@router.get("/sessions/{session_id}/attachments/by-id/{attachment_id}")
+async def open_attachment_by_id(session_id: str, attachment_id: int):
+    """Open an attachment by its unique database id.
+
+    Args:
+        session_id: Session that owns the file.
+        attachment_id: Attachment row identifier.
+
+    Returns:
+        The file bytes inline, or 404 when missing.
+    """
+    import mimetypes
+
+    from fastapi.responses import JSONResponse, Response
+
+    try:
+        with get_connection() as conn:
+            row = conn.execute(
+                "SELECT file_name, content FROM attachments WHERE session_id = ? AND id = ?",
+                (session_id, attachment_id),
+            ).fetchone()
+        if row is None or row["content"] is None:
+            return JSONResponse(
+                status_code=404,
+                content=validate_response(make_error_response(message="Archivo no encontrado", usage=zero_usage())),
+            )
+        data = bytes(row["content"])
+        name = (row["file_name"] or "archivo").replace('"', "").replace("\r", "").replace("\n", "")
+        media, _ = mimetypes.guess_type(name)
+        return Response(
+            content=data,
+            media_type=media or "application/octet-stream",
+            headers={"Content-Disposition": f'inline; filename="{name}"'},
+        )
+    except Exception as exc:
+        log_error(str(exc), source="sessions.py:open_attachment_by_id")
+        logger.exception("Error opening attachment with id %s.", attachment_id)
         return JSONResponse(
             status_code=500,
             content=validate_response(make_error_response(message="Error al abrir el archivo", usage=zero_usage())),

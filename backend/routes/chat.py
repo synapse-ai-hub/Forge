@@ -35,6 +35,11 @@ from backend.agent.loop import AgentLoop
 from backend.agent.utils.error_logger import log_error, set_error_context, reset_error_context
 from backend.agent.utils.db import db_transaction, get_connection
 from backend.agent.utils.queries import load_query
+from backend.agent.utils.media_inputs import (
+    get_image_mime_type,
+    is_image_upload,
+    model_supports_image_input,
+)
 from backend.instances import agent, session_manager
 from backend.routes.file_text_extractor import (
     ExtractionResult,
@@ -49,6 +54,7 @@ router = APIRouter(tags=["chat"])
 MAX_ATTACHMENTS = 3
 MAX_TOTAL_SIZE_MB = 25
 MAX_TOTAL_SIZE_BYTES = MAX_TOTAL_SIZE_MB * 1024 * 1024
+MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024
 
 
 def _save_attachments(session_id: str, turn_number: int, files_data: list[tuple[str, bytes, str]]) -> None:
@@ -58,6 +64,9 @@ def _save_attachments(session_id: str, turn_number: int, files_data: list[tuple[
         session_id: The session identifier.
         turn_number: The turn number for this conversation turn.
         files_data: List of (filename, binary_content, extracted_text) tuples.
+
+    Raises:
+        Exception: If the attachment data cannot be saved.
     """
     if not files_data:
         return
@@ -71,7 +80,8 @@ def _save_attachments(session_id: str, turn_number: int, files_data: list[tuple[
                 )
     except Exception as exc:
         log_error(str(exc), source="backend/routes/chat.py:_save_attachments")
-        logger.warning("Failed to save attachments: %s", exc)
+        logger.exception("Failed to save attachments.")
+        raise
 
 
 def _get_last_assistant_text(session_id: str, turn_number: int) -> str:
@@ -99,7 +109,7 @@ def _get_last_assistant_text(session_id: str, turn_number: int) -> str:
     return ""
 
 
-@router.post("/chat")
+@router.post("/chat", response_model=None)
 async def chat_endpoint(
     request: Request,
     message: str = Form(...),
@@ -107,7 +117,7 @@ async def chat_endpoint(
     stream_id: str | None = Form(None),
     telegram_chat_id: str | None = Form(None),
     files: Optional[list[UploadFile]] = File(None),
-) -> StreamingResponse:
+) -> StreamingResponse | JSONResponse:
     """Stream a conversation turn via Server-Sent Events.
 
     Accepts the user's message as ``FormData``, optionally with attached
@@ -132,27 +142,92 @@ async def chat_endpoint(
     # Process uploaded files with limits: max 3 files, max 25 MB total
     file_contents: list[tuple[str, str]] = []  # (filename, extracted_text) for the loop
     files_data: list[tuple[str, bytes, str]] = []  # (filename, binary_content, extracted_text) for DB
+    image_contents: list[tuple[str, str, bytes]] = []
     total_size = 0
     if files:
         if len(files) > MAX_ATTACHMENTS:
-            logger.warning("Too many files: %d (max %d)", len(files), MAX_ATTACHMENTS)
-            # Only process first MAX_ATTACHMENTS files
-            files = files[:MAX_ATTACHMENTS]
+            return JSONResponse(
+                status_code=413,
+                content={
+                    "status": "error",
+                    "message": f"Se permiten hasta {MAX_ATTACHMENTS} archivos por mensaje.",
+                },
+            )
+
+        image_mimes: dict[int, str] = {}
+        for i, file in enumerate(files):
+            filename = file.filename or f"archivo_{i + 1}"
+            if not is_image_upload(filename, file.content_type):
+                continue
+            mime_type = get_image_mime_type(filename, file.content_type)
+            if mime_type is None:
+                return JSONResponse(
+                    status_code=400,
+                    content={
+                        "status": "error",
+                        "message": f"Formato de imagen no compatible: {filename}. Usá GIF, JPEG, PNG o WebP.",
+                    },
+                )
+            image_mimes[i] = mime_type
+
+        if image_mimes:
+            supports_images = await asyncio.to_thread(
+                model_supports_image_input,
+                getattr(agent, "provider", None),
+                getattr(agent, "_resolved_model", None),
+            )
+            if not supports_images:
+                return JSONResponse(
+                    status_code=400,
+                    content={
+                        "status": "error",
+                        "message": "El modelo seleccionado no admite imágenes de entrada.",
+                    },
+                )
+
         for i, file in enumerate(files):
             filename = file.filename or f"archivo_{i + 1}"
             try:
                 content = await file.read()
             except Exception as exc:
                 log_error(str(exc), source="backend/routes/chat.py:file_read")
-                logger.warning("Error reading file %s: %s", filename, exc)
-                content = b""
+                logger.exception("Error reading attachment %s.", filename)
+                return JSONResponse(
+                    status_code=400,
+                    content={"status": "error", "message": f"No se pudo leer el archivo {filename}."},
+                )
             
             # Check total size limit
             total_size += len(content)
             if total_size > MAX_TOTAL_SIZE_BYTES:
-                logger.warning("Total size exceeds %d MB limit", MAX_TOTAL_SIZE_MB)
-                break
-            
+                return JSONResponse(
+                    status_code=413,
+                    content={
+                        "status": "error",
+                        "message": f"Los archivos superan el límite total de {MAX_TOTAL_SIZE_MB} MB.",
+                    },
+                )
+
+            if i in image_mimes:
+                if not content:
+                    return JSONResponse(
+                        status_code=400,
+                        content={"status": "error", "message": f"La imagen {filename} está vacía."},
+                    )
+                if len(content) > MAX_FILE_SIZE_BYTES:
+                    return JSONResponse(
+                        status_code=413,
+                        content={
+                            "status": "error",
+                            "message": f"El archivo {filename} supera el límite de 10 MB.",
+                        },
+                    )
+                image_contents.append((filename, image_mimes[i], content))
+                placeholder = "[Imagen adjunta; contenido visual disponible para el modelo.]"
+                file_contents.append((filename, placeholder))
+                files_data.append((filename, content, placeholder))
+                continue
+
             result: ExtractionResult = extract_text_from_bytes(filename, content)
             if not result.success:
                 if result.error_code in ("file_too_large", "unsupported_type", "missing_dependency"):
@@ -200,8 +275,8 @@ async def chat_endpoint(
         error_ctx_token = set_error_context(session_id=session_id, turn_number=turn_number)
         try:
             # Media-only models (TTS / image, no text output) run a
-            # one-shot turn outside the agent loop: single direct SDK
-            # call with only the user's text.
+            # one-shot turn outside the agent loop: a direct SDK call
+            # with the user's text and any validated images.
             use_oneshot = False
             try:
                 from backend.agent.llm.outputs import is_media_only_turn
@@ -226,6 +301,7 @@ async def chat_endpoint(
                     agent=agent,
                     session_manager=session_manager,
                     stream_cancel_event=stream_cancel_event,
+                    image_contents=image_contents or None,
                 )
             else:
                 agent_loop = AgentLoop(
@@ -237,6 +313,7 @@ async def chat_endpoint(
                     user_message=message,
                     file_contents=file_contents,
                     stream_cancel_event=stream_cancel_event,
+                    image_contents=image_contents or None,
                 )
             async for sse_event in event_source:
                 # If client disconnected, signal cancellation but let generator finish naturally

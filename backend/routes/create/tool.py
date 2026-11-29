@@ -79,7 +79,7 @@ def _setup_text(name: str | None, descripcion: str, parametros: list | None, dat
     return "\n".join(lines)
 
 
-@router.post("/tool")
+@router.post("/tool", response_model=None)
 async def post_create_tool_stream(
     descripcion: str = Form(...),
     name: str | None = Form(None),
@@ -89,7 +89,7 @@ async def post_create_tool_stream(
     model: str | None = Form(None),
     provider: str | None = Form(None),
     files: Optional[list[UploadFile]] = File(None),
-):
+) -> StreamingResponse | JSONResponse:
     """Stream one turn of the tool creator.
 
     Accepts setup fields as ``FormData`` with optional file attachments
@@ -119,8 +119,21 @@ async def post_create_tool_stream(
     parametros_list = parse_creator_list(parametros)
     datos_list = parse_creator_list(datos)
 
+    parameters: dict | None = None
+    resolved_model: str | None = None
+    resolved_provider: str | None = None
+    if model or provider:
+        resolved_model, resolved_provider = resolve_create_model_provider(model, provider)
+        parameters = {"model": resolved_model, "provider": resolved_provider}
+
     try:
-        file_contents, raw_files = await process_creator_attachments(files, cid, creator_sessions)
+        file_contents, raw_files, image_contents = await process_creator_attachments(
+            files,
+            cid,
+            creator_sessions,
+            model=resolved_model,
+            provider=resolved_provider,
+        )
     except ValueError as exc:
         return error_response(str(exc))
 
@@ -141,11 +154,6 @@ async def post_create_tool_stream(
         user_message = descripcion
         user_setup = None
 
-    parameters: dict | None = None
-    if model or provider:
-        resolved_model, resolved_provider = resolve_create_model_provider(model, provider)
-        parameters = {"model": resolved_model, "provider": resolved_provider}
-
     try:
         from backend.agent.utils.email_accounts import load_email_accounts_text
 
@@ -164,6 +172,7 @@ async def post_create_tool_stream(
             user_setup=user_setup,
             parameters=parameters,
             file_contents=file_contents or None,
+            image_contents=image_contents or None,
         ),
         media_type="text/event-stream",
     )

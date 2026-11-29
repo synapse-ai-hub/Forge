@@ -1,10 +1,10 @@
 """Media one-shot runner (TTS / image models).
 
 Audio-only and image-only models cannot chat: each turn is a single
-direct SDK call with only the user's text — no history, no tools, no
-system prompt, no decision agent, no iterations. This module runs that
-turn outside the agent loop and yields the same SSE event shapes the
-frontend already handles (``audio``/``image``, ``usage``,
+direct SDK call with the user's text and optional validated image inputs —
+no history, no tools, no system prompt, no decision agent, no iterations.
+This module runs that turn outside the agent loop and yields the same SSE
+event shapes the frontend already handles (``audio``/``image``, ``usage``,
 ``session_title``, ``[DONE]``).
 """
 from __future__ import annotations
@@ -101,20 +101,23 @@ async def run_media_oneshot(
     agent: Any,
     session_manager: Any,
     stream_cancel_event: asyncio.Event | None = None,
+    image_contents: list[tuple[str, str, bytes]] | None = None,
 ) -> AsyncGenerator[str, None]:
     """Run one media turn (TTS/image one-shot) without the agent loop.
 
-    Single direct SDK call with only the user's text. Persists the user
-    and assistant rows, the turn title (fallback, media models cannot
-    produce text titles) and multimodal embeddings of the pair.
+    Single direct SDK call with the user's text and optional images.
+    Persists the user and assistant rows, the turn title (fallback,
+    media models cannot produce text titles) and multimodal embeddings
+    of the pair.
 
     Args:
         session_id: Unique session identifier.
-        user_message: User message text (only input sent to the model).
+        user_message: User message text.
         turn_number: Turn number inside the session.
         agent: ``Agent`` instance (model resolution + LLM clients).
         session_manager: ``SessionManager`` for SQLite.
         stream_cancel_event: Optional cancellation event.
+        image_contents: Optional ``(filename, MIME type, bytes)`` images.
 
     Yields:
         SSE-formatted strings (``audio``/``image``, ``usage``,
@@ -190,16 +193,21 @@ async def run_media_oneshot(
     # Same as the loop: the frontend uses it to tag messages and feedback.
     yield _sse({"type": "turn", "content": turn_number})
 
-    # --- Single direct SDK call: only the user's text, no tools ---
+    # --- Single direct SDK call: no tools or conversation history ---
     # Bounded by a timeout: a hung provider call must fail cleanly
     # (error row + error event) instead of hanging the turn forever.
     # Defaults mirror the loop's media steps (temperature 0.0, top_p 0.5).
     _t0 = time.time()
     try:
+        from backend.agent.utils.media_inputs import build_multimodal_user_content
+
+        model_input: str | list[dict[str, Any]] = user_message
+        if image_contents:
+            model_input = build_multimodal_user_content(user_message, image_contents)
         result = await asyncio.wait_for(
             agent.llm_process(
                 model,
-                messages=[{"role": "user", "content": user_message}],
+                messages=[{"role": "user", "content": model_input}],
                 temperature=0.0,
                 top_p=0.5,
                 max_tokens=8192,

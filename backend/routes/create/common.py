@@ -13,6 +13,7 @@ import asyncio
 import json
 import logging
 import time
+from collections.abc import AsyncGenerator
 from pathlib import Path
 from typing import Any
 
@@ -53,7 +54,8 @@ it loads the reference files listed in a skill.
 """
 
 _CREATOR_MAX_FILES = 3
-_CREATOR_MAX_TOTAL_BYTES = 1 * 1024 * 1024
+_CREATOR_MAX_FILE_BYTES = 10 * 1024 * 1024
+_CREATOR_MAX_TOTAL_BYTES = 25 * 1024 * 1024
 
 
 def parse_creator_list(value: str | None) -> list:
@@ -96,51 +98,102 @@ async def process_creator_attachments(
     files: list[UploadFile] | None,
     creator_id: str,
     session_manager: Any,
-) -> tuple[list[tuple[str, str]], list[tuple[str, bytes]]]:
+    model: str | None = None,
+    provider: str | None = None,
+) -> tuple[list[tuple[str, str]], list[tuple[str, bytes]], list[tuple[str, str, bytes]]]:
     """Extract text from creator attachments and persist binaries.
 
     Shared by the four creators so setup and iteration turns behave like
     the main chat: files travel as extracted text in ``file_contents``
-    (injected into the prompt via ``loop.run`` -> ``build_user_message``
-    -> ``<inicio_adjuntos>``) and binaries persist in ``attachments``
-    with ``session_id = creator_id`` for later download.
+    while supported images are passed as multimodal input. All binaries
+    persist in ``attachments`` with ``session_id = creator_id`` for later
+    download.
 
     Args:
         files: Optional list of ``UploadFile`` from the request.
         creator_id: Creator conversation id (used as ``session_id``).
         session_manager: Creator session manager of the kind.
+        model: Optional effective model override for this creator turn.
+        provider: Optional effective provider override for this creator turn.
 
     Returns:
-        Tuple ``(file_contents, raw_files)`` where ``file_contents`` is
-        ``[(filename, text)]`` for the loop and ``raw_files`` is
-        ``[(filename, bytes)]`` for the ``setup.files`` metadata.
+        Tuple ``(file_contents, raw_files, image_contents)`` where
+        ``file_contents`` is ``[(filename, text)]`` for the loop,
+        ``raw_files`` is ``[(filename, bytes)]`` for setup metadata, and
+        ``image_contents`` is ``[(filename, mime_type, bytes)]`` for the LLM.
 
     Raises:
-        ValueError: If the attachments exceed ``_CREATOR_MAX_TOTAL_BYTES``.
+        ValueError: If images are unsupported by the effective model or
+            attachments exceed their size limits.
     """
     from datetime import datetime
 
     from backend.agent.utils.db import db_transaction
+    from backend.instances import agent
+    from backend.agent.utils.media_inputs import (
+        get_image_mime_type,
+        is_image_upload,
+        model_supports_image_input,
+    )
     from backend.agent.utils.queries import load_query
     from backend.routes.file_text_extractor import extract_text_from_bytes
 
     file_contents: list[tuple[str, str]] = []
     raw_files: list[tuple[str, bytes]] = []
+    image_contents: list[tuple[str, str, bytes]] = []
     if not files:
-        return file_contents, raw_files
+        return file_contents, raw_files, image_contents
+
+    if len(files) > _CREATOR_MAX_FILES:
+        raise ValueError(f"Se permiten hasta {_CREATOR_MAX_FILES} archivos por turno.")
+    limited_files = files
+    image_files = [
+        file
+        for file in limited_files
+        if is_image_upload(
+            getattr(file, "filename", None) or "",
+            getattr(file, "content_type", None),
+        )
+    ]
+    if image_files:
+        effective_model = model or getattr(agent, "_resolved_model", None)
+        effective_provider = provider or getattr(agent, "provider", None)
+        supports_images = await asyncio.to_thread(
+            model_supports_image_input, effective_provider, effective_model
+        )
+        if not supports_images:
+            raise ValueError("El modelo seleccionado no admite imágenes de entrada.")
+
     try:
         total_bytes = 0
-        for i, file in enumerate(files[:_CREATOR_MAX_FILES]):
+        for i, file in enumerate(limited_files):
             filename = getattr(file, "filename", None) or f"archivo_{i + 1}"
             try:
                 content = await file.read()
             except Exception as exc:
-                logger.warning("Error leyendo archivo %s: %s", filename, exc)
-                continue
+                logger.exception("Error leyendo el adjunto %s.", filename)
+                raise RuntimeError(f"No se pudo leer el archivo {filename}.") from exc
+            if len(content) > _CREATOR_MAX_FILE_BYTES:
+                raise ValueError("Cada adjunto debe tener un máximo de 10 MB.")
             total_bytes += len(content)
             if total_bytes > _CREATOR_MAX_TOTAL_BYTES:
-                raise ValueError("Los adjuntos superan 1 MB en total.")
+                raise ValueError("Los adjuntos superan 25 MB en total.")
             raw_files.append((filename, content))
+            content_type = getattr(file, "content_type", None)
+            if is_image_upload(filename, content_type):
+                if not content:
+                    raise ValueError(f"La imagen {filename} está vacía.")
+                mime_type = get_image_mime_type(filename, content_type)
+                if mime_type is None:
+                    raise ValueError(
+                        f"Formato de imagen no compatible: {filename}. "
+                        "Usá GIF, JPEG, PNG o WebP."
+                    )
+                file_contents.append(
+                    (filename, "[Imagen adjunta; contenido visual disponible para el modelo.]")
+                )
+                image_contents.append((filename, mime_type, content))
+                continue
             try:
                 result = extract_text_from_bytes(filename, content)
                 file_contents.append((filename, result.text or f"[Error al procesar {filename}]"))
@@ -148,22 +201,20 @@ async def process_creator_attachments(
                 logger.warning("Error extrayendo texto de %s: %s", filename, exc)
                 file_contents.append((filename, f"[Error al procesar {filename}.]"))
         if raw_files:
-            try:
-                turn_number = session_manager.get_last_turn_number(creator_id) + 1
-                now = datetime.now().isoformat()
-                with db_transaction() as conn:
-                    for filename, blob in raw_files:
-                        conn.execute(
-                            load_query("attachments/insert.sql"),
-                            (creator_id, turn_number, filename, len(blob), blob, now),
-                        )
-            except Exception as exc:
-                logger.warning("No se pudieron guardar adjuntos del creador %s: %s", creator_id, exc)
+            turn_number = session_manager.get_last_turn_number(creator_id) + 1
+            now = datetime.now().isoformat()
+            with db_transaction() as conn:
+                for filename, blob in raw_files:
+                    conn.execute(
+                        load_query("attachments/insert.sql"),
+                        (creator_id, turn_number, filename, len(blob), blob, now),
+                    )
     except ValueError:
         raise
-    except Exception as exc:
-        logger.warning("Error procesando adjuntos del creador: %s", exc)
-    return file_contents, raw_files
+    except Exception:
+        logger.exception("Error procesando adjuntos del creador.")
+        raise
+    return file_contents, raw_files, image_contents
 
 
 _TOOLS_DIR = get_tools_dir()
@@ -243,7 +294,12 @@ def prompt_error_stream() -> StreamingResponse:
     Returns:
         A ``StreamingResponse`` with the error event and ``[DONE]``.
     """
-    async def _events():
+    async def _events() -> AsyncGenerator[str, None]:
+        """Yield the creator prompt-load error and terminate the SSE stream.
+
+        Yields:
+            Serialized error event followed by the stream completion marker.
+        """
         yield _sse({
             "type": "error",
             "content": "En este momento no se puede ejecutar la solicitud. Por favor, intentá más tarde.",
@@ -430,11 +486,12 @@ async def stream_creator_turn(
     creator_id: str,
     user_message: str,
     system_prompt: str,
-    session_manager,
-    user_setup: dict | None = None,
-    parameters: dict | None = None,
+    session_manager: Any,
+    user_setup: dict[str, Any] | None = None,
+    parameters: dict[str, Any] | None = None,
     file_contents: list[tuple[str, str]] | None = None,
-):
+    image_contents: list[tuple[str, str, bytes]] | None = None,
+) -> AsyncGenerator[str, None]:
     """Run one creator turn on the agent loop and stream it as SSE.
 
     The turn runs exactly like a chat turn (same loop, same events) with a
@@ -455,6 +512,7 @@ async def stream_creator_turn(
         parameters: Optional ``{"model", "provider"}`` override chosen by
             the user for this turn.
         file_contents: Optional ``(filename, text)`` attachments.
+        image_contents: Optional ``(filename, MIME type, bytes)`` images.
 
     Yields:
         Serialized SSE lines (``data: {...}\\n\\n``) plus ``data: [DONE]``.
@@ -500,6 +558,7 @@ async def stream_creator_turn(
             session_id=creator_id,
             user_message=user_message,
             file_contents=file_contents,
+            image_contents=image_contents,
             system_prompt=system_prompt,
             tool_permissions=tool_permissions,
             parameters=parameters,

@@ -3,6 +3,7 @@ import {
   useEffect,
   useRef,
   useState,
+  type ClipboardEvent,
   type KeyboardEvent,
   type ChangeEvent,
   type FormEvent,
@@ -25,6 +26,12 @@ import { CreatorHistory } from "../components/CreatorHistory";
 import { newCreatorId, type CreatorConversation } from
 "../services/creatorHistoryService";
 import { useCreatorVerify, VerifyToastBanner } from "../hooks/useCreatorVerify";
+import { useImageInputSupport } from "../hooks/useImageInputSupport";
+import {
+  getPastedImageFiles,
+  isSupportedImageFile,
+  withOptionalImageAccept,
+} from "../utils/fileAttachments";
 
 const API = API_BASE_URL + "/api";
 
@@ -42,7 +49,9 @@ const ALLOWED_FILE_TYPES = [
   "text/xml",
 ];
 const MAX_FILES = 3;
-const MAX_TOTAL_SIZE = 1 * 1024 * 1024;
+const MAX_FILE_SIZE = 10 * 1024 * 1024;
+const MAX_TOTAL_SIZE = 25 * 1024 * 1024;
+const CREATOR_DOCUMENT_ACCEPT = ".md,.txt,.json,.csv,.yaml,.yml,.xml,.pdf,.docx,.doc,.xlsx,.xls";
 
 /** Generate a unique ID with safe fallback when crypto is unavailable. */
 function generateId(): string {
@@ -64,6 +73,11 @@ export function AgentInterface() {
   /* Selección efímera de modelo cloud para esta tarea (no se persiste) */
   const [createModel, setCreateModel] = useState<string | null>(null);
   const [createProvider, setCreateProvider] = useState<string | null>(null);
+  const { imageInputSupported, imageSupportError } = useImageInputSupport(
+    createModel,
+    createProvider,
+    true,
+  );
   /* Sin proveedores cloud configurados: la creación queda bloqueada */
   const [noProviders, setNoProviders] = useState(false);
 
@@ -165,15 +179,27 @@ export function AgentInterface() {
   }, [input]);
 
   /* ---- file validation (igual que chat principal y skill) ---- */
-  const handleFilesSelected = useCallback(
-    (e: ChangeEvent<HTMLInputElement>) => {
-      const selected = Array.from(e.target.files || []);
+  const addFiles = useCallback(
+    (selected: File[]) => {
       const valid: File[] = [];
       let warning: string | null = null;
       let currentTotalSize = files.reduce((sum, f) => sum + f.size, 0);
       for (const f of selected) {
-        if (!ALLOWED_FILE_TYPES.includes(f.type) && !f.name.match(/\.(csv|xlsx|xls|md|txt|json|xml|yaml|yml|pdf|docx|doc)$/i)) {
-          warning = `Tipo de archivo no soportado: ${f.name}. Permitidos: PDF, DOCX, XLSX, TXT, CSV, JSON, XML.`;
+        const isImage = isSupportedImageFile(f);
+        if (isImage && !imageInputSupported) {
+          warning = `El modelo seleccionado no admite imágenes: ${f.name}.`;
+          continue;
+        }
+        if (
+          !ALLOWED_FILE_TYPES.includes(f.type) &&
+          !f.name.match(/\.(csv|xlsx|xls|md|txt|json|xml|yaml|yml|pdf|docx|doc)$/i) &&
+          !(imageInputSupported && isImage)
+        ) {
+          warning = `Tipo de archivo no soportado: ${f.name}.`;
+          continue;
+        }
+        if (f.size > MAX_FILE_SIZE) {
+          warning = `Archivo demasiado grande: ${f.name} (máx 10 MB).`;
           continue;
         }
         if (valid.length + files.length >= MAX_FILES) {
@@ -189,10 +215,27 @@ export function AgentInterface() {
       }
       if (warning) setFileWarning(warning);
       setFiles((prev) => [...prev, ...valid]);
+    },
+    [files, imageInputSupported],
+  );
+
+  const handleFilesSelected = useCallback(
+    (e: ChangeEvent<HTMLInputElement>) => {
+      addFiles(Array.from(e.target.files || []));
       if (fileInputRef.current) fileInputRef.current.value = "";
       if (setupFileInputRef.current) setupFileInputRef.current.value = "";
     },
-    [files],
+    [addFiles],
+  );
+
+  const handlePaste = useCallback(
+    (e: ClipboardEvent<HTMLTextAreaElement>) => {
+      const pastedImages = getPastedImageFiles(e.clipboardData);
+      if (pastedImages.length === 0) return;
+      e.preventDefault();
+      addFiles(pastedImages);
+    },
+    [addFiles],
   );
 
   const removeFile = useCallback((index: number) => {
@@ -219,6 +262,10 @@ export function AgentInterface() {
   const enviar = useCallback(
     async (texto: string, archivos: File[]) => {
       if (isStreaming) return;
+      if (!imageInputSupported && archivos.some(isSupportedImageFile)) {
+        setFileWarning("El modelo seleccionado no admite imágenes; quitá las imágenes adjuntas antes de enviar.");
+        return;
+      }
       setInput("");
       setFiles([]);
       setChatError(null);
@@ -494,7 +541,7 @@ export function AgentInterface() {
         setHistoryKey((k) => k + 1);
       }
     },
-    [isStreaming, nombre, createModel, createProvider, seleccion],
+    [isStreaming, nombre, createModel, createProvider, seleccion, imageInputSupported],
   );
 
   /* ---- enviar desde el chat ---- */
@@ -530,10 +577,14 @@ export function AgentInterface() {
       const desc = descripcion.trim();
       if (!desc) { setSetupError("Completá la descripción."); return; }
       if (nameVal && !validarNombre(nameVal)) { setSetupError("Corregí el campo Nombre."); return; }
+      if (!imageInputSupported && files.some(isSupportedImageFile)) {
+        setSetupError("El modelo seleccionado no admite imágenes. Quitá las imágenes adjuntas.");
+        return;
+      }
       setSetupDone(true);
       enviar(desc, files);
     },
-    [nombre, descripcion, enviar, validarNombre, files],
+    [nombre, descripcion, enviar, validarNombre, files, imageInputSupported],
   );
 
   const setupKeyDown = useCallback(
@@ -688,6 +739,7 @@ export function AgentInterface() {
                   rows={4}
                   value={descripcion}
                   onChange={(e) => setDescripcion(e.target.value)}
+                  onPaste={handlePaste}
                   className="w-full border border-app-border rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-app-primary-light focus:border-app-primary resize-y"
                   placeholder="Ej: Un agente que analice datos de ventas y genere reportes con gráficos. Solo usa tools de lectura y shell. No modifica archivos."
                 />
@@ -715,9 +767,9 @@ export function AgentInterface() {
                 <span className="block text-sm font-medium text-gray-700 mb-1">
                   Archivos adjuntos <span className="text-xs text-app-text-secondary">(opcional)</span>
                 </span>
-                <p className="text-xs text-app-text-secondary mb-2">
-                  Podés adjuntar <strong>.md</strong>, <strong>.txt</strong>, <strong>.json</strong>, <strong>.csv</strong>, <strong>.pdf</strong>, <strong>.docx</strong>, <strong>.xlsx</strong> como referencia. Se inyectan en el prompt como en el chat principal.
-                </p>
+                {imageSupportError && (
+                  <p className="text-xs text-app-text-secondary mb-2">{imageSupportError}</p>
+                )}
                 {fileWarning && (
                   <FileWarningBanner message={fileWarning} onDismiss={() => setFileWarning(null)} />
                 )}
@@ -732,13 +784,14 @@ export function AgentInterface() {
                   ref={setupFileInputRef}
                   type="file"
                   multiple
-                  accept=".md,.txt,.json,.csv,.yaml,.yml,.xml,.pdf,.docx,.doc,.xlsx,.xls"
+                  accept={withOptionalImageAccept(CREATOR_DOCUMENT_ACCEPT, imageInputSupported)}
                   className="hidden"
                   onChange={handleFilesSelected}
                 />
                 <button
                   type="button"
                   onClick={() => setupFileInputRef.current?.click()}
+                  title="Adjuntar archivos"
                   className="inline-flex items-center gap-1 text-xs text-app-primary hover:text-app-primary-light font-medium border border-app-border rounded-lg px-3 py-2 bg-white"
                 >
                   <Paperclip size={14} />
@@ -833,15 +886,15 @@ export function AgentInterface() {
                     </div>
                   )}
 
-                  <p className="text-xs text-app-text-secondary mb-2">
-                    Podés adjuntar <strong>.md</strong>, <strong>.txt</strong>, <strong>.json</strong>, <strong>.csv</strong>, <strong>.pdf</strong>, <strong>.docx</strong>, <strong>.xlsx</strong> como referencia. Se inyectan en el prompt como en el chat principal.
-                  </p>
+                  {imageSupportError && (
+                    <p className="text-xs text-app-text-secondary mb-2">{imageSupportError}</p>
+                  )}
 
                   <input
                     ref={fileInputRef}
                     type="file"
                     multiple
-                    accept=".md,.txt,.json,.csv,.yaml,.yml,.xml,.pdf,.docx,.doc,.xlsx,.xls"
+                    accept={withOptionalImageAccept(CREATOR_DOCUMENT_ACCEPT, imageInputSupported)}
                     className="hidden"
                     onChange={handleFilesSelected}
                   />
@@ -884,6 +937,7 @@ export function AgentInterface() {
                       ref={textareaRef}
                       value={input}
                       onChange={(e) => setInput(e.target.value)}
+                      onPaste={handlePaste}
                       onKeyDown={handleKeyDown}
                       placeholder="Escribí tu consulta..."
                       rows={1}
@@ -905,6 +959,7 @@ export function AgentInterface() {
                                  bg-app-primary/10 hover:bg-app-primary/20
                                  text-app-primary transition-all duration-150"
                       aria-label="Adjuntar archivos"
+                      title="Adjuntar archivos"
                     >
                       <Paperclip size={16} />
                     </button>

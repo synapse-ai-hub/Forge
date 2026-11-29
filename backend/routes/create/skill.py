@@ -38,7 +38,7 @@ creator_sessions = CreatorSessionManager(kind="skill")
 """Persistence of the skill creator conversations."""
 
 
-@router.post("/skill")
+@router.post("/skill", response_model=None)
 async def post_create_skill_stream(
     descripcion: str = Form(...),
     name: str | None = Form(None),
@@ -46,7 +46,7 @@ async def post_create_skill_stream(
     model: str | None = Form(None),
     provider: str | None = Form(None),
     files: Optional[list[UploadFile]] = File(None),
-):
+) -> StreamingResponse | JSONResponse:
     """Stream one turn of the skill creator.
 
     Args:
@@ -67,9 +67,22 @@ async def post_create_skill_stream(
     cid = creator_id if creator_id and is_valid_id(creator_id) else str(uuid.uuid4())
     nombre = (name or "").strip() or None
 
+    parameters: dict | None = None
+    resolved_model: str | None = None
+    resolved_provider: str | None = None
+    if model or provider:
+        resolved_model, resolved_provider = resolve_create_model_provider(model, provider)
+        parameters = {"model": resolved_model, "provider": resolved_provider}
+
     first_turn = not creator_sessions.has_rows(cid)
     try:
-        file_contents, raw_files = await process_creator_attachments(files, cid, creator_sessions)
+        file_contents, raw_files, image_contents = await process_creator_attachments(
+            files,
+            cid,
+            creator_sessions,
+            model=resolved_model,
+            provider=resolved_provider,
+        )
     except ValueError as exc:
         return error_response(str(exc))
 
@@ -90,11 +103,6 @@ async def post_create_skill_stream(
     else:
         user_message = texto
         user_setup = None
-
-    parameters: dict | None = None
-    if model or provider:
-        resolved_model, resolved_provider = resolve_create_model_provider(model, provider)
-        parameters = {"model": resolved_model, "provider": resolved_provider}
 
     try:
         from backend.agent.utils.email_accounts import load_email_accounts_text
@@ -118,6 +126,7 @@ async def post_create_skill_stream(
             user_setup=user_setup,
             parameters=parameters,
             file_contents=file_contents or None,
+            image_contents=image_contents or None,
         ),
         media_type="text/event-stream",
     )

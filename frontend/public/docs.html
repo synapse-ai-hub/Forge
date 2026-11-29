@@ -368,7 +368,6 @@ synapseForge init d:/proyectos/nuevo    # también acepta rutas absolutas</code>
 ├── consultar_clientes.py     # una tool por archivo
 ├── enviar_mail.py
 ├── lib/                       # (opcional) código compartido
-│   ├── .env                   # variables de entorno para uso standalone
 │   └── data/                  # datos estáticos compartidos
 └── ...</code></pre>
           <h3>Tools nativas (built-in)</h3>
@@ -414,7 +413,7 @@ synapseForge init d:/proyectos/nuevo    # también acepta rutas absolutas</code>
             <li>La función tiene que devolver el contrato unificado <code>{status, message, data, usage}</code>.</li>
             <li>Toda la lógica va dentro de un <strong>try/except</strong> que devuelve el error en el campo <code>message</code> del contrato.</li>
             <li>Las operaciones bloqueantes se ejecutan en un thread aparte para no trabar al agente.</li>
-            <li>Si la tool necesita credenciales, se leen de un <code>.env</code> propio dentro de la carpeta <code>lib/</code>.</li>
+            <li>Si la tool necesita credenciales o variables de entorno al ejecutarse en synapseForge, se leen con <code>os.getenv()</code> desde <strong>Agentes &gt; Credenciales</strong>, no desde un archivo <code>.env</code>.</li>
           </ul>
           <h3>Control de acceso</h3>
           <p><strong>Deny by default</strong>: si un agente no declara explícitamente qué tools puede usar, <strong>no tiene ninguna tool disponible</strong> (ni las externas ni las nativas). Cada agente debe especificar en su archivo qué tools puede usar mediante el bloque <code>permissions.tools</code> en el frontmatter. Esto te permite tener un repositorio grande de tools y darle a cada agente solo las que necesita.</p>
@@ -430,7 +429,7 @@ synapseForge init d:/proyectos/nuevo    # también acepta rutas absolutas</code>
             <li>Implementá la lógica dentro de un <strong>try/except</strong> que devuelva el error en el campo <code>message</code> del contrato <code>{status, message, data, usage}</code>.</li>
             <li>Si la tool hace operaciones bloqueantes (consultas a base de datos, llamadas HTTP), envolvélas para que se ejecuten en un thread aparte y no bloqueen al agente.</li>
             <li>Agregá un bloque <code>if __name__ == "__main__"</code> al final para poder probar la tool desde la línea de comandos.</li>
-            <li>Si la tool necesita credenciales o configuración, creá un archivo <code>tools/lib/.env</code> con las variables necesarias.</li>
+            <li>Si la tool necesita credenciales o variables de entorno, agregalas en <strong>Agentes &gt; Credenciales</strong> y leelas con <code>os.getenv("NOMBRE_VARIABLE")</code>. No uses archivos <code>.env</code>.</li>
             <li>Probalo de forma independiente: <code>python tools/nombre_tool.py argumento</code>.</li>
             <li>Pulsá <strong>Actualizar</strong> en el panel de agentes (o reiniciá el backend) para que la nueva tool se cargue.</li>
           </ol>

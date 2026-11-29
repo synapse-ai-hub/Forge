@@ -5,6 +5,7 @@ import {
   useCallback,
   forwardRef,
   useImperativeHandle,
+  type ClipboardEvent,
   type KeyboardEvent,
   type ForwardedRef,
 } from "react";
@@ -33,6 +34,12 @@ import { ShellApprovalModal, type PendingShellApproval } from "../components/She
 import { MemoryApprovalModal, type PendingMemoryApproval } from "../components/MemoryApprovalModal";
 import type { AppNotification } from "../services/notificationService";
 import { Button } from "../components/ui/button";
+import { useImageInputSupport } from "../hooks/useImageInputSupport";
+import {
+  getPastedImageFiles,
+  isSupportedImageFile,
+  withOptionalImageAccept,
+} from "../utils/fileAttachments";
 import { FileChip, FileWarningBanner, MessageRow } from "../components/chatBlocks";
 import { ContextGauge } from "../components/ContextGauge";
 import { useSessionFeedback } from "./useSessionFeedback";
@@ -74,6 +81,7 @@ const ALLOWED_FILE_TYPES = [
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB per file
 const MAX_FILES = 3;
 const MAX_TOTAL_SIZE = 25 * 1024 * 1024; // 25 MB total
+const CHAT_DOCUMENT_ACCEPT = ".csv,.xlsx,.xls,.pdf,.docx,.doc,.txt,.md,.json,.xml";
 
 /* ------------------------------------------------------------------ */
 /*  Helpers                                                           */
@@ -191,6 +199,12 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   const [vramGb, setVramGb] = useState<number | null>(null);
   const [ollamaDefaultContext, setOllamaDefaultContext] = useState<number | null>(null);
   const [currentProvider, setCurrentProvider] = useState<string | null>(null);
+  const [currentModel, setCurrentModel] = useState<string | null>(null);
+  const { imageInputSupported, imageSupportError } = useImageInputSupport(
+    currentModel,
+    currentProvider,
+    true,
+  );
   /* Bell dropdown: notifications of workflow runs and scheduled tasks. */
   const [showNotifications, setShowNotifications] = useState(false);
   /* Ids that were unread when the bell opened (opening marks them as read,
@@ -308,9 +322,13 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       .then((data) => {
         if (cancelledRef.current) return;
         setCurrentProvider(data.provider || null);
+        setCurrentModel(data.model || null);
       })
       .catch(() => {
-        if (!cancelledRef.current) setCurrentProvider(null);
+        if (!cancelledRef.current) {
+          setCurrentProvider(null);
+          setCurrentModel(null);
+        }
       });
   }, []);
 
@@ -425,16 +443,24 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   }, [input]);
 
   /* ---- file validation ---- */
-  const handleFilesSelected = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      const selected = Array.from(e.target.files || []);
+  const addFiles = useCallback(
+    (selected: File[]) => {
       const valid: File[] = [];
       let warning: string | null = null;
       let currentTotalSize = files.reduce((sum, f) => sum + f.size, 0);
 
       for (const f of selected) {
-        if (!ALLOWED_FILE_TYPES.includes(f.type) && !f.name.match(/\.(csv|xlsx|xls)$/i)) {
-          warning = `Tipo de archivo no soportado: ${f.name}. Permitidos: PDF, DOCX, XLSX, TXT, CSV, JSON, XML.`;
+        const isImage = isSupportedImageFile(f);
+        if (isImage && !imageInputSupported) {
+          warning = `El modelo seleccionado no admite imágenes: ${f.name}.`;
+          continue;
+        }
+        if (
+          !ALLOWED_FILE_TYPES.includes(f.type) &&
+          !f.name.match(/\.(csv|xlsx|xls)$/i) &&
+          !(imageInputSupported && isImage)
+        ) {
+          warning = `Tipo de archivo no soportado: ${f.name}.`;
           continue;
         }
         if (f.size > MAX_FILE_SIZE) {
@@ -454,10 +480,27 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       }
       if (warning) setFileWarning(warning);
       setFiles((prev) => [...prev, ...valid]);
+    },
+    [files, imageInputSupported],
+  );
+
+  const handleFilesSelected = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      addFiles(Array.from(e.target.files || []));
       // Reset input so same file can be picked again
       if (fileInputRef.current) fileInputRef.current.value = "";
     },
-    [files],
+    [addFiles],
+  );
+
+  const handlePaste = useCallback(
+    (e: ClipboardEvent<HTMLTextAreaElement>) => {
+      const pastedImages = getPastedImageFiles(e.clipboardData);
+      if (pastedImages.length === 0) return;
+      e.preventDefault();
+      addFiles(pastedImages);
+    },
+    [addFiles],
   );
 
   const removeFile = useCallback((index: number) => {
@@ -502,6 +545,10 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       // console.log(`[DEBUG_TIEMPO_SSE] sendMessage called — t=${_t0}`);
       const trimmed = text.trim();
       if (!trimmed || isStreaming) return;
+      if (!imageInputSupported && files.some(isSupportedImageFile)) {
+        setFileWarning("El modelo seleccionado no admite imágenes; quitá las imágenes adjuntas antes de enviar.");
+        return;
+      }
 
       // Ensure we have a session id for this conversation
       let activeSessionId = telegramSessionId || sessionId;
@@ -1002,7 +1049,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       });
       onSessionEnd?.();
     }
-  }, [isStreaming, files, setMessages, setIsStreaming, sessionId, onSessionStart, verboseMode]);
+  }, [isStreaming, files, imageInputSupported, setMessages, setIsStreaming, sessionId, onSessionStart, verboseMode]);
 
   /* ---- expose sendMessage to the parent (Telegram bridge) ---- */
   const applyContextPercent = useCallback((percent: number) => {
@@ -1348,11 +1395,15 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
                 key={msg.id}
                 message={msg}
                 verboseMode={verboseMode}
+                autoCloseBlocks={currentProvider === "LOCAL"}
                 feedback={msg.turn != null ? feedback[msg.turn] ?? null : null}
                 onFeedback={vote}
                 downloadForFile={(file, m) => {
                   const name = typeof file === "string" ? file : file?.name;
                   if (!sessionId || !name) return undefined;
+                  if (typeof file === "object" && file?.id != null) {
+                    return `${API_BASE_URL}/api/sessions/${encodeURIComponent(sessionId)}/attachments/by-id/${file.id}`;
+                  }
                   return `${API_BASE_URL}/api/sessions/${encodeURIComponent(sessionId)}/attachments/by-name/${encodeURIComponent(name)}`;
                 }}
               />
@@ -1409,13 +1460,16 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
               ))}
             </div>
           )}
+          {imageSupportError && (
+            <p className="text-xs text-app-text-secondary mb-2">{imageSupportError}</p>
+          )}
 
           {/* Hidden file input */}
           <input
             ref={fileInputRef}
             type="file"
             multiple
-            accept=".csv,.xlsx,.xls,.pdf,.docx,.doc,.txt,.md,.json,.xml"
+            accept={withOptionalImageAccept(CHAT_DOCUMENT_ACCEPT, imageInputSupported)}
             className="hidden"
             onChange={handleFilesSelected}
           />
@@ -1426,6 +1480,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
               ref={textareaRef}
               value={input}
               onChange={(e) => setInput(e.target.value)}
+              onPaste={handlePaste}
               onKeyDown={handleKeyDown}
               disabled={chatBlocked}
               placeholder={
@@ -1456,6 +1511,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
                           bg-app-primary/10 hover:bg-app-primary/20 disabled:opacity-40 disabled:cursor-not-allowed
                           text-app-primary transition-all duration-150"
               aria-label="Adjuntar archivos"
+              title="Adjuntar archivos"
             >
               <Paperclip size={16} />
             </button>

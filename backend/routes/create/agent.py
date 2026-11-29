@@ -70,7 +70,7 @@ def _setup_text(req: CreateAgentRequest, descripcion: str) -> str:
     return "\n".join(lines)
 
 
-@router.post("/agent")
+@router.post("/agent", response_model=None)
 async def post_create_agent_stream(
     descripcion: str = Form(...),
     name: str | None = Form(None),
@@ -83,7 +83,7 @@ async def post_create_agent_stream(
     model: str | None = Form(None),
     provider: str | None = Form(None),
     files: Optional[list[UploadFile]] = File(None),
-):
+) -> StreamingResponse | JSONResponse:
     """Stream one turn of the agent creator.
 
     Accepts setup fields as ``FormData`` with optional file attachments
@@ -119,8 +119,21 @@ async def post_create_agent_stream(
     rag_list = parse_creator_list(rag)
     tool_args_dict = parse_creator_dict(tool_args)
 
+    parameters: dict | None = None
+    resolved_model: str | None = None
+    resolved_provider: str | None = None
+    if model or provider:
+        resolved_model, resolved_provider = resolve_create_model_provider(model, provider)
+        parameters = {"model": resolved_model, "provider": resolved_provider}
+
     try:
-        file_contents, raw_files = await process_creator_attachments(files, cid, creator_sessions)
+        file_contents, raw_files, image_contents = await process_creator_attachments(
+            files,
+            cid,
+            creator_sessions,
+            model=resolved_model,
+            provider=resolved_provider,
+        )
     except ValueError as exc:
         return error_response(str(exc))
 
@@ -153,11 +166,6 @@ async def post_create_agent_stream(
         user_message = descripcion
         user_setup = None
 
-    parameters: dict | None = None
-    if model or provider:
-        resolved_model, resolved_provider = resolve_create_model_provider(model, provider)
-        parameters = {"model": resolved_model, "provider": resolved_provider}
-
     try:
         recursos = await build_resource_context(
             agentes=agentes_list, tools=tools_list, tool_args=tool_args_dict,
@@ -178,6 +186,7 @@ async def post_create_agent_stream(
             user_setup=user_setup,
             parameters=parameters,
             file_contents=file_contents or None,
+            image_contents=image_contents or None,
         ),
         media_type="text/event-stream",
     )

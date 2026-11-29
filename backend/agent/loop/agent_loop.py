@@ -76,6 +76,7 @@ from backend.agent.utils.loop_helpers import (
     get_temp_dir,
     load_context_text,
 )
+from backend.agent.utils.media_inputs import build_multimodal_user_content
 from backend.agent.utils.model_resolver import (
     ensure_context_window,
     get_vram_gb,
@@ -166,6 +167,7 @@ class AgentLoop:
         parent_provider: str | None = None,
         is_creator: bool = False,
         user_setup: dict | None = None,
+        image_contents: list[tuple[str, str, bytes]] | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Run the agent loop for a single user message.
 
@@ -201,6 +203,9 @@ class AgentLoop:
             user_setup: Setup form of a creator request (stored as JSON on
                 the user row so the creator page can rebuild it). Only
                 honored by session managers that support it.
+            image_contents: Optional ``(filename, MIME type, bytes)`` images
+                for the current turn. These are sent to the model but not
+                embedded in conversation-history text.
 
         Yields:
             SSE events (raw ``"data: {...}\\n\\n"`` strings):
@@ -219,6 +224,9 @@ class AgentLoop:
 
             On error, the stream yields a chunk SSE event followed by
             the raw ``[DONE]`` marker.
+
+        Raises:
+            asyncio.CancelledError: If the turn is cancelled.
         """
         # --- 0.5. Set error logging context FIRST (covers recursion guard and all early errors) ---
         _t0 = _time.time()
@@ -601,6 +609,11 @@ class AgentLoop:
                 user_content,
                 max_turns=turns,
             )
+            if image_contents:
+                messages[-1]["content"] = build_multimodal_user_content(
+                    str(messages[-1].get("content") or ""),
+                    image_contents,
+                )
 
             # --- 5-c. Save user message to DB (after building messages so history is clean) ---
             # Idempotent: retried requests must not duplicate the user row.

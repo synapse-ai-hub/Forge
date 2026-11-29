@@ -9,6 +9,7 @@ from typing import Any
 from google.genai import types
 
 from backend.agent.utils.error_logger import log_error
+from backend.agent.utils.media_inputs import decode_image_data_url
 
 def _signature_to_str(signature: Any) -> str | None:
     """Encode a Gemini thought signature (bytes) to a JSON-safe string.
@@ -128,6 +129,9 @@ class GeminiMixin:
             Tuple ``(contents, system_instruction)`` where ``contents`` is
             the list of ``types.Content`` and ``system_instruction`` is the
             concatenated system prompt (or ``None``).
+
+        Raises:
+            ValueError: If a multimodal message contains an unsupported or invalid image part.
         """
         contents: list[types.Content] = []
         system_instruction: str | None = None
@@ -216,6 +220,31 @@ class GeminiMixin:
                 continue
 
             g_role = "user" if role == "user" else "model"
-            _append(g_role, types.Part(text=str(m.get("content") or "")))
+            content = m.get("content")
+            if role == "user" and isinstance(content, list):
+                for item in content:
+                    if not isinstance(item, dict):
+                        raise ValueError("Invalid multimodal Gemini message part.")
+                    if item.get("type") == "text":
+                        _append(
+                            g_role,
+                            types.Part.from_text(text=str(item.get("text") or "")),
+                        )
+                    elif item.get("type") == "image_url":
+                        image_url = item.get("image_url")
+                        url = image_url.get("url") if isinstance(image_url, dict) else None
+                        if not isinstance(url, str):
+                            raise ValueError("Gemini image part is missing its data URL.")
+                        mime_type, image_data = decode_image_data_url(url)
+                        _append(
+                            g_role,
+                            types.Part.from_bytes(data=image_data, mime_type=mime_type),
+                        )
+                    else:
+                        raise ValueError(
+                            f"Unsupported Gemini message part: {item.get('type')}"
+                        )
+                continue
+            _append(g_role, types.Part(text=str(content or "")))
 
         return contents, system_instruction
