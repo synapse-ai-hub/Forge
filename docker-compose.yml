@@ -8,13 +8,10 @@ services:
       target: autocontained
       args:
         VITE_MODE: prod
-        # Set these if the frontend needs to reach the API at a different origin
-        # VITE_URL_DEV: "http://localhost:8080"
-        # VITE_URL_PROD: "http://localhost:8080"
+      additional_contexts:
+        - user_config=${SYNAPSEFORGE_USER_CONFIG_CONTEXT:-.config/synapseForge}
     ports:
-      - "8080:8000"
-    volumes:
-      - ${USERPROFILE}\.config\synapseForge:/root/.config/synapseForge
+      - "8080:8080"
     restart: unless-stopped
 
   # ────────────────────────────────────────────────────────────────────────────
@@ -23,13 +20,13 @@ services:
   backend:
     build:
       context: .
-      target: backend-only
+      target: ${SYNAPSEFORGE_BACKEND_TARGET:-backend-only}
+      additional_contexts:
+        - agent_db=${SYNAPSEFORGE_AGENT_DB_CONTEXT:-.}
+        - user_config=${SYNAPSEFORGE_USER_CONFIG_CONTEXT:-C:\Users\Leonardo\.config\synapseForge}
     ports:
-      - "8080:8000"
-    volumes:
-      - ${USERPROFILE}\.config\synapseForge:/root/.config/synapseForge
+      - "8080:8080"
     restart: unless-stopped
 
 volumes:
-  # Tools, agentes, workflows y la lista de librerías de las tools (docs/venv/README.md)
   synapseforge-config:

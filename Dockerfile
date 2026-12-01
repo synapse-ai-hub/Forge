@@ -7,14 +7,11 @@ FROM node:20-alpine AS frontend-build
 
 WORKDIR /app/frontend
 
-# Copy dependency manifests first for better layer caching
 COPY frontend/package*.json ./
 RUN npm ci
 
-# Copy the rest of the frontend source
 COPY frontend/ ./
 
-# Build in production mode (API calls resolve to same origin by default)
 ARG VITE_MODE=prod
 ARG VITE_URL_DEV=
 ARG VITE_URL_PROD=
@@ -25,31 +22,30 @@ ENV VITE_MODE=$VITE_MODE \
 RUN npm run build
 
 # ==============================================================================
-# Stage 2a — Backend base (shared code, no frontend yet)
+# Stage 2a — Backend base (shared code, config, no frontend yet)
 # ==============================================================================
 FROM python:3.12-slim AS backend-base
 
 WORKDIR /app
 
-# Prevent Python from writing .pyc and buffering stdout
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-# Install system dependencies (if any — keep slim)
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
        curl \
     && rm -rf /var/lib/apt/lists/*
 
-# Install Python dependencies
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-# Copy backend code
 COPY backend/ ./backend/
 
-# Expose the application port
-EXPOSE 8000
+# Copy local ~/.config/synapseForge into /root/.config/synapseForge during build
+RUN mkdir -p /root/.config/synapseForge
+COPY --from=user_config ./ /root/.config/synapseForge/
+
+EXPOSE 8080
 
 # ==============================================================================
 # Stage 2b — Backend only (for ACI / separated deployments)
@@ -57,19 +53,30 @@ EXPOSE 8000
 FROM backend-base AS backend-only
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD curl -f http://localhost:8000/health || exit 1
+    CMD curl -f http://localhost:8080/health || exit 1
 
-CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8080"]
 
 # ==============================================================================
-# Stage 2c — Autocontained (backend + frontend static files)
+# Stage 2c — Backend only with a database snapshot (-db support)
+# ==============================================================================
+FROM backend-base AS backend-only-with-db
+
+COPY --from=agent_db agent.db ./backend/agent/agent_db/agent.db
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+    CMD curl -f http://localhost:8080/health || exit 1
+
+CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8080"]
+
+# ==============================================================================
+# Stage 2d — Autocontained (backend + frontend static files)
 # ==============================================================================
 FROM backend-base AS autocontained
 
-# Copy built frontend from Stage 1 (triggered by main.py catch-all)
 COPY --from=frontend-build /app/frontend/dist/ ./frontend/dist/
 
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-    CMD curl -f http://localhost:8000/health || exit 1
+    CMD curl -f http://localhost:8080/health || exit 1
 
-CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8000"]
+CMD ["uvicorn", "backend.main:app", "--host", "0.0.0.0", "--port", "8080"]

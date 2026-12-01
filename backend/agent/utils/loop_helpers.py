@@ -67,7 +67,7 @@ agent loop simply leave it unset and the legacy shared attributes
 are used, exactly as before.
 """
 
-_CONFIG_BASE_URL = os.getenv("CONFIG_BASE_URL", "http://127.0.0.1:8000/api/config")
+_CONFIG_BASE_URL = os.getenv("CONFIG_BASE_URL", "http://127.0.0.1:8080/api/config")
 
 
 def _mandatory_block(tools: Iterable[str]) -> str:

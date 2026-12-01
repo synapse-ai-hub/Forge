@@ -173,7 +173,7 @@ Changes are saved to frontend/public/colors.json and take effect on browser refr
 
 What it does:
   1. Checks that the project's venv is active (VIRTUAL_ENV)
-  2. Starts uvicorn on port 8000 (backend.main:app with --reload) and waits for /health
+  2. Starts uvicorn on port 8080 (backend.main:app with --reload) and waits for /health
   3. Starts npm run dev (Vite) on port 3000 (frontend/), which opens the browser
 
 Press Ctrl+C to stop both servers.
@@ -393,14 +393,14 @@ def _run(project_dir: str) -> None:
     # Start uvicorn (backend) — venv debe estar activo manualmente
     print("  Iniciando backend (uvicorn)...")
     uvicorn_proc = subprocess.Popen(
-        ["python", "-m", "uvicorn", backend_module, "--reload", "--port", "8000"],
+        ["python", "-m", "uvicorn", backend_module, "--reload", "--port", "8080"],
         cwd=str(project_path),
         shell=True,
     )
 
     # Wait for the backend to be fully up before starting the frontend
     print("  Esperando a que el backend esté listo...")
-    _wait_for_backend(uvicorn_proc, host="127.0.0.1", port=8000, timeout=60)
+    _wait_for_backend(uvicorn_proc, host="127.0.0.1", port=8080, timeout=60)
 
     print("  Backend iniciado correctamente")
 
@@ -440,7 +440,7 @@ def _run(project_dir: str) -> None:
         try:
             import urllib.request
 
-            req = urllib.request.Request("http://127.0.0.1:8000/api/shutdown", method="POST")
+            req = urllib.request.Request("http://127.0.0.1:8080/api/shutdown", method="POST")
             urllib.request.urlopen(req, timeout=2)
             time.sleep(5)
         except Exception:

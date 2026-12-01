@@ -400,7 +400,7 @@ def _generate_launcher(repo_path: str, exe_name: str) -> str:
     launcher_src = (
         template_src
         .replace("{{APP_MODULE}}", "backend.main:app")
-        .replace("{{PORT}}", "8000")
+        .replace("{{PORT}}", "8080")
         .replace("{{EXE_NAME}}", exe_name)
     )
 

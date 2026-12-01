@@ -440,6 +440,8 @@ app.add_middleware(
         "http://localhost:3000",
         "http://localhost:5173",
         "http://localhost:8000",
+        "http://localhost:8080",
+        "http://127.0.0.1:8080",
     ],
     allow_credentials=True,
     allow_methods=["*"],
@@ -628,10 +630,10 @@ else:
 # Entry point
 # ---------------------------------------------------------------------------
 if __name__ == "__main__":
-    logger.info("Starting <nombre>nombre_proyecto</nombre> API on http://0.0.0.0:8000")
+    logger.info("Starting <nombre>nombre_proyecto</nombre> API on http://0.0.0.0:8080")
     uvicorn.run(
         "backend.main:app",
         host="0.0.0.0",
-        port=8000,
+        port=8080,
         reload=True,
     )

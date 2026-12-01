@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 
-_CONFIG_BASE_URL = os.getenv("CONFIG_BASE_URL", "http://127.0.0.1:8000/api/config")
+_CONFIG_BASE_URL = os.getenv("CONFIG_BASE_URL", "http://127.0.0.1:8080/api/config")
 
 MAX_ITERATIONS = 25
 
