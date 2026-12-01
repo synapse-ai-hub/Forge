@@ -8,7 +8,7 @@ Usage::
 
     python -m tests.e2e.runner                       # all scenarios
     python -m tests.e2e.runner --only rag            # single scenario by name
-    python -m tests.e2e.runner --base-url http://127.0.0.1:8000
+    python -m tests.e2e.runner --base-url http://127.0.0.1:8080
 
 Prerequisites: the backend must be running (``python -m uvicorn backend.main:app``
 or the packaged app). Scenarios that need an LLM or provider keys require a

@@ -13,7 +13,7 @@ Usage::
 
     python -m tests.providers.runner                       # all scenarios
     python -m tests.providers.runner --only providers-list  # single scenario by name
-    python -m tests.providers.runner --base-url http://127.0.0.1:8000
+    python -m tests.providers.runner --base-url http://127.0.0.1:8080
 
 Prerequisites: the backend must be running.
 """

@@ -40,7 +40,7 @@ import yaml
 
 from tests.e2e.runner import evaluate_chat_expectations, run_chat_step
 
-DEFAULT_BASE_URL = "http://127.0.0.1:8000"
+DEFAULT_BASE_URL = "http://127.0.0.1:8080"
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DB_PATH = REPO_ROOT / "backend" / "agent" / "agent_db" / "agent.db"
 

@@ -1536,18 +1536,6 @@ class AgentLoop:
                                 msg = "Omitido: la preferencia no fue aprobada y no se guardó."
                                 yield f"data: {json.dumps({'type': 'chunk', 'content': msg}, ensure_ascii=False)}\n\n"
                             continue
-                        if pre_tc.get("name") != "shell":
-                            continue
-                        if is_creator:
-                            continue
-                        command = (pre_tc.get("args") or {}).get("command", "")
-                        approval_id = create_approval(session_id, command)
-                        yield f"data: {json.dumps({'type': 'approval_required', 'content': {'approval_id': approval_id, 'command': command}}, ensure_ascii=False)}\n\n"
-                        if not await wait_approval(approval_id, cancel_event=stream_cancel_event):
-                            msg = "Ejecución detenida: el comando no fue aprobado por el usuario."
-                            yield f"data: {json.dumps({'type': 'chunk', 'content': msg}, ensure_ascii=False)}\n\n"
-                            yield "data: [DONE]\n\n"
-                            return
                     tc_index = 0
                     while tc_index < len(tool_calls):
                         tc = tool_calls[tc_index]

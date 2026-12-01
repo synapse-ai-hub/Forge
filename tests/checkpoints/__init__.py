@@ -10,7 +10,7 @@ Usage::
 
     python -m tests.checkpoints.runner
     python -m tests.checkpoints.runner --only cut-flow
-    python -m tests.checkpoints.runner --base-url http://127.0.0.1:8000
+    python -m tests.checkpoints.runner --base-url http://127.0.0.1:8080
 
 Prerequisites: the backend must run on this same machine (the runner
 reads its SQLite file directly) and an LLM must be configured, since the

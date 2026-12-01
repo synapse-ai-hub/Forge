@@ -48,7 +48,7 @@ from typing import Any
 import requests
 import yaml
 
-DEFAULT_BASE_URL = "http://127.0.0.1:8000"
+DEFAULT_BASE_URL = "http://127.0.0.1:8080"
 SESSION_PREFIX = "e2e-"
 SSE_DONE = "[DONE]"
 DEFAULT_CHAT_TIMEOUT = 180.0

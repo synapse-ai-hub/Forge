@@ -11,7 +11,7 @@ Usage::
 
     python -m tests.spend.runner                       # all scenarios
     python -m tests.spend.runner --only spend          # single scenario by name
-    python -m tests.spend.runner --base-url http://127.0.0.1:8000
+    python -m tests.spend.runner --base-url http://127.0.0.1:8080
 
 Prerequisites: the backend must be running and configured with a cloud provider
 (LOCAL/Ollama has no cost and records nothing).

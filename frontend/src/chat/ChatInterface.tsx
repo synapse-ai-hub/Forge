@@ -30,7 +30,6 @@ import LogoImage from "../assets/logo_cliente.png";
 import chatService from "../services/chatService";
 import configService from "../services/configService";
 import approvalService from "../services/approvalService";
-import { ShellApprovalModal, type PendingShellApproval } from "../components/ShellApprovalModal";
 import { MemoryApprovalModal, type PendingMemoryApproval } from "../components/MemoryApprovalModal";
 import type { AppNotification } from "../services/notificationService";
 import { Button } from "../components/ui/button";
@@ -233,7 +232,6 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   /* ---- auto scroll ---- */
   const [autoScrollEnabled, setAutoScrollEnabled] = useState(true);
   const [showScrollButton, setShowScrollButton] = useState(false);
-  const [pendingApproval, setPendingApproval] = useState<PendingShellApproval | null>(null);
   const [pendingMemoryApproval, setPendingMemoryApproval] = useState<PendingMemoryApproval | null>(null);
   const userInteractionRef = useRef(false);
   const wheelUpRef = useRef(false);
@@ -519,20 +517,16 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     chatService.cancelStream();
     // Deny server-side so the loop wakes up immediately instead of
     // waiting for the approval timeout.
-    if (pendingApproval) {
-      void approvalService.resolve(pendingApproval.approval_id, false).catch(() => {});
-    }
     if (pendingMemoryApproval) {
       void approvalService.resolve(pendingMemoryApproval.approval_id, false).catch(() => {});
     }
     setIsStreaming(false);
-    setPendingApproval(null);
     setPendingMemoryApproval(null);
     setInput("");
     setFiles([]);
     setFileWarning(null);
     onNewChat();
-  }, [onNewChat, setIsStreaming, pendingApproval, pendingMemoryApproval]);
+  }, [onNewChat, setIsStreaming, pendingMemoryApproval]);
 
   /* ---- send message ---- */
   const sendMessage = useCallback(
@@ -591,7 +585,6 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     // Forzar auto-scroll al enviar mensaje (como ProspectingAgent)
     setAutoScrollEnabled(true);
     setDecisionNotice(null);
-    setPendingApproval(null);
     setIsStreaming(true);
 
     let accumulatedContent = "";
@@ -645,18 +638,14 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
               typeof event.content === "object" && event.content !== null
                 ? event.content
                 : {};
-            if (typeof payload.approval_id === "string") {
-              if (payload.kind === "memory") {
-                setPendingMemoryApproval({
-                  approval_id: payload.approval_id,
-                  text: typeof payload.command === "string" ? payload.command : "",
-                });
-              } else {
-                setPendingApproval({
-                  approval_id: payload.approval_id,
-                  command: typeof payload.command === "string" ? payload.command : "",
-                });
-              }
+            if (
+              typeof payload.approval_id === "string" &&
+              payload.kind === "memory"
+            ) {
+              setPendingMemoryApproval({
+                approval_id: payload.approval_id,
+                text: typeof payload.command === "string" ? payload.command : "",
+              });
             }
             break;
           }
@@ -779,29 +768,19 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
 
             if (!childId) break;
 
-            // A subagent asking for approval: surface the modal at
-            // top level (the nested event never hits "approval_required").
+            // Surface a sub-agent memory approval in the top-level modal.
             if (
               innerEvent.type === "approval_required" &&
+              innerEvent.content?.kind === "memory" &&
               typeof innerEvent.content?.approval_id === "string"
             ) {
-              if (innerEvent.content?.kind === "memory") {
-                setPendingMemoryApproval({
-                  approval_id: innerEvent.content.approval_id,
-                  text:
-                    typeof innerEvent.content.command === "string"
-                      ? innerEvent.content.command
-                      : "",
-                });
-              } else {
-                setPendingApproval({
-                  approval_id: innerEvent.content.approval_id,
-                  command:
-                    typeof innerEvent.content.command === "string"
-                      ? innerEvent.content.command
-                      : "",
-                });
-              }
+              setPendingMemoryApproval({
+                approval_id: innerEvent.content.approval_id,
+                text:
+                  typeof innerEvent.content.command === "string"
+                    ? innerEvent.content.command
+                    : "",
+              });
               break;
             }
 
@@ -1082,15 +1061,11 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     // Deny server-side so the loop wakes up immediately instead of
     // waiting for the approval timeout. The loop's wait_approval also
     // watches the cancel event and cuts the turn.
-    if (pendingApproval) {
-      void approvalService.resolve(pendingApproval.approval_id, false).catch(() => {});
-    }
     if (pendingMemoryApproval) {
       void approvalService.resolve(pendingMemoryApproval.approval_id, false).catch(() => {});
     }
-    setPendingApproval(null);
     setPendingMemoryApproval(null);
-  }, [pendingApproval, pendingMemoryApproval]);
+  }, [pendingMemoryApproval]);
 
   /* ---- keyboard ---- */
   const handleKeyDown = useCallback(
@@ -1559,7 +1534,6 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
           </div>
         </div>
       </div>
-      <ShellApprovalModal approval={pendingApproval} onResolved={() => setPendingApproval(null)} />
       <MemoryApprovalModal
         approval={pendingMemoryApproval}
         onResolved={(approved) => {

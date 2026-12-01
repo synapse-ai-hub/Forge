@@ -814,18 +814,18 @@ Elimina todas las notificaciones.
 
 ## Pruebas
 
-Servidor corriendo en `http://127.0.0.1:8000` (uvicorn `backend.main:app`).
+Servidor corriendo en `http://127.0.0.1:8080` (uvicorn `backend.main:app`).
 
 ### `POST /api/chat`
 
 **cURL**
 ```bash
-curl -X POST http://127.0.0.1:8000/api/chat -F "message=Hola, ¿qué podés hacer?"
+curl -X POST http://127.0.0.1:8080/api/chat -F "message=Hola, ¿qué podés hacer?"
 ```
 
 **Invoke (PowerShell)**
 ```powershell
-$resp = Invoke-WebRequest -Uri "http://127.0.0.1:8000/api/chat" -Method Post -ContentType "application/x-www-form-urlencoded" -Body "message=Hola, ¿qué podés hacer?" -TimeoutSec 120
+$resp = Invoke-WebRequest -Uri "http://127.0.0.1:8080/api/chat" -Method Post -ContentType "application/x-www-form-urlencoded" -Body "message=Hola, ¿qué podés hacer?" -TimeoutSec 120
 $resp.Content
 ```
 
@@ -833,72 +833,72 @@ $resp.Content
 
 **cURL**
 ```bash
-curl -X GET http://127.0.0.1:8000/api/sessions
+curl -X GET http://127.0.0.1:8080/api/sessions
 ```
 
 **Invoke (PowerShell)**
 ```powershell
-Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/sessions"
+Invoke-RestMethod -Uri "http://127.0.0.1:8080/api/sessions"
 ```
 
 ### `GET /api/config/providers`
 
 **cURL**
 ```bash
-curl -X GET http://127.0.0.1:8000/api/config/providers
+curl -X GET http://127.0.0.1:8080/api/config/providers
 ```
 
 **Invoke (PowerShell)**
 ```powershell
-Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/config/providers"
+Invoke-RestMethod -Uri "http://127.0.0.1:8080/api/config/providers"
 ```
 
 ### `GET /api/config/models?provider=LOCAL`
 
 **cURL**
 ```bash
-curl -X GET "http://127.0.0.1:8000/api/config/models?provider=LOCAL"
+curl -X GET "http://127.0.0.1:8080/api/config/models?provider=LOCAL"
 ```
 
 **Invoke (PowerShell)**
 ```powershell
-Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/config/models?provider=LOCAL"
+Invoke-RestMethod -Uri "http://127.0.0.1:8080/api/config/models?provider=LOCAL"
 ```
 
 ### `POST /api/config/models/select`
 
 **cURL**
 ```bash
-curl -X POST http://127.0.0.1:8000/api/config/models/select -H "Content-Type: application/json" -d "{\"model\": \"llama3.2\", \"provider\": \"LOCAL\"}"
+curl -X POST http://127.0.0.1:8080/api/config/models/select -H "Content-Type: application/json" -d "{\"model\": \"llama3.2\", \"provider\": \"LOCAL\"}"
 ```
 
 **Invoke (PowerShell)**
 ```powershell
-Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/config/models/select" -Method Post -ContentType "application/json" -Body '{"model": "llama3.2", "provider": "LOCAL"}'
+Invoke-RestMethod -Uri "http://127.0.0.1:8080/api/config/models/select" -Method Post -ContentType "application/json" -Body '{"model": "llama3.2", "provider": "LOCAL"}'
 ```
 
 ### `GET /api/scheduler/tasks`
 
 **cURL**
 ```bash
-curl -X GET http://127.0.0.1:8000/api/scheduler/tasks
+curl -X GET http://127.0.0.1:8080/api/scheduler/tasks
 ```
 
 **Invoke (PowerShell)**
 ```powershell
-Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/scheduler/tasks"
+Invoke-RestMethod -Uri "http://127.0.0.1:8080/api/scheduler/tasks"
 ```
 
 ### `POST /api/rag/collections`
 
 **cURL**
 ```bash
-curl -X POST http://127.0.0.1:8000/api/rag/collections -H "Content-Type: application/json" -d "{\"name\": \"mi-coleccion\", \"description\": \"Test\"}"
+curl -X POST http://127.0.0.1:8080/api/rag/collections -H "Content-Type: application/json" -d "{\"name\": \"mi-coleccion\", \"description\": \"Test\"}"
 ```
 
 **Invoke (PowerShell)**
 ```powershell
-Invoke-RestMethod -Uri "http://127.0.0.1:8000/api/rag/collections" -Method Post -ContentType "application/json" -Body '{"name": "mi-coleccion", "description": "Test"}'
+Invoke-RestMethod -Uri "http://127.0.0.1:8080/api/rag/collections" -Method Post -ContentType "application/json" -Body '{"name": "mi-coleccion", "description": "Test"}'
 ```
 
 ---

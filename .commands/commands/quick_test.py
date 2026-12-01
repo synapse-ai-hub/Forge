@@ -7,7 +7,7 @@ Usage:
 
 Parameters:
     scenario: Substring to filter the scenarios (optional, default: all).
-    --url: Backend base URL (optional, default: http://127.0.0.1:8000).
+    --url: Backend base URL (optional, default: http://127.0.0.1:8080).
 """
 import sys
 import subprocess
@@ -23,7 +23,7 @@ def main() -> None:
 Ejemplos:
   python .commands/commands/quick_test.py
   python .commands/commands/quick_test.py rag
-  python .commands/commands/quick_test.py scheduler --url http://127.0.0.1:8000
+  python .commands/commands/quick_test.py scheduler --url http://127.0.0.1:8080
         """,
     )
 
@@ -36,8 +36,8 @@ Ejemplos:
 
     parser.add_argument(
         "--url",
-        default="http://127.0.0.1:8000",
-        help="Backend base URL (default: http://127.0.0.1:8000)",
+        default="http://127.0.0.1:8080",
+        help="Backend base URL (default: http://127.0.0.1:8080)",
     )
 
     args = parser.parse_args()

@@ -946,7 +946,7 @@ synapseForge run .</code></pre>
     server_name miagente.com;
 
     location / {
-        proxy_pass http://127.0.0.1:8000;
+        proxy_pass http://127.0.0.1:8080;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
         proxy_read_timeout 300s;
@@ -956,7 +956,7 @@ synapseForge run .</code></pre>
           <p>Si preferís usar contenedores, synapseForge incluye una configuración lista para usar con dos targets:</p>
           <pre><code>docker compose up -d --build</code></pre>
           <ul>
-            <li><strong><code>app</code></strong> — autocontenido: compila el frontend y lo sirve desde el backend en una sola aplicación. Solo necesitás exponer el puerto 8000.</li>
+            <li><strong><code>app</code></strong> — autocontenido: compila el frontend y lo sirve desde el backend en una sola aplicación. Exponé el puerto 8080 en el host.</li>
             <li><strong><code>backend</code></strong> — solo backend, para despliegues separados (ej. ACI).</li>
           </ul>
           <h3>Plataformas cloud recomendadas</h3>

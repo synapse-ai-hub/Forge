@@ -48,7 +48,7 @@ test creators
 test main-flow
 
 # Apuntar a otro backend
-test rag --url http://192.168.1.100:8000
+test rag --url http://192.168.1.100:8080
 ```
 
 ### Directo con el runner
@@ -62,7 +62,7 @@ python -m tests.e2e.runner --only rag
 python -m tests.e2e.runner --only scheduler
 
 # Apuntar a otro backend
-python -m tests.e2e.runner --base-url http://127.0.0.1:8000
+python -m tests.e2e.runner --base-url http://127.0.0.1:8080
 ```
 
 ---

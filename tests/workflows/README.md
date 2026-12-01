@@ -31,7 +31,7 @@ python -m tests.workflows.runner
 python -m tests.workflows.runner --only workflow-validate-ok
 
 # Apuntar a otro backend
-python -m tests.workflows.runner --base-url http://192.168.1.100:8000
+python -m tests.workflows.runner --base-url http://192.168.1.100:8080
 
 # Tests de pytest (base y carpeta de workflows temporales, tardan ~1 minuto por los reintentos)
 pytest tests/workflows/test_workflow_runs.py
