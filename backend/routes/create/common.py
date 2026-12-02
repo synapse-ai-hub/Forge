@@ -100,12 +100,17 @@ async def process_creator_attachments(
     session_manager: Any,
     model: str | None = None,
     provider: str | None = None,
-) -> tuple[list[tuple[str, str]], list[tuple[str, bytes]], list[tuple[str, str, bytes]]]:
+) -> tuple[
+    list[tuple[str, str]],
+    list[tuple[str, bytes]],
+    list[tuple[str, str, bytes]],
+    list[tuple[str, str, bytes]],
+]:
     """Extract text from creator attachments and persist binaries.
 
     Shared by the four creators so setup and iteration turns behave like
     the main chat: files travel as extracted text in ``file_contents``
-    while supported images are passed as multimodal input. All binaries
+    while supported images and videos are passed as multimodal input. All binaries
     persist in ``attachments`` with ``session_id = creator_id`` for later
     download.
 
@@ -117,13 +122,14 @@ async def process_creator_attachments(
         provider: Optional effective provider override for this creator turn.
 
     Returns:
-        Tuple ``(file_contents, raw_files, image_contents)`` where
+        Tuple ``(file_contents, raw_files, image_contents, video_contents)`` where
         ``file_contents`` is ``[(filename, text)]`` for the loop,
         ``raw_files`` is ``[(filename, bytes)]`` for setup metadata, and
         ``image_contents`` is ``[(filename, mime_type, bytes)]`` for the LLM.
+        ``video_contents`` has the same shape for videos.
 
     Raises:
-        ValueError: If images are unsupported by the effective model or
+        ValueError: If images or videos are unsupported by the effective model or
             attachments exceed their size limits.
     """
     from datetime import datetime
@@ -132,8 +138,11 @@ async def process_creator_attachments(
     from backend.instances import agent
     from backend.agent.utils.media_inputs import (
         get_image_mime_type,
+        get_video_mime_type,
         is_image_upload,
+        is_video_upload,
         model_supports_image_input,
+        model_supports_video_input,
     )
     from backend.agent.utils.queries import load_query
     from backend.routes.file_text_extractor import extract_text_from_bytes
@@ -141,8 +150,9 @@ async def process_creator_attachments(
     file_contents: list[tuple[str, str]] = []
     raw_files: list[tuple[str, bytes]] = []
     image_contents: list[tuple[str, str, bytes]] = []
+    video_contents: list[tuple[str, str, bytes]] = []
     if not files:
-        return file_contents, raw_files, image_contents
+        return file_contents, raw_files, image_contents, video_contents
 
     if len(files) > _CREATOR_MAX_FILES:
         raise ValueError(f"Se permiten hasta {_CREATOR_MAX_FILES} archivos por turno.")
@@ -155,6 +165,14 @@ async def process_creator_attachments(
             getattr(file, "content_type", None),
         )
     ]
+    video_files = [
+        file
+        for file in limited_files
+        if is_video_upload(
+            getattr(file, "filename", None) or "",
+            getattr(file, "content_type", None),
+        )
+    ]
     if image_files:
         effective_model = model or getattr(agent, "_resolved_model", None)
         effective_provider = provider or getattr(agent, "provider", None)
@@ -163,6 +181,14 @@ async def process_creator_attachments(
         )
         if not supports_images:
             raise ValueError("El modelo seleccionado no admite imágenes de entrada.")
+    if video_files:
+        effective_model = model or getattr(agent, "_resolved_model", None)
+        effective_provider = provider or getattr(agent, "provider", None)
+        supports_videos = await asyncio.to_thread(
+            model_supports_video_input, effective_provider, effective_model
+        )
+        if not supports_videos:
+            raise ValueError("El modelo seleccionado no admite videos de entrada.")
 
     try:
         total_bytes = 0
@@ -194,6 +220,19 @@ async def process_creator_attachments(
                 )
                 image_contents.append((filename, mime_type, content))
                 continue
+            if is_video_upload(filename, content_type):
+                if not content:
+                    raise ValueError(f"El video {filename} está vacío.")
+                mime_type = get_video_mime_type(filename, content_type)
+                if mime_type is None:
+                    raise ValueError(
+                        f"Formato de video no compatible: {filename}. Usá MP4 o MOV."
+                    )
+                file_contents.append(
+                    (filename, "[Video adjunto; contenido audiovisual disponible para el modelo.]")
+                )
+                video_contents.append((filename, mime_type, content))
+                continue
             try:
                 result = extract_text_from_bytes(filename, content)
                 file_contents.append((filename, result.text or f"[Error al procesar {filename}]"))
@@ -214,7 +253,7 @@ async def process_creator_attachments(
     except Exception:
         logger.exception("Error procesando adjuntos del creador.")
         raise
-    return file_contents, raw_files, image_contents
+    return file_contents, raw_files, image_contents, video_contents
 
 
 _TOOLS_DIR = get_tools_dir()
@@ -491,6 +530,7 @@ async def stream_creator_turn(
     parameters: dict[str, Any] | None = None,
     file_contents: list[tuple[str, str]] | None = None,
     image_contents: list[tuple[str, str, bytes]] | None = None,
+    video_contents: list[tuple[str, str, bytes]] | None = None,
 ) -> AsyncGenerator[str, None]:
     """Run one creator turn on the agent loop and stream it as SSE.
 
@@ -513,6 +553,7 @@ async def stream_creator_turn(
             the user for this turn.
         file_contents: Optional ``(filename, text)`` attachments.
         image_contents: Optional ``(filename, MIME type, bytes)`` images.
+        video_contents: Optional ``(filename, MIME type, bytes)`` videos.
 
     Yields:
         Serialized SSE lines (``data: {...}\\n\\n``) plus ``data: [DONE]``.
@@ -559,6 +600,7 @@ async def stream_creator_turn(
             user_message=user_message,
             file_contents=file_contents,
             image_contents=image_contents,
+            video_contents=video_contents,
             system_prompt=system_prompt,
             tool_permissions=tool_permissions,
             parameters=parameters,

@@ -89,7 +89,7 @@ Streaming de un turno de conversación vía Server-Sent Events. Acepta el mensaj
 - `session_id` (str, opcional): id de sesión. Si no se envía, se genera uno (`uuid4`).
 - `stream_id` (str, opcional): id del stream.
 - `telegram_chat_id` (str, opcional): chat de Telegram al que se entrega la respuesta final cuando el turno se originó allí.
-- `files` (File, opcional): hasta 3 archivos adjuntos, 25 MB en total. El texto se extrae y se agrega al mensaje.
+- `files` (File, opcional): hasta 3 archivos adjuntos y 100 MB en total; documentos e imágenes admiten hasta 10 MB por archivo y los videos MP4/MOV hasta 100 MB. El texto se extrae y se agrega al mensaje; imágenes y videos se envían como entrada multimodal cuando el modelo declara esa capacidad.
 
 **Respuesta:** `text/event-stream`. Eventos `data: {json}` y un evento final `data: [DONE]`:
 
@@ -500,7 +500,7 @@ Elimina una colección y todos sus datos.
 
 Sube archivos a una colección: extrae texto, lo divide en chunks y lo almacena.
 
-**Parámetros (FormData):** `files` (list[File], **requerido**). Máximo 20 archivos por request, 50 MB cada uno. Opcionales: `chunk_size` y `overlap` (enteros, en caracteres; por defecto 500 y 60).
+**Parámetros (FormData):** `files` (list[File], **requerido**). Máximo 20 archivos por request, 50 MB cada uno (100 MB para videos). Opcionales: `chunk_size` y `overlap` (enteros, en caracteres; por defecto 500 y 60).
 
 **Respuesta:** contrato con `data: {processed[], errors[]}`.
 

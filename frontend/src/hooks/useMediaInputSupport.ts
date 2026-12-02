@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { configService } from "../services/configService";
 
-export function useImageInputSupport(
+export function useMediaInputSupport(
   model: string | null,
   provider: string | null,
   useCurrentModelFallback = false,
 ) {
-  const [supported, setSupported] = useState(false);
+  const [imageInputSupported, setImageInputSupported] = useState(false);
+  const [videoInputSupported, setVideoInputSupported] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [modelChangeRevision, setModelChangeRevision] = useState(0);
 
@@ -19,7 +20,8 @@ export function useImageInputSupport(
 
   useEffect(() => {
     let cancelled = false;
-    setSupported(false);
+    setImageInputSupported(false);
+    setVideoInputSupported(false);
     setError(null);
 
     const loadCapability = async () => {
@@ -41,17 +43,18 @@ export function useImageInputSupport(
           throw new Error("The model capability endpoint returned an error.");
         }
         if (!cancelled) {
-          setSupported(
-            (capabilities.input_modalities ?? []).some(
-              (modality) => modality.trim().toLowerCase() === "image",
-            ),
+          const modalities = (capabilities.input_modalities ?? []).map(
+            (modality) => modality.trim().toLowerCase(),
           );
+          setImageInputSupported(modalities.includes("image"));
+          setVideoInputSupported(modalities.includes("video"));
         }
       } catch (cause) {
-        console.error("Could not verify image input support:", cause);
+        console.error("Could not verify media input support:", cause);
         if (!cancelled) {
-          setSupported(false);
-          setError("No se pudo verificar el soporte de imágenes; se deshabilitaron.");
+          setImageInputSupported(false);
+          setVideoInputSupported(false);
+          setError("No se pudo verificar el soporte multimedia; se deshabilitó.");
         }
       }
     };
@@ -62,5 +65,5 @@ export function useImageInputSupport(
     };
   }, [model, provider, useCurrentModelFallback, modelChangeRevision]);
 
-  return { imageInputSupported: supported, imageSupportError: error };
+  return { imageInputSupported, videoInputSupported, mediaSupportError: error };
 }

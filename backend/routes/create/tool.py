@@ -127,7 +127,7 @@ async def post_create_tool_stream(
         parameters = {"model": resolved_model, "provider": resolved_provider}
 
     try:
-        file_contents, raw_files, image_contents = await process_creator_attachments(
+        file_contents, raw_files, image_contents, video_contents = await process_creator_attachments(
             files,
             cid,
             creator_sessions,
@@ -173,6 +173,7 @@ async def post_create_tool_stream(
             parameters=parameters,
             file_contents=file_contents or None,
             image_contents=image_contents or None,
+            video_contents=video_contents or None,
         ),
         media_type="text/event-stream",
     )

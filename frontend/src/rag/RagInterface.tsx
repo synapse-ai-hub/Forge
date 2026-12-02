@@ -8,7 +8,8 @@ import { Button } from "../components/ui/button";
 const API = API_BASE_URL + "/api";
 
 const ALLOWED_EXTENSIONS = /\.(pdf|txt|md|docx|doc|csv|xlsx|xls|json|xml|yaml|yml|py|png|jpg|jpeg|webp|gif|bmp|mp3|wav|ogg|flac|m4a|mp4|mov)$/i;
-const MAX_FILE_SIZE = 50 * 1024 * 1024; // 50 MB por archivo
+const MAX_FILE_SIZE_BYTES = 50 * 1024 * 1024;
+const MAX_VIDEO_FILE_SIZE_BYTES = 100 * 1024 * 1024;
 
 /** Colección tal como la devuelve el backend. */
 interface Collection {
@@ -325,8 +326,11 @@ export function RagInterface() {
         warning = `Tipo de archivo no soportado: ${f.name}. Permitidos: PDF, TXT, MD, DOCX, DOC, CSV, XLSX, XLS, JSON, XML, YAML, PY, imágenes, audio y video.`;
         continue;
       }
-      if (f.size > MAX_FILE_SIZE) {
-        warning = `Archivo demasiado grande: ${f.name} (máx 50 MB).`;
+      const maxFileSize = /\.(mp4|mov)$/i.test(f.name)
+        ? MAX_VIDEO_FILE_SIZE_BYTES
+        : MAX_FILE_SIZE_BYTES;
+      if (f.size > maxFileSize) {
+        warning = `Archivo demasiado grande: ${f.name} (máx ${maxFileSize / (1024 * 1024)} MB).`;
         continue;
       }
       valid.push(f);

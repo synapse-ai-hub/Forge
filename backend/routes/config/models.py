@@ -586,6 +586,18 @@ async def get_model_capabilities(model: str, provider: str) -> JSONResponse:
             temperature_supported = bool(row.get("temperature")) if row else None
             tool_call_supported = bool(row.get("tool_call")) if row else None
 
+        if isinstance(caps.get("input_modalities"), list):
+            from backend.agent.llm.api_type import _resolve_api_type
+
+            _, api_type = _resolve_api_type(provider_u)
+            if api_type not in ("google", "openai-compatible"):
+                caps = dict(caps)
+                caps["input_modalities"] = [
+                    modality
+                    for modality in caps["input_modalities"]
+                    if str(modality).strip().lower() != "video"
+                ]
+
         # Build response with only fields that have values
         response_data = {"status": "success", "found": found}
         for key, value in caps.items():

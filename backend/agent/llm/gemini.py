@@ -9,7 +9,10 @@ from typing import Any
 from google.genai import types
 
 from backend.agent.utils.error_logger import log_error
-from backend.agent.utils.media_inputs import decode_image_data_url
+from backend.agent.utils.media_inputs import (
+    decode_image_data_url,
+    decode_video_data_url,
+)
 
 def _signature_to_str(signature: Any) -> str | None:
     """Encode a Gemini thought signature (bytes) to a JSON-safe string.
@@ -131,7 +134,7 @@ class GeminiMixin:
             concatenated system prompt (or ``None``).
 
         Raises:
-            ValueError: If a multimodal message contains an unsupported or invalid image part.
+            ValueError: If a multimodal message contains an unsupported or invalid media part.
         """
         contents: list[types.Content] = []
         system_instruction: str | None = None
@@ -239,6 +242,16 @@ class GeminiMixin:
                         _append(
                             g_role,
                             types.Part.from_bytes(data=image_data, mime_type=mime_type),
+                        )
+                    elif item.get("type") == "video_url":
+                        video_url = item.get("video_url")
+                        url = video_url.get("url") if isinstance(video_url, dict) else None
+                        if not isinstance(url, str):
+                            raise ValueError("Gemini video part is missing its data URL.")
+                        mime_type, video_data = decode_video_data_url(url)
+                        _append(
+                            g_role,
+                            types.Part.from_bytes(data=video_data, mime_type=mime_type),
                         )
                     else:
                         raise ValueError(

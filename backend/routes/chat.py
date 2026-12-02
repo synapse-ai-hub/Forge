@@ -37,8 +37,11 @@ from backend.agent.utils.db import db_transaction, get_connection
 from backend.agent.utils.queries import load_query
 from backend.agent.utils.media_inputs import (
     get_image_mime_type,
+    get_video_mime_type,
     is_image_upload,
+    is_video_upload,
     model_supports_image_input,
+    model_supports_video_input,
 )
 from backend.instances import agent, session_manager
 from backend.routes.file_text_extractor import (
@@ -52,9 +55,10 @@ router = APIRouter(tags=["chat"])
 
 # Limits for attachments
 MAX_ATTACHMENTS = 3
-MAX_TOTAL_SIZE_MB = 25
+MAX_TOTAL_SIZE_MB = 100
 MAX_TOTAL_SIZE_BYTES = MAX_TOTAL_SIZE_MB * 1024 * 1024
 MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024
+MAX_VIDEO_FILE_SIZE_BYTES = 100 * 1024 * 1024
 
 
 def _save_attachments(session_id: str, turn_number: int, files_data: list[tuple[str, bytes, str]]) -> None:
@@ -139,10 +143,11 @@ async def chat_endpoint(
     if session_id is None or not session_id.strip():
         session_id = uuid.uuid4().hex
 
-    # Process uploaded files with limits: max 3 files, max 25 MB total
+    # Process up to 3 attachments, with 100 MB total and video-specific sizing.
     file_contents: list[tuple[str, str]] = []  # (filename, extracted_text) for the loop
     files_data: list[tuple[str, bytes, str]] = []  # (filename, binary_content, extracted_text) for DB
     image_contents: list[tuple[str, str, bytes]] = []
+    video_contents: list[tuple[str, str, bytes]] = []
     total_size = 0
     if files:
         if len(files) > MAX_ATTACHMENTS:
@@ -155,20 +160,31 @@ async def chat_endpoint(
             )
 
         image_mimes: dict[int, str] = {}
+        video_mimes: dict[int, str] = {}
         for i, file in enumerate(files):
             filename = file.filename or f"archivo_{i + 1}"
-            if not is_image_upload(filename, file.content_type):
-                continue
-            mime_type = get_image_mime_type(filename, file.content_type)
-            if mime_type is None:
-                return JSONResponse(
-                    status_code=400,
-                    content={
-                        "status": "error",
-                        "message": f"Formato de imagen no compatible: {filename}. Usá GIF, JPEG, PNG o WebP.",
-                    },
-                )
-            image_mimes[i] = mime_type
+            if is_image_upload(filename, file.content_type):
+                mime_type = get_image_mime_type(filename, file.content_type)
+                if mime_type is None:
+                    return JSONResponse(
+                        status_code=400,
+                        content={
+                            "status": "error",
+                            "message": f"Formato de imagen no compatible: {filename}. Usá GIF, JPEG, PNG o WebP.",
+                        },
+                    )
+                image_mimes[i] = mime_type
+            elif is_video_upload(filename, file.content_type):
+                mime_type = get_video_mime_type(filename, file.content_type)
+                if mime_type is None:
+                    return JSONResponse(
+                        status_code=400,
+                        content={
+                            "status": "error",
+                            "message": f"Formato de video no compatible: {filename}. Usá MP4 o MOV.",
+                        },
+                    )
+                video_mimes[i] = mime_type
 
         if image_mimes:
             supports_images = await asyncio.to_thread(
@@ -182,6 +198,21 @@ async def chat_endpoint(
                     content={
                         "status": "error",
                         "message": "El modelo seleccionado no admite imágenes de entrada.",
+                    },
+                )
+
+        if video_mimes:
+            supports_videos = await asyncio.to_thread(
+                model_supports_video_input,
+                getattr(agent, "provider", None),
+                getattr(agent, "_resolved_model", None),
+            )
+            if not supports_videos:
+                return JSONResponse(
+                    status_code=400,
+                    content={
+                        "status": "error",
+                        "message": "El modelo seleccionado no admite videos de entrada.",
                     },
                 )
 
@@ -224,6 +255,26 @@ async def chat_endpoint(
                     )
                 image_contents.append((filename, image_mimes[i], content))
                 placeholder = "[Imagen adjunta; contenido visual disponible para el modelo.]"
+                file_contents.append((filename, placeholder))
+                files_data.append((filename, content, placeholder))
+                continue
+
+            if i in video_mimes:
+                if not content:
+                    return JSONResponse(
+                        status_code=400,
+                        content={"status": "error", "message": f"El video {filename} está vacío."},
+                    )
+                if len(content) > MAX_VIDEO_FILE_SIZE_BYTES:
+                    return JSONResponse(
+                        status_code=413,
+                        content={
+                            "status": "error",
+                            "message": f"El video {filename} supera el límite de 100 MB.",
+                        },
+                    )
+                video_contents.append((filename, video_mimes[i], content))
+                placeholder = "[Video adjunto; contenido audiovisual disponible para el modelo.]"
                 file_contents.append((filename, placeholder))
                 files_data.append((filename, content, placeholder))
                 continue
@@ -302,6 +353,7 @@ async def chat_endpoint(
                     session_manager=session_manager,
                     stream_cancel_event=stream_cancel_event,
                     image_contents=image_contents or None,
+                    video_contents=video_contents or None,
                 )
             else:
                 agent_loop = AgentLoop(
@@ -314,6 +366,7 @@ async def chat_endpoint(
                     file_contents=file_contents,
                     stream_cancel_event=stream_cancel_event,
                     image_contents=image_contents or None,
+                    video_contents=video_contents or None,
                 )
             async for sse_event in event_source:
                 # If client disconnected, signal cancellation but let generator finish naturally

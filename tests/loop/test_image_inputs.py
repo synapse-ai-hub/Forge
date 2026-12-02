@@ -64,6 +64,105 @@ def test_model_image_input_uses_declared_catalog_modalities(
     assert not media_inputs.model_supports_image_input("google", "")
 
 
+def test_video_mime_type_and_capability_are_validated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Accept MP4/MOV only and use the catalog's video input modality."""
+    assert media_inputs.get_video_mime_type("clip.mp4", "video/mp4") == "video/mp4"
+    assert media_inputs.get_video_mime_type("clip.mov", "application/octet-stream") == "video/quicktime"
+    assert media_inputs.get_video_mime_type("clip.mp4", "video/webm") is None
+    assert media_inputs.get_video_mime_type("clip.png", "video/mp4") is None
+
+    monkeypatch.setattr(
+        "backend.agent.utils.model_catalog.get_reasoning_options",
+        lambda provider, model: {"input_modalities": ["text", "VIDEO"]},
+    )
+    assert media_inputs.model_supports_video_input("google", "video-model")
+
+    monkeypatch.setattr(
+        "backend.agent.utils.model_catalog.get_reasoning_options",
+        lambda provider, model: {"input_modalities": ["text", "image"]},
+    )
+    assert not media_inputs.model_supports_video_input("google", "image-model")
+
+
+def test_video_content_uses_a_data_url_and_gemini_inline_data() -> None:
+    """Build a video content part and convert it to Gemini's native bytes."""
+    from backend.agent.llm.gemini import GeminiMixin
+
+    video_bytes = b"video-bytes"
+    content = media_inputs.build_multimodal_user_content(
+        "Describe the clip.",
+        [],
+        [("clip.mp4", "video/mp4", video_bytes)],
+    )
+    assert content[1] == {
+        "type": "video_url",
+        "video_url": {
+            "url": "data:video/mp4;base64," + base64.b64encode(video_bytes).decode("ascii"),
+        },
+    }
+
+    class TestGemini(GeminiMixin):
+        """Expose the Gemini message converter for this focused test."""
+
+    gemini_contents, _ = TestGemini()._to_gemini_contents([
+        {"role": "user", "content": content},
+    ])
+    inline_data = gemini_contents[0].parts[1].inline_data
+    assert inline_data.mime_type == "video/mp4"
+    assert bytes(inline_data.data) == video_bytes
+
+
+def test_responses_api_maps_video_and_tools_without_losing_system_text() -> None:
+    """Map chat-history video and tool output to Responses API input items."""
+    from backend.agent.llm.responses import to_responses_input, to_responses_tools
+
+    instructions, input_items = to_responses_input([
+        {"role": "system", "content": "Follow the task."},
+        {"role": "user", "content": [
+            {"type": "text", "text": "Summarize this."},
+            {"type": "video_url", "video_url": {"url": "data:video/mp4;base64,YQ=="}},
+        ]},
+        {"role": "assistant", "tool_calls": [
+            {"id": "call-1", "name": "lookup", "args": {"query": "clip"}},
+        ]},
+        {"role": "tool", "tool_call_id": "call-1", "content": "Found the clip."},
+    ])
+
+    assert instructions == "Follow the task."
+    assert input_items == [
+        {"role": "user", "content": [
+            {"type": "input_text", "text": "Summarize this."},
+            {"type": "input_video", "video_url": "data:video/mp4;base64,YQ=="},
+        ]},
+        {
+            "type": "function_call",
+            "call_id": "call-1",
+            "name": "lookup",
+            "arguments": '{"query": "clip"}',
+        },
+        {
+            "type": "function_call_output",
+            "call_id": "call-1",
+            "output": "Found the clip.",
+        },
+    ]
+    assert to_responses_tools([{
+        "type": "function",
+        "function": {
+            "name": "lookup",
+            "description": "Look up a resource.",
+            "parameters": {"type": "object", "properties": {"query": {"type": "string"}}},
+        },
+    }]) == [{
+        "type": "function",
+        "name": "lookup",
+        "description": "Look up a resource.",
+        "parameters": {"type": "object", "properties": {"query": {"type": "string"}}},
+    }]
+
+
 def test_multimodal_message_converts_to_ollama_image_field() -> None:
     """Convert OpenAI-style image parts to Ollama's images field."""
     image = b"visual-bytes"
@@ -321,7 +420,7 @@ def test_creator_attachment_persists_image_bytes_and_returns_multimodal_input(
     monkeypatch.setattr(queries_module, "load_query", lambda path: path)
     session_manager = SimpleNamespace(get_last_turn_number=lambda _creator_id: 0)
 
-    file_contents, raw_files, image_contents = asyncio.run(
+    file_contents, raw_files, image_contents, video_contents = asyncio.run(
         process_creator_attachments(
             [upload],
             "creator-session",
@@ -336,7 +435,78 @@ def test_creator_attachment_persists_image_bytes_and_returns_multimodal_input(
     ]
     assert raw_files == [("flow.png", image)]
     assert image_contents == [("flow.png", "image/png", image)]
+    assert video_contents == []
     assert connection.execute.call_args.args[1][4] == image
+
+
+def test_creator_accepts_videos_only_when_the_model_declares_support(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Persist supported video attachments and reject them before reading otherwise."""
+    video_bytes = b"creator-video"
+    upload = SimpleNamespace(filename="clip.mp4", content_type="video/mp4")
+
+    async def read_upload() -> bytes:
+        return video_bytes
+
+    upload.read = read_upload
+    monkeypatch.setattr(media_inputs, "model_supports_video_input", lambda *_: True)
+    monkeypatch.setattr(
+        file_text_extractor,
+        "extract_text_from_bytes",
+        lambda *_: pytest.fail("video bytes must bypass text extraction"),
+    )
+    connection = Mock()
+
+    @contextmanager
+    def fake_transaction() -> Generator[Mock, None, None]:
+        yield connection
+
+    monkeypatch.setattr(db_module, "db_transaction", fake_transaction)
+    monkeypatch.setattr(queries_module, "load_query", lambda path: path)
+    session_manager = SimpleNamespace(get_last_turn_number=lambda _creator_id: 0)
+
+    file_contents, raw_files, image_contents, video_contents = asyncio.run(
+        process_creator_attachments(
+            [upload],
+            "creator-session",
+            session_manager,
+            model="video-model",
+            provider="google",
+        )
+    )
+
+    assert file_contents == [(
+        "clip.mp4",
+        "[Video adjunto; contenido audiovisual disponible para el modelo.]",
+    )]
+    assert raw_files == [("clip.mp4", video_bytes)]
+    assert image_contents == []
+    assert video_contents == [("clip.mp4", "video/mp4", video_bytes)]
+
+    unsupported_upload = SimpleNamespace(
+        filename="clip.mp4",
+        content_type="video/mp4",
+        reads=0,
+    )
+
+    async def read_unsupported_upload() -> bytes:
+        unsupported_upload.reads += 1
+        return video_bytes
+
+    unsupported_upload.read = read_unsupported_upload
+    monkeypatch.setattr(media_inputs, "model_supports_video_input", lambda *_: False)
+    with pytest.raises(ValueError, match="no admite videos"):
+        asyncio.run(
+            process_creator_attachments(
+                [unsupported_upload],
+                "creator-session",
+                session_manager,
+                model="text-model",
+                provider="google",
+            )
+        )
+    assert unsupported_upload.reads == 0
 
 
 def test_creator_passes_selected_model_and_images_to_agent_loop(
@@ -352,6 +522,7 @@ def test_creator_passes_selected_model_and_images_to_agent_loop(
 
     selected_parameters = {"model": "selected-vision-model", "provider": "openai"}
     image_contents = [("flow.png", "image/png", b"flow-image")]
+    video_contents = [("clip.mp4", "video/mp4", b"flow-video")]
     captured: dict[str, Any] = {}
     instances = sys.modules["backend.instances"]
     monkeypatch.setattr(
@@ -402,6 +573,7 @@ def test_creator_passes_selected_model_and_images_to_agent_loop(
                 session_manager=object(),
                 parameters=selected_parameters,
                 image_contents=image_contents,
+                video_contents=video_contents,
             )
         ]
 
@@ -410,6 +582,7 @@ def test_creator_passes_selected_model_and_images_to_agent_loop(
     assert events == ["data: [DONE]\n\n", "data: [DONE]\n\n"]
     assert captured["parameters"] == selected_parameters
     assert captured["image_contents"] == image_contents
+    assert captured["video_contents"] == video_contents
 
 
 def test_main_chat_uploads_image_bytes_and_passes_image_input(
@@ -431,6 +604,8 @@ def test_main_chat_uploads_image_bytes_and_passes_image_input(
 
     image = b"main-chat-image"
     upload = SimpleNamespace(filename="flow.png", content_type="image/png")
+    video = b"x" * (26 * 1024 * 1024)
+    video_upload = SimpleNamespace(filename="clip.mp4", content_type="video/mp4")
 
     async def read_upload() -> bytes:
         """Return the uploaded test image.
@@ -441,12 +616,19 @@ def test_main_chat_uploads_image_bytes_and_passes_image_input(
         return image
 
     upload.read = read_upload
+
+    async def read_video_upload() -> bytes:
+        """Return the uploaded test video."""
+        return video
+
+    video_upload.read = read_video_upload
     captured: dict[str, Any] = {}
     saved_attachments: list[tuple[str, bytes, str]] = []
     test_agent = SimpleNamespace(provider="openai", _resolved_model="vision-model")
     monkeypatch.setattr(chat_module, "agent", test_agent)
     monkeypatch.setattr(chat_module, "session_manager", test_session_manager)
     monkeypatch.setattr(chat_module, "model_supports_image_input", lambda *_args: True)
+    monkeypatch.setattr(chat_module, "model_supports_video_input", lambda *_args: True)
     monkeypatch.setattr(
         chat_module,
         "_save_attachments",
@@ -507,7 +689,7 @@ def test_main_chat_uploads_image_bytes_and_passes_image_input(
             session_id="main-chat-session",
             stream_id=None,
             telegram_chat_id=None,
-            files=[upload],
+            files=[upload, video_upload],
         )
 
     response = asyncio.run(invoke_chat())
@@ -532,9 +714,15 @@ def test_main_chat_uploads_image_bytes_and_passes_image_input(
             "flow.png",
             image,
             "[Imagen adjunta; contenido visual disponible para el modelo.]",
-        )
+        ),
+        (
+            "clip.mp4",
+            video,
+            "[Video adjunto; contenido audiovisual disponible para el modelo.]",
+        ),
     ]
     assert captured["image_contents"] == [("flow.png", "image/png", image)]
+    assert captured["video_contents"] == [("clip.mp4", "video/mp4", video)]
 
 
 def test_creator_uses_current_chat_model_when_no_override_is_selected(
@@ -583,13 +771,14 @@ def test_creator_uses_current_chat_model_when_no_override_is_selected(
     monkeypatch.setattr(queries_module, "load_query", lambda path: path)
     session_manager = SimpleNamespace(get_last_turn_number=lambda _creator_id: 0)
 
-    _, raw_files, image_contents = asyncio.run(
+    _, raw_files, image_contents, video_contents = asyncio.run(
         process_creator_attachments([upload], "creator-session", session_manager)
     )
 
     assert checked_models == [("google", "vision-model")]
     assert raw_files == [("flow.png", image)]
     assert image_contents == [("flow.png", "image/png", image)]
+    assert video_contents == []
     assert connection.execute.call_args.args[1][4] == image
 
 
@@ -709,3 +898,211 @@ def test_creator_rejects_more_files_than_the_attachment_limit() -> None:
                 session_manager,
             )
         )
+
+
+def test_video_stream_uses_responses_api_and_preserves_tool_calls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Send video input through Responses API and normalize streamed tool calls."""
+    from backend.agent.llm import streaming as streaming_module
+
+    captured: dict[str, Any] = {}
+    tool_call = SimpleNamespace(
+        type="function_call",
+        call_id="call-1",
+        id="fc-1",
+        name="lookup",
+        arguments='{"query":"clip"}',
+    )
+    completed = SimpleNamespace(
+        output_text="The clip shows a river.",
+        output=[tool_call],
+        usage=SimpleNamespace(input_tokens=5, output_tokens=7, total_tokens=12),
+    )
+
+    async def create(**kwargs: Any) -> AsyncIterator[Any]:
+        captured.update(kwargs)
+
+        async def events() -> AsyncIterator[Any]:
+            yield SimpleNamespace(type="response.output_text.delta", delta="The clip shows a river.")
+            yield SimpleNamespace(type="response.completed", response=completed)
+
+        return events()
+
+    class TestStreamer(streaming_module.StreamingMixin):
+        provider = "openrouter"
+        _openai_clients = {"openrouter": SimpleNamespace(responses=SimpleNamespace(create=create))}
+
+        def clean(self, text: str) -> str:
+            return text
+
+        def _record_spend(self, *_args: Any) -> None:
+            pass
+
+    monkeypatch.setattr(
+        streaming_module,
+        "_resolve_api_type",
+        lambda _provider: ("openrouter", "openai-compatible"),
+    )
+    monkeypatch.setattr(streaming_module, "translate_reasoning", lambda **_kwargs: {})
+
+    async def collect() -> list[dict[str, Any]]:
+        return [
+            event
+            async for event in TestStreamer().llm_streaming(
+                model="video-model",
+                messages=[{
+                    "role": "user",
+                    "content": media_inputs.build_multimodal_user_content(
+                        "Summarize this.",
+                        [],
+                        [("clip.mp4", "video/mp4", b"video")],
+                    ),
+                }],
+            )
+        ]
+
+    events = asyncio.run(collect())
+
+    assert captured["input"] == [{
+        "role": "user",
+        "content": [
+            {"type": "input_text", "text": "Summarize this."},
+            {
+                "type": "input_video",
+                "video_url": "data:video/mp4;base64,dmlkZW8=",
+            },
+        ],
+    }]
+    assert captured["stream"] is True
+    assert any(event == {"type": "chunk", "content": "The clip shows a river."} for event in events)
+    assert any(
+        event["type"] == "tool_calls_detected"
+        and event["content"] == [{"id": "call-1", "name": "lookup", "args": {"query": "clip"}}]
+        for event in events
+    )
+
+
+def test_video_completion_uses_responses_api(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Route non-streaming video requests through the Responses API."""
+    from backend.agent.llm import completion as completion_module
+
+    captured: dict[str, Any] = {}
+
+    async def create(**kwargs: Any) -> Any:
+        captured.update(kwargs)
+        return SimpleNamespace(
+            output_text="A river flows through the scene.",
+            output=[],
+            usage=SimpleNamespace(input_tokens=4, output_tokens=6, total_tokens=10),
+        )
+
+    class TestCompletion(completion_module.CompletionMixin):
+        provider = "openrouter"
+        _openai_clients = {"openrouter": SimpleNamespace(responses=SimpleNamespace(create=create))}
+
+        def clean(self, text: str) -> str:
+            return text
+
+        def _normalize_tool_calls(self, calls: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            return calls
+
+        def _record_spend(self, *_args: Any) -> None:
+            pass
+
+    monkeypatch.setattr(
+        completion_module,
+        "_resolve_api_type",
+        lambda _provider: ("openrouter", "openai-compatible"),
+    )
+    monkeypatch.setattr(completion_module, "translate_reasoning", lambda **_kwargs: {})
+
+    result = asyncio.run(
+        TestCompletion().llm_process(
+            model="video-model",
+            provider="openrouter",
+            messages=[{
+                "role": "user",
+                "content": media_inputs.build_multimodal_user_content(
+                    "Summarize this.",
+                    [],
+                    [("clip.mp4", "video/mp4", b"video")],
+                ),
+            }],
+        )
+    )
+
+    assert captured["input"][0]["content"][1]["type"] == "input_video"
+    assert result["status"] == "success"
+    assert result["data"] == "A river flows through the scene."
+
+
+def test_rag_applies_the_larger_limit_only_to_videos(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Allow videos above the normal cap while keeping text files at 50 MB."""
+    from backend.routes import rag as rag_module
+
+    video_limit = 3 * 1024 * 1024
+    normal_limit = 2 * 1024 * 1024
+    monkeypatch.setattr(rag_module, "MAX_VIDEO_BYTES", video_limit)
+    monkeypatch.setattr(rag_module, "MAX_BYTES", normal_limit)
+
+    class Upload:
+        def __init__(self, filename: str, content: bytes) -> None:
+            self.filename = filename
+            self.content = content
+            self.offset = 0
+
+        async def read(self, size: int) -> bytes:
+            chunk = self.content[self.offset : self.offset + size]
+            self.offset += len(chunk)
+            return chunk
+
+    content = b"x" * (normal_limit + 512 * 1024)
+    video_upload = Upload("clip.mp4", content)
+    text_upload = Upload("notes.txt", content)
+    indexed: list[tuple[str, bytes, str]] = []
+
+    async def fake_index(
+        _db: Any,
+        _collection: str,
+        filename: str,
+        content_bytes: bytes,
+        media_kind: str,
+        results: list[dict[str, Any]],
+        _errors: list[dict[str, Any]],
+    ) -> None:
+        indexed.append((filename, content_bytes, media_kind))
+        results.append({"filename": filename, "chunks": 1})
+
+    class FakeDb:
+        def get_collection(self, _name: str) -> None:
+            return None
+
+    monkeypatch.setattr(rag_module, "get_vector_db", lambda: FakeDb())
+    monkeypatch.setattr(rag_module, "_index_media_file", fake_index)
+    monkeypatch.setattr(
+        rag_module,
+        "extract_text_from_bytes",
+        lambda *_: pytest.fail("oversized text file must be rejected before extraction"),
+    )
+
+    response = asyncio.run(
+        rag_module.upload_files(
+            "test-collection",
+            [video_upload, text_upload],
+            chunk_size=None,
+            overlap=None,
+        )
+    )
+
+    assert response["status"] == "success", response
+    assert indexed == [("clip.mp4", content, "video")]
+    assert response["data"]["processed"] == [{"filename": "clip.mp4", "chunks": 1}]
+    assert response["data"]["errors"] == [{
+        "filename": "notes.txt",
+        "error": "Excede el tamaño máximo de 2 MB.",
+    }]

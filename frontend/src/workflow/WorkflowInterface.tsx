@@ -26,11 +26,12 @@ import { CreatorHistory } from "../components/CreatorHistory";
 import { newCreatorId, type CreatorConversation } from
 "../services/creatorHistoryService";
 import { useCreatorVerify, VerifyToastBanner } from "../hooks/useCreatorVerify";
-import { useImageInputSupport } from "../hooks/useImageInputSupport";
+import { useMediaInputSupport } from "../hooks/useMediaInputSupport";
 import {
   getPastedImageFiles,
   isSupportedImageFile,
-  withOptionalImageAccept,
+  isSupportedVideoFile,
+  withOptionalMediaAccept,
 } from "../utils/fileAttachments";
 import workflowService from "../services/workflowService";
 
@@ -72,7 +73,7 @@ export function WorkflowInterface() {
   /* Selección efímera de modelo cloud para esta tarea (no se persiste) */
   const [createModel, setCreateModel] = useState<string | null>(null);
   const [createProvider, setCreateProvider] = useState<string | null>(null);
-  const { imageInputSupported, imageSupportError } = useImageInputSupport(
+  const { imageInputSupported, videoInputSupported, mediaSupportError } = useMediaInputSupport(
     createModel,
     createProvider,
     true,
@@ -236,14 +237,20 @@ export function WorkflowInterface() {
       let currentTotalSize = files.reduce((sum, f) => sum + f.size, 0);
       for (const f of selected) {
         const isImage = isSupportedImageFile(f);
+        const isVideo = isSupportedVideoFile(f);
         if (isImage && !imageInputSupported) {
           warning = `El modelo seleccionado no admite imágenes: ${f.name}.`;
+          continue;
+        }
+        if (isVideo && !videoInputSupported) {
+          warning = `El modelo seleccionado no admite videos: ${f.name}.`;
           continue;
         }
         if (
           !ALLOWED_FILE_TYPES.includes(f.type) &&
           !f.name.match(/\.(csv|xlsx|xls|md|txt|json|xml|yaml|yml|pdf|docx|doc)$/i) &&
-          !(imageInputSupported && isImage)
+          !(imageInputSupported && isImage) &&
+          !(videoInputSupported && isVideo)
         ) {
           warning = `Tipo de archivo no soportado: ${f.name}.`;
           continue;
@@ -266,7 +273,7 @@ export function WorkflowInterface() {
       if (warning) setFileWarning(warning);
       setFiles((prev) => [...prev, ...valid]);
     },
-    [files, imageInputSupported],
+    [files, imageInputSupported, videoInputSupported],
   );
 
   const handleFilesSelected = useCallback(
@@ -314,6 +321,10 @@ export function WorkflowInterface() {
       if (isStreaming) return;
       if (!imageInputSupported && archivos.some(isSupportedImageFile)) {
         setFileWarning("El modelo seleccionado no admite imágenes; quitá las imágenes adjuntas antes de enviar.");
+        return;
+      }
+      if (!videoInputSupported && archivos.some(isSupportedVideoFile)) {
+        setFileWarning("El modelo seleccionado no admite videos; quitá los videos adjuntos antes de enviar.");
         return;
       }
       setInput("");
@@ -610,7 +621,7 @@ export function WorkflowInterface() {
         setHistoryKey((k) => k + 1);
       }
     },
-    [isStreaming, nombre, createModel, createProvider, seleccion, imageInputSupported],
+    [isStreaming, nombre, createModel, createProvider, seleccion, imageInputSupported, videoInputSupported],
   );
 
   /* ---- enviar desde el chat ---- */
@@ -650,10 +661,14 @@ export function WorkflowInterface() {
         setSetupError("El modelo seleccionado no admite imágenes. Quitá las imágenes adjuntas.");
         return;
       }
+      if (!videoInputSupported && files.some(isSupportedVideoFile)) {
+        setSetupError("El modelo seleccionado no admite videos. Quitá los videos adjuntos.");
+        return;
+      }
       setSetupDone(true);
       enviar(desc, files);
     },
-    [nombre, descripcion, enviar, validarNombre, files, imageInputSupported],
+    [nombre, descripcion, enviar, validarNombre, files, imageInputSupported, videoInputSupported],
   );
 
   const setupKeyDown = useCallback(
@@ -844,8 +859,8 @@ export function WorkflowInterface() {
                 <span className="block text-sm font-medium text-gray-700 mb-1">
                   Archivos adjuntos <span className="text-xs text-app-text-secondary">(opcional)</span>
                 </span>
-                {imageSupportError && (
-                  <p className="text-xs text-app-text-secondary mb-2">{imageSupportError}</p>
+                {mediaSupportError && (
+                  <p className="text-xs text-app-text-secondary mb-2">{mediaSupportError}</p>
                 )}
                 {fileWarning && (
                   <FileWarningBanner message={fileWarning} onDismiss={() => setFileWarning(null)} />
@@ -861,7 +876,7 @@ export function WorkflowInterface() {
                   ref={setupFileInputRef}
                   type="file"
                   multiple
-                  accept={withOptionalImageAccept(CREATOR_DOCUMENT_ACCEPT, imageInputSupported)}
+                  accept={withOptionalMediaAccept(CREATOR_DOCUMENT_ACCEPT, imageInputSupported, videoInputSupported)}
                   className="hidden"
                   onChange={handleFilesSelected}
                 />
@@ -963,15 +978,15 @@ export function WorkflowInterface() {
                     </div>
                   )}
 
-                  {imageSupportError && (
-                    <p className="text-xs text-app-text-secondary mb-2">{imageSupportError}</p>
+                  {mediaSupportError && (
+                    <p className="text-xs text-app-text-secondary mb-2">{mediaSupportError}</p>
                   )}
 
                   <input
                     ref={fileInputRef}
                     type="file"
                     multiple
-                    accept={withOptionalImageAccept(CREATOR_DOCUMENT_ACCEPT, imageInputSupported)}
+                    accept={withOptionalMediaAccept(CREATOR_DOCUMENT_ACCEPT, imageInputSupported, videoInputSupported)}
                     className="hidden"
                     onChange={handleFilesSelected}
                   />

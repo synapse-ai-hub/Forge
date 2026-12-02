@@ -7,6 +7,11 @@ const IMAGE_MIME_BY_EXTENSION: Record<string, string> = {
 };
 
 const IMAGE_ACCEPT = Object.keys(IMAGE_MIME_BY_EXTENSION).join(",");
+const VIDEO_MIME_BY_EXTENSION: Record<string, string> = {
+  ".mp4": "video/mp4",
+  ".mov": "video/quicktime",
+};
+const VIDEO_ACCEPT = Object.keys(VIDEO_MIME_BY_EXTENSION).join(",");
 const IMAGE_EXTENSION_BY_MIME: Record<string, string> = {
   "image/gif": ".gif",
   "image/jpeg": ".jpg",
@@ -32,11 +37,16 @@ export function getPastedImageFiles(clipboardData: DataTransfer): File[] {
   });
 }
 
-export function withOptionalImageAccept(
+export function withOptionalMediaAccept(
   documentAccept: string,
   imageInputSupported: boolean,
+  videoInputSupported: boolean,
 ): string {
-  return imageInputSupported ? `${documentAccept},${IMAGE_ACCEPT}` : documentAccept;
+  return [
+    documentAccept,
+    imageInputSupported ? IMAGE_ACCEPT : "",
+    videoInputSupported ? VIDEO_ACCEPT : "",
+  ].filter(Boolean).join(",");
 }
 
 export function isSupportedImageFile(file: Pick<File, "name" | "type">): boolean {
@@ -44,6 +54,14 @@ export function isSupportedImageFile(file: Pick<File, "name" | "type">): boolean
   const expectedMime = IMAGE_MIME_BY_EXTENSION[extension];
   if (!expectedMime) return false;
   const actualMime = file.type.trim().toLowerCase();
+  return !actualMime || actualMime === "application/octet-stream" || actualMime === expectedMime;
+}
+
+export function isSupportedVideoFile(file: Pick<File, "name" | "type">): boolean {
+  const extension = file.name.slice(file.name.lastIndexOf(".")).toLowerCase();
+  const expectedMime = VIDEO_MIME_BY_EXTENSION[extension];
+  if (!expectedMime) return false;
+  const actualMime = file.type.split(";", 1)[0].trim().toLowerCase();
   return !actualMime || actualMime === "application/octet-stream" || actualMime === expectedMime;
 }
 

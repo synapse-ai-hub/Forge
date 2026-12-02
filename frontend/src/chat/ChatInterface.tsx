@@ -33,11 +33,12 @@ import approvalService from "../services/approvalService";
 import { MemoryApprovalModal, type PendingMemoryApproval } from "../components/MemoryApprovalModal";
 import type { AppNotification } from "../services/notificationService";
 import { Button } from "../components/ui/button";
-import { useImageInputSupport } from "../hooks/useImageInputSupport";
+import { useMediaInputSupport } from "../hooks/useMediaInputSupport";
 import {
   getPastedImageFiles,
   isSupportedImageFile,
-  withOptionalImageAccept,
+  isSupportedVideoFile,
+  withOptionalMediaAccept,
 } from "../utils/fileAttachments";
 import { FileChip, FileWarningBanner, MessageRow } from "../components/chatBlocks";
 import { ContextGauge } from "../components/ContextGauge";
@@ -78,8 +79,9 @@ const ALLOWED_FILE_TYPES = [
   "text/xml",
 ];
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB per file
+const MAX_VIDEO_FILE_SIZE = 100 * 1024 * 1024; // 100 MB per video
 const MAX_FILES = 3;
-const MAX_TOTAL_SIZE = 25 * 1024 * 1024; // 25 MB total
+const MAX_TOTAL_SIZE = 100 * 1024 * 1024; // 100 MB total
 const CHAT_DOCUMENT_ACCEPT = ".csv,.xlsx,.xls,.pdf,.docx,.doc,.txt,.md,.json,.xml";
 
 /* ------------------------------------------------------------------ */
@@ -199,7 +201,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   const [ollamaDefaultContext, setOllamaDefaultContext] = useState<number | null>(null);
   const [currentProvider, setCurrentProvider] = useState<string | null>(null);
   const [currentModel, setCurrentModel] = useState<string | null>(null);
-  const { imageInputSupported, imageSupportError } = useImageInputSupport(
+  const { imageInputSupported, videoInputSupported, mediaSupportError } = useMediaInputSupport(
     currentModel,
     currentProvider,
     true,
@@ -449,20 +451,27 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
 
       for (const f of selected) {
         const isImage = isSupportedImageFile(f);
+        const isVideo = isSupportedVideoFile(f);
         if (isImage && !imageInputSupported) {
           warning = `El modelo seleccionado no admite imágenes: ${f.name}.`;
+          continue;
+        }
+        if (isVideo && !videoInputSupported) {
+          warning = `El modelo seleccionado no admite videos: ${f.name}.`;
           continue;
         }
         if (
           !ALLOWED_FILE_TYPES.includes(f.type) &&
           !f.name.match(/\.(csv|xlsx|xls)$/i) &&
-          !(imageInputSupported && isImage)
+          !(imageInputSupported && isImage) &&
+          !(videoInputSupported && isVideo)
         ) {
           warning = `Tipo de archivo no soportado: ${f.name}.`;
           continue;
         }
-        if (f.size > MAX_FILE_SIZE) {
-          warning = `Archivo demasiado grande: ${f.name} (máx 10 MB).`;
+        const maxFileSize = isVideo ? MAX_VIDEO_FILE_SIZE : MAX_FILE_SIZE;
+        if (f.size > maxFileSize) {
+          warning = `Archivo demasiado grande: ${f.name} (máx ${maxFileSize / (1024 * 1024)} MB).`;
           continue;
         }
         if (valid.length + files.length >= MAX_FILES) {
@@ -479,7 +488,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       if (warning) setFileWarning(warning);
       setFiles((prev) => [...prev, ...valid]);
     },
-    [files, imageInputSupported],
+    [files, imageInputSupported, videoInputSupported],
   );
 
   const handleFilesSelected = useCallback(
@@ -541,6 +550,10 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       if (!trimmed || isStreaming) return;
       if (!imageInputSupported && files.some(isSupportedImageFile)) {
         setFileWarning("El modelo seleccionado no admite imágenes; quitá las imágenes adjuntas antes de enviar.");
+        return;
+      }
+      if (!videoInputSupported && files.some(isSupportedVideoFile)) {
+        setFileWarning("El modelo seleccionado no admite videos; quitá los videos adjuntos antes de enviar.");
         return;
       }
 
@@ -1028,7 +1041,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       });
       onSessionEnd?.();
     }
-  }, [isStreaming, files, imageInputSupported, setMessages, setIsStreaming, sessionId, onSessionStart, verboseMode]);
+  }, [isStreaming, files, imageInputSupported, videoInputSupported, setMessages, setIsStreaming, sessionId, onSessionStart, verboseMode]);
 
   /* ---- expose sendMessage to the parent (Telegram bridge) ---- */
   const applyContextPercent = useCallback((percent: number) => {
@@ -1435,8 +1448,8 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
               ))}
             </div>
           )}
-          {imageSupportError && (
-            <p className="text-xs text-app-text-secondary mb-2">{imageSupportError}</p>
+          {mediaSupportError && (
+            <p className="text-xs text-app-text-secondary mb-2">{mediaSupportError}</p>
           )}
 
           {/* Hidden file input */}
@@ -1444,7 +1457,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
             ref={fileInputRef}
             type="file"
             multiple
-            accept={withOptionalImageAccept(CHAT_DOCUMENT_ACCEPT, imageInputSupported)}
+            accept={withOptionalMediaAccept(CHAT_DOCUMENT_ACCEPT, imageInputSupported, videoInputSupported)}
             className="hidden"
             onChange={handleFilesSelected}
           />

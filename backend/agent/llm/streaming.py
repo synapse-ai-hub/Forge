@@ -14,6 +14,12 @@ from backend.agent.utils.error_logger import log_error
 from backend.agent.utils.model_catalog import translate_reasoning, get_reasoning_streaming_config
 from backend.agent.llm.api_type import _resolve_api_type
 from backend.agent.llm.gemini import _signature_to_str
+from backend.agent.llm.responses import (
+    has_video_input,
+    response_tool_calls,
+    to_responses_input,
+    to_responses_tools,
+)
 from backend.agent.utils.media_inputs import to_ollama_messages
 
 from typing import TYPE_CHECKING
@@ -90,11 +96,16 @@ class StreamingMixin:
         # "text"/"json"/None value). Pop it here so the raw string never
         # reaches a provider SDK, and translate it per api_type below.
         stream_format = kwargs.pop("response_format", None)
+        use_responses_api = (
+            api_type == "openai-compatible"
+            and messages is not None
+            and has_video_input(messages)
+        )
         if messages is not None:
             # OpenAI-compatible/LOCAL need SDK-wrapped tool_calls; GOOGLE
             # keeps the normalized form (its converter reads it directly
             # and must preserve extra keys like ``thought_signature``).
-            needs_sdk_tc = api_type in ('openai-compatible', 'ollama')
+            needs_sdk_tc = api_type in ('openai-compatible', 'ollama') and not use_responses_api
             msgs = []
             for m in messages:
                 m_copy = dict(m)
@@ -200,6 +211,105 @@ class StreamingMixin:
             if client is None:
                 yield {'type': 'error', 'content': f"Cliente no disponible para el provider '{effective_provider}': falta la API key."}
                 return
+            if has_video_input(msgs):
+                instructions, response_input = to_responses_input(msgs)
+                response_kwargs: dict[str, Any] = {
+                    "model": model,
+                    "input": response_input,
+                    "stream": True,
+                }
+                if instructions:
+                    response_kwargs["instructions"] = instructions
+                if temperature is not None:
+                    response_kwargs["temperature"] = temperature
+                if top_p is not None:
+                    response_kwargs["top_p"] = top_p
+                if max_tokens is not None:
+                    response_kwargs["max_output_tokens"] = max_tokens
+                if tools:
+                    response_kwargs["tools"] = to_responses_tools(tools)
+                    response_kwargs["tool_choice"] = "auto"
+                if stream_format == "json":
+                    response_kwargs["text"] = {"format": {"type": "json_object"}}
+                reasoning_kwargs = translate_reasoning(
+                    provider=effective_provider,
+                    reasoning_value=reasoning,
+                    model_id=model,
+                    budget_tokens=budget_tokens,
+                )
+                if reasoning_kwargs:
+                    response_kwargs.setdefault("extra_body", {}).update(reasoning_kwargs)
+                response_kwargs.update(kwargs)
+
+                stream_t0 = time.time()
+                ttft: float | None = None
+                usage_data: dict[str, Any] | None = None
+                normalized_tool_calls: list[dict[str, Any]] = []
+                text_streamed = False
+                stream = await client.responses.create(**response_kwargs)
+                async for event in stream:
+                    if stream_cancel_event and stream_cancel_event.is_set():
+                        self._record_spend(effective_provider, model, usage_data)
+                        yield {"type": "aborted"}
+                        return
+                    event_type = getattr(event, "type", "")
+                    if event_type == "response.output_text.delta":
+                        text = getattr(event, "delta", "")
+                        if text:
+                            if ttft is None:
+                                ttft = round(time.time() - stream_t0, 3)
+                            if cleaned_output:
+                                text = self.clean(text)
+                            yield {"type": "chunk", "content": text}
+                            text_streamed = True
+                            await asyncio.sleep(0.01)
+                    elif event_type in (
+                        "response.reasoning_text.delta",
+                        "response.reasoning_summary_text.delta",
+                    ):
+                        text = getattr(event, "delta", "")
+                        if text:
+                            yield {"type": "reasoning", "content": text}
+                            await asyncio.sleep(0.01)
+                    elif event_type in ("response.completed", "response.incomplete"):
+                        response = getattr(event, "response", None)
+                        final_text = getattr(response, "output_text", None)
+                        if not text_streamed and isinstance(final_text, str) and final_text:
+                            if ttft is None:
+                                ttft = round(time.time() - stream_t0, 3)
+                            if cleaned_output:
+                                final_text = self.clean(final_text)
+                            yield {"type": "chunk", "content": final_text}
+                            text_streamed = True
+                            await asyncio.sleep(0.01)
+                        usage = getattr(response, "usage", None)
+                        if usage is not None:
+                            usage_data = {
+                                "prompt_tokens": getattr(usage, "input_tokens", 0) or 0,
+                                "completion_tokens": getattr(usage, "output_tokens", 0) or 0,
+                                "total_tokens": getattr(usage, "total_tokens", 0) or 0,
+                            }
+                        normalized_tool_calls = response_tool_calls(response)
+                    elif event_type in ("response.failed", "error"):
+                        response = getattr(event, "response", None)
+                        error = getattr(event, "error", None) or getattr(response, "error", None)
+                        message = (
+                            error.get("message")
+                            if isinstance(error, dict)
+                            else getattr(error, "message", None)
+                        ) or str(error or event)
+                        raise RuntimeError(f"Responses API request failed: {message}")
+
+                if usage_data is not None:
+                    usage_data["total_time"] = round(time.time() - stream_t0, 2)
+                self._record_spend(effective_provider, model, usage_data)
+                if usage_data is not None:
+                    usage_data["time_to_first_token"] = ttft
+                    yield {"type": "usage", "content": usage_data}
+                if normalized_tool_calls:
+                    yield {"type": "tool_calls_detected", "content": normalized_tool_calls}
+                return
+
             oa_kwargs: dict[str, Any] = {
                 "model": model,
                 "messages": msgs,

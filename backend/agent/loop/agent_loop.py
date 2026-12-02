@@ -168,6 +168,7 @@ class AgentLoop:
         is_creator: bool = False,
         user_setup: dict | None = None,
         image_contents: list[tuple[str, str, bytes]] | None = None,
+        video_contents: list[tuple[str, str, bytes]] | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Run the agent loop for a single user message.
 
@@ -206,6 +207,8 @@ class AgentLoop:
             image_contents: Optional ``(filename, MIME type, bytes)`` images
                 for the current turn. These are sent to the model but not
                 embedded in conversation-history text.
+            video_contents: Optional video attachments sent to the model but
+                not embedded in conversation-history text.
 
         Yields:
             SSE events (raw ``"data: {...}\\n\\n"`` strings):
@@ -609,10 +612,11 @@ class AgentLoop:
                 user_content,
                 max_turns=turns,
             )
-            if image_contents:
+            if image_contents or video_contents:
                 messages[-1]["content"] = build_multimodal_user_content(
                     str(messages[-1].get("content") or ""),
-                    image_contents,
+                    image_contents or [],
+                    video_contents,
                 )
 
             # --- 5-c. Save user message to DB (after building messages so history is clean) ---

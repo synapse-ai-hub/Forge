@@ -102,10 +102,11 @@ async def run_media_oneshot(
     session_manager: Any,
     stream_cancel_event: asyncio.Event | None = None,
     image_contents: list[tuple[str, str, bytes]] | None = None,
+    video_contents: list[tuple[str, str, bytes]] | None = None,
 ) -> AsyncGenerator[str, None]:
     """Run one media turn (TTS/image one-shot) without the agent loop.
 
-    Single direct SDK call with the user's text and optional images.
+    Single direct SDK call with the user's text and optional media attachments.
     Persists the user and assistant rows, the turn title (fallback,
     media models cannot produce text titles) and multimodal embeddings
     of the pair.
@@ -118,6 +119,7 @@ async def run_media_oneshot(
         session_manager: ``SessionManager`` for SQLite.
         stream_cancel_event: Optional cancellation event.
         image_contents: Optional ``(filename, MIME type, bytes)`` images.
+        video_contents: Optional ``(filename, MIME type, bytes)`` videos.
 
     Yields:
         SSE-formatted strings (``audio``/``image``, ``usage``,
@@ -202,8 +204,12 @@ async def run_media_oneshot(
         from backend.agent.utils.media_inputs import build_multimodal_user_content
 
         model_input: str | list[dict[str, Any]] = user_message
-        if image_contents:
-            model_input = build_multimodal_user_content(user_message, image_contents)
+        if image_contents or video_contents:
+            model_input = build_multimodal_user_content(
+                user_message,
+                image_contents or [],
+                video_contents,
+            )
         result = await asyncio.wait_for(
             agent.llm_process(
                 model,

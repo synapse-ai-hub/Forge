@@ -45,6 +45,7 @@ from backend.agent.utils.rag_helpers import (
     INTERNAL_COLLECTIONS,
     MAX_BYTES,
     MAX_FILES,
+    MAX_VIDEO_BYTES,
     fetch_url_content,
     reindex_collection,
     validar_nombre_coleccion,
@@ -689,47 +690,50 @@ async def upload_files(
 
         resultados = []
         errores = []
+        from backend.agent.utils.media_rag import detect_media_kind
 
         for file in files:
             filename = file.filename or "sin_nombre"
+            media_kind = detect_media_kind(filename)
+            max_bytes = MAX_VIDEO_BYTES if media_kind == "video" else MAX_BYTES
 
             # Read in capped chunks so huge files are not fully materialized.
-            content_bytes = b""
+            content_buffer = bytearray()
             too_large = False
             while True:
-                chunk = await file.read(1024 * 1024)
+                chunk = await file.read(
+                    min(1024 * 1024, max_bytes - len(content_buffer) + 1)
+                )
                 if not chunk:
                     break
-                content_bytes += chunk
-                if len(content_bytes) > MAX_BYTES:
+                content_buffer.extend(chunk)
+                if len(content_buffer) > max_bytes:
                     too_large = True
                     break
 
             if too_large:
                 errores.append(
-                    {"filename": filename, "error": "Excede el tamaño máximo de 50 MB."}
+                    {
+                        "filename": filename,
+                        "error": f"Excede el tamaño máximo de {max_bytes // (1024 * 1024)} MB.",
+                    }
                 )
                 continue
 
-            result: ExtractionResult = extract_text_from_bytes(filename, content_bytes)
-            media_kind: str | None = None
-            if not result.success:
-                # Media files are not text-extractable: vectorize them
-                # from their bytes instead of rejecting them.
-                from backend.agent.utils.media_rag import detect_media_kind
-
-                media_kind = detect_media_kind(filename)
-                if media_kind is None:
-                    errores.append(
-                        {"filename": filename, "error": result.error_detail or "No se pudo procesar."}
-                    )
-                    continue
+            content_bytes = bytes(content_buffer)
             if media_kind is not None:
                 media_error = await _index_media_file(
                     db, name, filename, content_bytes, media_kind, resultados, errores
                 )
                 if media_error:
                     errores.append({"filename": filename, "error": media_error})
+                continue
+
+            result: ExtractionResult = extract_text_from_bytes(filename, content_bytes)
+            if not result.success:
+                errores.append(
+                    {"filename": filename, "error": result.error_detail or "No se pudo procesar."}
+                )
                 continue
 
             text = (result.text or "").strip()

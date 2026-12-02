@@ -58,8 +58,9 @@ if _project_root not in sys.path:
 
 logger = logging.getLogger(__name__)
 
-# Per-file size limit (50 MB, same as context_files).
+# Per-file size limits for RAG uploads.
 MAX_BYTES = 50 * 1024 * 1024
+MAX_VIDEO_BYTES = 100 * 1024 * 1024
 # Maximum files per request (avoids resource exhaustion).
 MAX_FILES = 20
 # Maximum redirects when fetching a URL.

@@ -17,6 +17,12 @@ from backend.agent.utils.model_catalog import translate_reasoning
 from backend.agent.llm.decision import _is_model_not_found
 from backend.agent.llm.api_type import _resolve_api_type
 from backend.agent.llm.gemini import _signature_to_str
+from backend.agent.llm.responses import (
+    has_video_input,
+    response_tool_calls,
+    to_responses_input,
+    to_responses_tools,
+)
 from backend.agent.utils.media_inputs import to_ollama_messages
 
 class CompletionMixin:
@@ -96,10 +102,16 @@ class CompletionMixin:
             _proc_t0 = time.time()
             # --- Build messages ---
             if messages is not None:
+                use_responses_api = (
+                    api_type == "openai-compatible" and has_video_input(messages)
+                )
                 # OpenAI-compatible/LOCAL need SDK-wrapped tool_calls; GOOGLE
                 # keeps the normalized form (its converter reads it directly
                 # and must preserve extra keys like ``thought_signature``).
-                needs_sdk_tc = api_type in ('openai-compatible', 'ollama')
+                needs_sdk_tc = (
+                    api_type in ('openai-compatible', 'ollama')
+                    and not use_responses_api
+                )
                 msgs = []
                 for m in messages:
                     m_copy = dict(m)
@@ -132,6 +144,66 @@ class CompletionMixin:
                 if client is None:
                     return validate_response(make_error_response(
                         message=f"Cliente no disponible para el provider '{effective_provider}': falta la API key."
+                    ))
+                if has_video_input(msgs):
+                    instructions, response_input = to_responses_input(msgs)
+                    response_kwargs: dict[str, Any] = {
+                        "model": model,
+                        "input": response_input,
+                    }
+                    if instructions:
+                        response_kwargs["instructions"] = instructions
+                    if temperature is not None:
+                        response_kwargs["temperature"] = temperature
+                    if top_p is not None:
+                        response_kwargs["top_p"] = top_p
+                    if max_tokens is not None:
+                        response_kwargs["max_output_tokens"] = max_tokens
+                    if tools:
+                        response_kwargs["tools"] = to_responses_tools(tools)
+                        response_kwargs["tool_choice"] = "auto"
+                    if json_format or response_format == "json":
+                        response_kwargs["text"] = {"format": {"type": "json_object"}}
+                    reasoning_kwargs = translate_reasoning(
+                        provider=effective_provider,
+                        reasoning_value=reasoning,
+                        model_id=model,
+                        budget_tokens=budget_tokens,
+                    )
+                    if reasoning_kwargs:
+                        response_kwargs.setdefault("extra_body", {}).update(reasoning_kwargs)
+                    response_kwargs.update(kwargs)
+
+                    response = await client.responses.create(**response_kwargs)
+                    output = getattr(response, "output_text", None) or ""
+                    if cleaned_output and output:
+                        output = self.clean(output)
+                    raw_tc = response_tool_calls(response)
+                    response_usage = getattr(response, "usage", None)
+                    prompt_tokens = getattr(response_usage, "input_tokens", 0) or 0
+                    completion_tokens = getattr(response_usage, "output_tokens", 0) or 0
+                    total_tokens = getattr(
+                        response_usage, "total_tokens", prompt_tokens + completion_tokens
+                    ) or 0
+                    total_time = round(time.time() - _proc_t0, 2)
+                    tool_calls = self._normalize_tool_calls(raw_tc)
+                    self._record_spend(effective_provider, model, {
+                        "prompt_tokens": prompt_tokens,
+                        "completion_tokens": completion_tokens,
+                        "total_tokens": total_tokens,
+                        "total_time": total_time,
+                    })
+                    return validate_response(make_success_response(
+                        message="Proceso ok.",
+                        data=output,
+                        tool_calls=tool_calls,
+                        usage={
+                            "prompt_tokens": prompt_tokens,
+                            "completion_tokens": completion_tokens,
+                            "total_tokens": total_tokens,
+                            "total_time": total_time,
+                            "time_to_first_token": total_time,
+                        },
                     ))
                 oa_kwargs = dict(api_kwargs)
                 if tools:
