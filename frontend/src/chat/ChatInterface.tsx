@@ -241,11 +241,85 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   const audioBytesRef = useRef(0);
   const audioTooLargeRef = useRef(false);
   const audioRecordingFailedRef = useRef(false);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const audioAnalyserRef = useRef<AnalyserNode | null>(null);
+  const audioSamplesRef = useRef<Uint8Array | null>(null);
+  const audioAnimationFrameRef = useRef<number | null>(null);
+  const audioWaveformRef = useRef<HTMLDivElement | null>(null);
   const audioComponentMountedRef = useRef(true);
   const inputRef = useRef(input);
   inputRef.current = input;
   const isStreamingRef = useRef(isStreaming);
   isStreamingRef.current = isStreaming;
+
+  const stopAudioLevelMeter = useCallback((): void => {
+    if (audioAnimationFrameRef.current !== null) {
+      cancelAnimationFrame(audioAnimationFrameRef.current);
+      audioAnimationFrameRef.current = null;
+    }
+    audioAnalyserRef.current = null;
+    audioSamplesRef.current = null;
+    const audioContext = audioContextRef.current;
+    audioContextRef.current = null;
+    if (audioContext && audioContext.state !== "closed") {
+      void audioContext.close().catch((error: unknown) => {
+        console.error("Could not close audio level monitoring:", error);
+      });
+    }
+  }, []);
+
+  const startAudioLevelMeter = useCallback((stream: MediaStream): void => {
+    let audioContext: AudioContext | null = null;
+    try {
+      audioContext = new AudioContext();
+      const analyser = audioContext.createAnalyser();
+      analyser.fftSize = 256;
+      audioContext.createMediaStreamSource(stream).connect(analyser);
+      audioContextRef.current = audioContext;
+      audioAnalyserRef.current = analyser;
+      audioSamplesRef.current = new Uint8Array(analyser.fftSize);
+
+      const updateWaveform = (): void => {
+        const currentAnalyser = audioAnalyserRef.current;
+        const samples = audioSamplesRef.current;
+        if (!currentAnalyser || !samples) return;
+
+        currentAnalyser.getByteTimeDomainData(samples);
+        let sumSquares = 0;
+        for (const sample of samples) {
+          const amplitude = (sample - 128) / 128;
+          sumSquares += amplitude * amplitude;
+        }
+        const level = Math.min(1, Math.sqrt(sumSquares / samples.length) * 3.5);
+        const phase = performance.now() / 120;
+        audioWaveformRef.current
+          ?.querySelectorAll<HTMLSpanElement>("[data-audio-wave-bar]")
+          .forEach((bar, index) => {
+            const movement = 0.25 + 0.75 * Math.abs(Math.sin(phase + index * 0.7));
+            bar.style.height = `${3 + level * movement * 22}px`;
+          });
+        audioAnimationFrameRef.current = requestAnimationFrame(updateWaveform);
+      };
+
+      void audioContext.resume().then(() => {
+        if (audioAnalyserRef.current === analyser) {
+          audioAnimationFrameRef.current = requestAnimationFrame(updateWaveform);
+        }
+      }).catch((error: unknown) => {
+        if (audioAnalyserRef.current !== analyser) return;
+        console.error("Could not start audio level monitoring:", error);
+        setFileWarning("No se pudo medir el volumen durante la grabación.");
+      });
+    } catch (error: unknown) {
+      if (audioContext && audioContext.state !== "closed") {
+        void audioContext.close().catch((closeError: unknown) => {
+          console.error("Could not close audio level monitoring:", closeError);
+        });
+      }
+      console.error("Could not initialize audio level monitoring:", error);
+      setFileWarning("No se pudo medir el volumen durante la grabación.");
+    }
+  }, []);
 
   /* ---- auto scroll ---- */
   const [autoScrollEnabled, setAutoScrollEnabled] = useState(true);
@@ -1163,6 +1237,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
 
     recorder.onstop = () => {
       setIsRecordingAudio(false);
+      stopAudioLevelMeter();
       audioStreamRef.current?.getTracks().forEach((track) => track.stop());
       audioStreamRef.current = null;
       if (audioRecorderRef.current === recorder) audioRecorderRef.current = null;
@@ -1189,38 +1264,52 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
 
       setIsTranscribingAudio(true);
       void (async () => {
+        let transcript = "";
         try {
-          const transcript = (await chatService.transcribeAudio(audioBlob)).trim();
-          if (!audioComponentMountedRef.current) return;
-          if (!transcript) {
-            setFileWarning("No se detectó voz en la grabación.");
-            return;
-          }
-          const message = [inputRef.current.trim(), transcript]
-            .filter(Boolean)
-            .join("\n");
-          if (isStreamingRef.current) {
-            setInput(message);
-            setFileWarning("El chat está ocupado; revisá la transcripción y enviala cuando termine.");
-            return;
-          }
-          await sendMessageRef.current(message);
+          transcript = (await chatService.transcribeAudio(audioBlob)).trim();
         } catch (error: unknown) {
           if (audioComponentMountedRef.current) {
             setFileWarning(
               error instanceof Error ? error.message : "No se pudo transcribir el audio.",
             );
           }
+          return;
         } finally {
           if (audioComponentMountedRef.current) setIsTranscribingAudio(false);
         }
+
+        if (!audioComponentMountedRef.current) return;
+        if (!transcript) {
+          setFileWarning("No se detectó voz en la grabación.");
+          return;
+        }
+        const message = [inputRef.current.trim(), transcript]
+          .filter(Boolean)
+          .join("\n");
+        if (isStreamingRef.current) {
+          setInput(message);
+          setFileWarning("El chat está ocupado; revisá la transcripción y enviala cuando termine.");
+          return;
+        }
+        try {
+          await sendMessageRef.current(message);
+        } catch (error: unknown) {
+          if (audioComponentMountedRef.current) {
+            setFileWarning(
+              error instanceof Error ? error.message : "No se pudo enviar la transcripción.",
+            );
+          }
+        }
       })();
     };
+
+    startAudioLevelMeter(stream);
 
     try {
       recorder.start(1000);
       setIsRecordingAudio(true);
     } catch {
+      stopAudioLevelMeter();
       audioRecorderRef.current = null;
       audioStreamRef.current?.getTracks().forEach((track) => track.stop());
       audioStreamRef.current = null;
@@ -1231,6 +1320,8 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     isStreaming,
     isRecordingAudio,
     isTranscribingAudio,
+    startAudioLevelMeter,
+    stopAudioLevelMeter,
   ]);
 
   useEffect(() => {
@@ -1244,10 +1335,11 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
         recorder.onstop = null;
         if (recorder.state !== "inactive") recorder.stop();
       }
+      stopAudioLevelMeter();
       audioStreamRef.current?.getTracks().forEach((track) => track.stop());
       audioStreamRef.current = null;
     };
-  }, []);
+  }, [stopAudioLevelMeter]);
 
   /* ---- stop streaming ---- */
   const handleCancel = useCallback(() => {
@@ -1633,13 +1725,29 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
           {mediaSupportError && (
             <p className="text-xs text-app-text-secondary mb-2">{mediaSupportError}</p>
           )}
-          {(isRecordingAudio || isTranscribingAudio) && (
+          {isRecordingAudio ? (
+            <div className="flex items-center gap-3 text-xs text-app-text-secondary mb-2" role="status">
+              <span>Grabando audio; tocá el botón para detener.</span>
+              <div
+                ref={audioWaveformRef}
+                className="flex h-6 items-center gap-1"
+                aria-hidden="true"
+              >
+                {Array.from({ length: 11 }, (_, index) => (
+                  <span
+                    key={index}
+                    data-audio-wave-bar=""
+                    className="w-1 rounded-full bg-red-500"
+                    style={{ height: "3px" }}
+                  />
+                ))}
+              </div>
+            </div>
+          ) : isTranscribingAudio ? (
             <p className="text-xs text-app-text-secondary mb-2" role="status">
-              {isRecordingAudio
-                ? "Grabando audio; tocá el botón para detener."
-                : "Transcribiendo audio..."}
+              Transcribiendo audio...
             </p>
-          )}
+          ) : null}
 
           {/* Hidden file input */}
           <input

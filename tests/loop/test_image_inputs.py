@@ -593,7 +593,24 @@ def test_main_chat_uploads_image_bytes_and_passes_image_input(
     Args:
         monkeypatch: Pytest monkeypatch fixture.
     """
-    test_session_manager = SimpleNamespace(get_last_turn_number=lambda _session_id: 0)
+    session_events: list[tuple[str, str]] = []
+
+    def create_session(session_id: str) -> dict[str, str]:
+        """Record creation of the new chat session.
+
+        Args:
+            session_id: Session identifier supplied to the chat route.
+
+        Returns:
+            A successful session-creation response.
+        """
+        session_events.append(("create", session_id))
+        return {"status": "success"}
+
+    test_session_manager = SimpleNamespace(
+        create_session=create_session,
+        get_last_turn_number=lambda _session_id: 0,
+    )
     monkeypatch.setattr(
         sys.modules["backend.instances"],
         "session_manager",
@@ -629,10 +646,26 @@ def test_main_chat_uploads_image_bytes_and_passes_image_input(
     monkeypatch.setattr(chat_module, "session_manager", test_session_manager)
     monkeypatch.setattr(chat_module, "model_supports_image_input", lambda *_args: True)
     monkeypatch.setattr(chat_module, "model_supports_video_input", lambda *_args: True)
+
+    def save_attachments(
+        session_id: str,
+        _turn_number: int,
+        attachments: list[tuple[str, bytes, str]],
+    ) -> None:
+        """Record attachment persistence after the session is created.
+
+        Args:
+            session_id: Session identifier supplied to the chat route.
+            _turn_number: Turn number assigned to the uploaded files.
+            attachments: Files and extracted text to persist.
+        """
+        session_events.append(("attachments", session_id))
+        saved_attachments.extend(attachments)
+
     monkeypatch.setattr(
         chat_module,
         "_save_attachments",
-        lambda _session_id, _turn_number, attachments: saved_attachments.extend(attachments),
+        save_attachments,
     )
 
     class StubAgentLoop:
@@ -709,6 +742,10 @@ def test_main_chat_uploads_image_bytes_and_passes_image_input(
     body = asyncio.run(read_response())
 
     assert body == b"data: [DONE]\n\n"
+    assert session_events == [
+        ("create", "main-chat-session"),
+        ("attachments", "main-chat-session"),
+    ]
     assert saved_attachments == [
         (
             "flow.png",
@@ -723,6 +760,157 @@ def test_main_chat_uploads_image_bytes_and_passes_image_input(
     ]
     assert captured["image_contents"] == [("flow.png", "image/png", image)]
     assert captured["video_contents"] == [("clip.mp4", "video/mp4", video)]
+
+
+def test_new_chat_creates_session_before_audio_only_media_turn(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Create the session before dispatching a media-only output turn.
+
+    Args:
+        monkeypatch: Pytest monkeypatch fixture.
+    """
+    from backend.agent.loop import media_oneshot
+    from backend.routes import chat as chat_module
+
+    session_ids: set[str] = set()
+    dispatch_order: list[str] = []
+
+    def create_session(session_id: str) -> dict[str, str]:
+        """Create a fake session for the media-only request.
+
+        Args:
+            session_id: Session identifier supplied to the chat route.
+
+        Returns:
+            A successful session-creation response.
+        """
+        session_ids.add(session_id)
+        dispatch_order.append("create_session")
+        return {"status": "success"}
+
+    test_session_manager = SimpleNamespace(
+        create_session=create_session,
+        get_last_turn_number=lambda _session_id: 0,
+    )
+    test_agent = SimpleNamespace(provider="google", _resolved_model="tts-model")
+    monkeypatch.setattr(chat_module, "agent", test_agent)
+    monkeypatch.setattr(chat_module, "session_manager", test_session_manager)
+    monkeypatch.setattr(
+        "backend.agent.utils.model_catalog.get_reasoning_options",
+        lambda *_args: {"output_modalities": ["audio"]},
+    )
+
+    def run_media_turn(**kwargs: Any) -> AsyncIterator[str]:
+        """Assert the session exists before starting the media-only turn.
+
+        Args:
+            **kwargs: Arguments forwarded to ``run_media_oneshot``.
+
+        Returns:
+            An async iterator containing a terminal SSE event.
+        """
+        assert kwargs["session_id"] in session_ids
+        dispatch_order.append("run_media_oneshot")
+
+        async def events() -> AsyncIterator[str]:
+            """Yield a terminal event for the simulated media turn.
+
+            Yields:
+                An SSE stream completion marker.
+            """
+            yield "data: [DONE]\n\n"
+
+        return events()
+
+    monkeypatch.setattr(media_oneshot, "run_media_oneshot", run_media_turn)
+
+    async def is_disconnected() -> bool:
+        """Keep the simulated chat request connected.
+
+        Returns:
+            ``False`` because the test client remains connected.
+        """
+        return False
+
+    async def invoke_chat() -> Any:
+        """Invoke the chat route with a new audio-only-model session.
+
+        Returns:
+            The route's streaming response.
+        """
+        return await chat_module.chat_endpoint(
+            request=SimpleNamespace(is_disconnected=is_disconnected),
+            message="Speak this text.",
+            session_id="new-tts-session",
+            stream_id=None,
+            telegram_chat_id=None,
+            files=None,
+        )
+
+    response = asyncio.run(invoke_chat())
+
+    async def read_response() -> bytes:
+        """Collect the media-only route response.
+
+        Returns:
+            The complete response body.
+        """
+        chunks = [chunk async for chunk in response.body_iterator]
+        return b"".join(
+            chunk.encode("utf-8") if isinstance(chunk, str) else chunk
+            for chunk in chunks
+        )
+
+    body = asyncio.run(read_response())
+
+    assert response.status_code == 200
+    assert body == b"data: [DONE]\n\n"
+    assert dispatch_order == ["create_session", "run_media_oneshot"]
+
+
+def test_new_chat_returns_error_when_session_creation_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Stop the chat request when its new session cannot be created.
+
+    Args:
+        monkeypatch: Pytest monkeypatch fixture.
+    """
+    from backend.routes import chat as chat_module
+
+    monkeypatch.setattr(
+        chat_module,
+        "session_manager",
+        SimpleNamespace(
+            create_session=lambda _session_id: {
+                "status": "error",
+                "message": "database unavailable",
+            }
+        ),
+    )
+
+    async def invoke_chat() -> Any:
+        """Invoke the chat route without a usable session manager.
+
+        Returns:
+            The route's error response.
+        """
+        return await chat_module.chat_endpoint(
+            request=SimpleNamespace(),
+            message="Hello.",
+            session_id="session-create-failure",
+            stream_id=None,
+            telegram_chat_id=None,
+            files=None,
+        )
+
+    response = asyncio.run(invoke_chat())
+
+    assert response.status_code == 500
+    assert response.body == (
+        b'{"status":"error","message":"database unavailable"}'
+    )
 
 
 def test_creator_uses_current_chat_model_when_no_override_is_selected(

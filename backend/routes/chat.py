@@ -371,6 +371,18 @@ async def chat_endpoint(
             file_contents.append((filename, text))
             files_data.append((filename, content, text))
 
+    session_result = session_manager.create_session(session_id)
+    if session_result.get("status") == "error":
+        session_message = str(session_result.get("message") or "")
+        if "already exists" not in session_message.lower():
+            return JSONResponse(
+                status_code=500,
+                content={
+                    "status": "error",
+                    "message": session_message or "No se pudo iniciar la sesión.",
+                },
+            )
+
     # Get the next turn number and save attachments
     turn_number = session_manager.get_last_turn_number(session_id) + 1
     if files_data:
