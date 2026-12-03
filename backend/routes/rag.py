@@ -652,7 +652,8 @@ async def upload_files(
     Images, audio and video are vectorized from their bytes with the
     multimodal embedding model: images produce exactly one chunk (no
     character chunking applies); audio and video are split into
-    overlapping time segments (time-based chunking applies).
+    overlapping time segments (time-based chunking applies). Video uploads
+    allow up to 100 MB; other file size limits are unchanged.
 
     Args:
         name: Target collection name.

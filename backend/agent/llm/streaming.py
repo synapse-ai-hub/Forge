@@ -47,7 +47,8 @@ class StreamingMixin:
 
         Accepts either ``prompt`` + ``system_content`` (backwards compatible)
         OR a full ``messages`` array.  When ``messages`` is provided,
-        ``prompt`` and ``system_content`` are ignored.
+        ``prompt`` and ``system_content`` are ignored. Video content in
+        ``messages`` uses the Responses API for OpenAI-compatible providers.
 
         During streaming, content chunks are yielded as:
 
@@ -60,7 +61,8 @@ class StreamingMixin:
             model: Model name.
             prompt: User prompt (ignored if ``messages`` is set).
             system_content: System instruction (ignored if ``messages`` is set).
-            messages: Full messages array.
+            messages: Full messages array, optionally containing image or video
+                content parts.
             temperature: Sampling temperature.
             top_p: Nucleus sampling.
             max_tokens: Max output tokens.

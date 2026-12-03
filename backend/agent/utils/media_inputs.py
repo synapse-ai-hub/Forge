@@ -80,7 +80,19 @@ def is_image_upload(filename: str, content_type: str | None = None) -> bool:
 
 
 def get_video_mime_type(filename: str, content_type: str | None = None) -> str | None:
-    """Return a validated video MIME type for MP4 and QuickTime uploads."""
+    """Validate video upload metadata and return its supported MIME type.
+
+    Only MP4 and QuickTime videos are accepted. A recognized upload MIME takes
+    precedence when the filename has no known video extension; conflicting
+    recognized metadata is rejected.
+
+    Args:
+        filename: Uploaded file name.
+        content_type: MIME type reported by the upload, if available.
+
+    Returns:
+        The validated MIME type, or ``None`` when the metadata is unsupported.
+    """
     declared = (content_type or "").split(";", 1)[0].strip().lower()
     extension = PurePath(filename).suffix.lower()
     extension_mime = _VIDEO_MIME_BY_EXTENSION.get(extension)
@@ -100,7 +112,15 @@ def get_video_mime_type(filename: str, content_type: str | None = None) -> str |
 
 
 def is_video_upload(filename: str, content_type: str | None = None) -> bool:
-    """Return whether upload metadata identifies a video."""
+    """Check whether upload metadata identifies a video.
+
+    Args:
+        filename: Uploaded file name.
+        content_type: MIME type reported by the upload, if available.
+
+    Returns:
+        ``True`` when the MIME type or file extension identifies a video.
+    """
     declared = (content_type or "").split(";", 1)[0].strip().lower()
     return declared.startswith("video/") or PurePath(filename).suffix.lower() in _VIDEO_MIME_BY_EXTENSION
 
@@ -110,7 +130,18 @@ def _model_supports_input(
     model: str | None,
     modality: str,
 ) -> bool:
-    """Check whether the model catalog declares support for an input modality."""
+    """Check whether the model catalog declares support for an input modality.
+
+    Args:
+        provider: Provider identifier, or ``None`` when it is unavailable.
+        model: Model identifier, or ``None`` when it is unavailable.
+        modality: Input modality to check, such as ``"image"`` or ``"video"``.
+
+    Returns:
+        ``True`` when the catalog lists the modality for the model.
+        ``False`` when the model/provider is missing, the modality is absent,
+        or capability lookup fails.
+    """
     provider_name = (provider or "").strip()
     model_name = (model or "").strip()
     if not provider_name or not model_name:
@@ -143,12 +174,28 @@ def _model_supports_input(
 
 
 def model_supports_image_input(provider: str | None, model: str | None) -> bool:
-    """Check whether a model declares image input support."""
+    """Check whether a model declares image input support.
+
+    Args:
+        provider: Provider identifier, or ``None`` when it is unavailable.
+        model: Model identifier, or ``None`` when it is unavailable.
+
+    Returns:
+        ``True`` when the model catalog lists image input support.
+    """
     return _model_supports_input(provider, model, "image")
 
 
 def model_supports_video_input(provider: str | None, model: str | None) -> bool:
-    """Check whether a model declares video input support."""
+    """Check whether a model declares video input support.
+
+    Args:
+        provider: Provider identifier, or ``None`` when it is unavailable.
+        model: Model identifier, or ``None`` when it is unavailable.
+
+    Returns:
+        ``True`` when the provider API and model catalog support video input.
+    """
     from backend.agent.llm.api_type import _resolve_api_type
 
     _, api_type = _resolve_api_type(provider)
@@ -226,7 +273,17 @@ def decode_image_data_url(data_url: str) -> tuple[str, bytes]:
 
 
 def decode_video_data_url(data_url: str) -> tuple[str, bytes]:
-    """Decode a supported MP4 or QuickTime data URL."""
+    """Decode a supported MP4 or QuickTime data URL.
+
+    Args:
+        data_url: Base64-encoded video data URL.
+
+    Returns:
+        The video MIME type and decoded bytes.
+
+    Raises:
+        ValueError: If the URL, base64 data, or decoded video is invalid.
+    """
     match = _VIDEO_DATA_URL.fullmatch(data_url)
     if not match:
         raise ValueError("Invalid or unsupported video data URL.")

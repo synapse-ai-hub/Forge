@@ -47,13 +47,15 @@ class CompletionMixin:
 
         Accepts either the classic ``prompt`` + ``system_content`` (backwards
         compatible) OR a full ``messages`` array.  When ``messages`` is provided,
-        ``prompt`` and ``system_content`` are ignored.
+        ``prompt`` and ``system_content`` are ignored. Video content in
+        ``messages`` uses the Responses API for OpenAI-compatible providers.
 
         Args:
             model: Model name.
             prompt: User prompt (ignored if ``messages`` is set).
             system_content: System instruction (ignored if ``messages`` is set).
-            messages: Full messages array (``role``, ``content``, ``tool_calls``, …).
+            messages: Full messages array (``role``, ``content``, ``tool_calls``,
+                and optional image or video parts).
             temperature: Sampling temperature (``None`` = provider default).
             top_p: Nucleus sampling (``None`` = provider default).
             max_tokens: Max output tokens (``None`` = provider default).

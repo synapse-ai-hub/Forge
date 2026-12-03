@@ -115,7 +115,7 @@ class GeminiMixin:
         Mapping rules:
 
         - ``system`` → accumulated into the returned system instruction.
-        - ``user`` → ``role="user"`` with a text part.
+        - ``user`` → ``role="user"`` with text, image, or video parts.
         - ``assistant`` with ``tool_calls`` → ``role="model"`` with one
           ``function_call`` part per call (plus its text, if any).
         - ``tool`` → ``role="user"`` with a ``function_response`` part whose

@@ -130,7 +130,9 @@ async def process_creator_attachments(
 
     Raises:
         ValueError: If images or videos are unsupported by the effective model or
-            attachments exceed their size limits.
+            attachment metadata/content is invalid, or attachments exceed their
+            size limits.
+        RuntimeError: If an attachment cannot be read.
     """
     from datetime import datetime
 

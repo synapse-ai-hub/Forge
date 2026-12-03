@@ -55,11 +55,15 @@ async def post_create_skill_stream(
         creator_id: Creator conversation id (a new one is issued when missing).
         model: Optional model override chosen by the user.
         provider: Optional provider override chosen by the user.
-        files: Optional attachments (first turn only).
+        files: Optional attachments for any turn. Supported images and videos
+            are passed to the model as multimodal input.
 
     Returns:
         A ``StreamingResponse`` with the loop SSE events plus, when the
         turn touched the skill, a terminal ``skill_result_final`` event.
+
+    Raises:
+        RuntimeError: If an attachment cannot be read.
     """
     texto = (descripcion or "").strip()
     if not texto:

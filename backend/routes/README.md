@@ -112,6 +112,10 @@ Con un modelo de decisión habilitado, el evento `decision` informa dos casos:
 - `{"action": "discarded", "reason": "unrelated"}`: al iniciar el turno se descartó el trabajo pendiente de un turno anterior porque el mensaje nuevo no lo continúa.
 - `{"action": "blocked", "reason": "guardrail"}`: el mensaje se bloqueó por las reglas de seguridad y no se llamó al LLM. La respuesta es un `chunk` con el aviso del bloqueo.
 
+#### `POST /api/chat/transcribe-audio`
+
+Transcribe una grabación enviada como `FormData` en el campo `audio`. Reutiliza Groq Whisper (`whisper-large-v3-turbo`, español), requiere la API key de Groq y devuelve `{ "status": "success", "transcript": "..." }`. El audio no se persiste; el frontend envía la transcripción al chat como mensaje normal. Límite: 25 MB.
+
 ---
 
 ### 2. Sessions (`backend/routes/sessions.py`)

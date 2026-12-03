@@ -7,7 +7,14 @@ from typing import Any
 
 
 def has_video_input(messages: list[dict[str, Any]]) -> bool:
-    """Return whether any message contains a video content part."""
+    """Check whether any message contains a video content part.
+
+    Args:
+        messages: OpenAI-style conversation messages.
+
+    Returns:
+        ``True`` if any message contains a ``video_url`` content part.
+    """
     return any(
         isinstance(part, dict) and part.get("type") == "video_url"
         for message in messages
@@ -16,6 +23,16 @@ def has_video_input(messages: list[dict[str, Any]]) -> bool:
 
 
 def _field(value: Any, name: str, default: Any = None) -> Any:
+    """Read a field from either a mapping or an SDK response object.
+
+    Args:
+        value: Mapping or object to inspect.
+        name: Field name to read.
+        default: Value returned when the field is absent.
+
+    Returns:
+        The field value, or ``default`` when it is unavailable.
+    """
     if isinstance(value, dict):
         return value.get(name, default)
     return getattr(value, name, default)
@@ -24,7 +41,20 @@ def _field(value: Any, name: str, default: Any = None) -> Any:
 def to_responses_input(
     messages: list[dict[str, Any]],
 ) -> tuple[str | None, list[dict[str, Any]]]:
-    """Convert OpenAI chat messages to Responses API instructions and input."""
+    """Convert OpenAI chat messages to Responses API instructions and input.
+
+    Args:
+        messages: OpenAI-style messages, including optional image, video, and
+            function-call content.
+
+    Returns:
+        A tuple containing the combined system instructions, or ``None``, and
+        the Responses API input items.
+
+    Raises:
+        ValueError: If a tool result, function call, or media content part is
+            missing required data or has an unsupported shape.
+    """
     instructions: list[str] = []
     items: list[dict[str, Any]] = []
 
@@ -109,7 +139,17 @@ def to_responses_input(
 
 
 def to_responses_tools(tools: list[dict[str, Any]] | None) -> list[dict[str, Any]]:
-    """Convert Chat Completions function tools to Responses function tools."""
+    """Convert Chat Completions function tools to Responses function tools.
+
+    Args:
+        tools: Optional Chat Completions tool definitions.
+
+    Returns:
+        Function tool definitions in Responses API format.
+
+    Raises:
+        ValueError: If a tool does not contain a valid function name.
+    """
     converted: list[dict[str, Any]] = []
     for tool in tools or []:
         function = tool.get("function", tool)
@@ -128,7 +168,14 @@ def to_responses_tools(tools: list[dict[str, Any]] | None) -> list[dict[str, Any
 
 
 def response_tool_calls(response: Any) -> list[dict[str, Any]]:
-    """Extract normalized function calls from a Responses API result."""
+    """Extract normalized function calls from a Responses API result.
+
+    Args:
+        response: Responses API result mapping or SDK object.
+
+    Returns:
+        Function calls represented as ``{"id", "name", "args"}`` dictionaries.
+    """
     calls: list[dict[str, Any]] = []
     for item in _field(response, "output", []) or []:
         if _field(item, "type") != "function_call":

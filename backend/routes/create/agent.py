@@ -86,10 +86,9 @@ async def post_create_agent_stream(
 ) -> StreamingResponse | JSONResponse:
     """Stream one turn of the agent creator.
 
-    Accepts setup fields as ``FormData`` with optional file attachments
-    on every turn. Attachments travel as extracted text via
-    ``file_contents`` so they are injected into the prompt like the main
-    chat (``<inicio_adjuntos>``).
+    Accepts setup fields as ``FormData`` with optional file attachments on
+    every turn. Text attachments are extracted into ``file_contents``;
+    supported images and videos are passed to the model as multimodal input.
 
     Args:
         descripcion: What the agent does (or follow-up message).
@@ -102,11 +101,14 @@ async def post_create_agent_stream(
         tool_args: JSON string with tool args dict.
         model: Optional model override.
         provider: Optional provider override.
-        files: Optional attachments (every turn).
+        files: Optional attachments for any turn.
 
     Returns:
         A ``StreamingResponse`` with the loop SSE events plus, when the
         turn touched the agent file, a terminal ``agent_result_final`` event.
+
+    Raises:
+        RuntimeError: If an attachment cannot be read.
     """
     descripcion = (descripcion or "").strip()
     if not descripcion:

@@ -111,6 +111,44 @@ const chatService = {
     }
   },
 
+  /** Transcribe a browser recording with the server-side Groq Whisper adapter. */
+  async transcribeAudio(blob: Blob): Promise<string> {
+    const mimeType = blob.type.split(";", 1)[0].trim().toLowerCase();
+    const extensionByMime: Record<string, string> = {
+      "audio/mp4": "mp4",
+      "audio/ogg": "ogg",
+      "audio/wav": "wav",
+      "audio/webm": "webm",
+    };
+    const extension = extensionByMime[mimeType] ?? "webm";
+    const formData = new FormData();
+    formData.append("audio", blob, `recording.${extension}`);
+
+    const response = await fetch(`${API_BASE_URL}/api/chat/transcribe-audio`, {
+      method: "POST",
+      body: formData,
+    });
+    if (!response.ok) {
+      const errorBody = await response.json().catch(() => null);
+      throw new Error(
+        typeof errorBody?.message === "string"
+          ? errorBody.message
+          : `No se pudo transcribir el audio (HTTP ${response.status}).`,
+      );
+    }
+
+    const result: unknown = await response.json();
+    if (
+      typeof result !== "object" ||
+      result === null ||
+      !("transcript" in result) ||
+      typeof result.transcript !== "string"
+    ) {
+      throw new Error("La respuesta de transcripción no contiene texto válido.");
+    }
+    return result.transcript;
+  },
+
   /** Cancel an active stream by aborting the underlying fetch request. */
   cancelStream(): void {
     // console.log(`[DEBUG_TIEMPO_SSE] cancelStream called — t=${performance.now()}`);

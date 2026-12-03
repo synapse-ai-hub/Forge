@@ -92,10 +92,9 @@ async def post_create_tool_stream(
 ) -> StreamingResponse | JSONResponse:
     """Stream one turn of the tool creator.
 
-    Accepts setup fields as ``FormData`` with optional file attachments
-    on every turn (setup and iteration). Attachments travel as extracted
-    text via ``file_contents`` so they are injected into the prompt like
-    the main chat (``<inicio_adjuntos>``).
+    Accepts setup fields as ``FormData`` with optional file attachments on
+    every turn. Text attachments are extracted into ``file_contents``;
+    supported images and videos are passed to the model as multimodal input.
 
     Args:
         descripcion: What the tool does (or follow-up message).
@@ -105,11 +104,14 @@ async def post_create_tool_stream(
         datos: JSON string with external data list.
         model: Optional model override.
         provider: Optional provider override.
-        files: Optional attachments (every turn).
+        files: Optional attachments for any turn.
 
     Returns:
         A ``StreamingResponse`` with the loop SSE events plus, when the
         turn touched the tool file, a terminal ``tool_result_final`` event.
+
+    Raises:
+        RuntimeError: If an attachment cannot be read.
     """
     descripcion = (descripcion or "").strip()
     if not descripcion:

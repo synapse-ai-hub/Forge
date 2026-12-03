@@ -12,6 +12,8 @@ import {
 import {
   Send,
   Square,
+  Mic,
+  LoaderCircle,
   Paperclip,
   Search,
   Menu,
@@ -80,6 +82,7 @@ const ALLOWED_FILE_TYPES = [
 ];
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB per file
 const MAX_VIDEO_FILE_SIZE = 100 * 1024 * 1024; // 100 MB per video
+const MAX_AUDIO_INPUT_SIZE = 25_000_000;
 const MAX_FILES = 3;
 const MAX_TOTAL_SIZE = 100 * 1024 * 1024; // 100 MB total
 const CHAT_DOCUMENT_ACCEPT = ".csv,.xlsx,.xls,.pdf,.docx,.doc,.txt,.md,.json,.xml";
@@ -192,6 +195,8 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [fileWarning, setFileWarning] = useState<string | null>(null);
+  const [isRecordingAudio, setIsRecordingAudio] = useState(false);
+  const [isTranscribingAudio, setIsTranscribingAudio] = useState(false);
   /* Decision gate notice (continuity discard): amber banner above the textarea. */
   const [decisionNotice, setDecisionNotice] = useState<string | null>(null);
   const [contextPercent, setContextPercent] = useState(0);
@@ -230,6 +235,17 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const audioRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const audioBytesRef = useRef(0);
+  const audioTooLargeRef = useRef(false);
+  const audioRecordingFailedRef = useRef(false);
+  const audioComponentMountedRef = useRef(true);
+  const inputRef = useRef(input);
+  inputRef.current = input;
+  const isStreamingRef = useRef(isStreaming);
+  isStreamingRef.current = isStreaming;
 
   /* ---- auto scroll ---- */
   const [autoScrollEnabled, setAutoScrollEnabled] = useState(true);
@@ -1043,6 +1059,9 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     }
   }, [isStreaming, files, imageInputSupported, videoInputSupported, setMessages, setIsStreaming, sessionId, onSessionStart, verboseMode]);
 
+  const sendMessageRef = useRef(sendMessage);
+  sendMessageRef.current = sendMessage;
+
   /* ---- expose sendMessage to the parent (Telegram bridge) ---- */
   const applyContextPercent = useCallback((percent: number) => {
     setContextPercent(percent);
@@ -1063,9 +1082,172 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
 
   /* ---- send button / Enter ---- */
   const handleSend = useCallback(() => {
-    if (chatBlocked) return;
+    if (chatBlocked || isRecordingAudio || isTranscribingAudio) return;
     sendMessage(input);
-  }, [input, sendMessage, chatBlocked]);
+  }, [input, sendMessage, chatBlocked, isRecordingAudio, isTranscribingAudio]);
+
+  const stopAudioRecording = useCallback(() => {
+    const recorder = audioRecorderRef.current;
+    if (recorder && recorder.state !== "inactive") recorder.stop();
+  }, []);
+
+  const startAudioRecording = useCallback(async () => {
+    if (chatBlocked || isStreaming || isRecordingAudio || isTranscribingAudio) return;
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setFileWarning("Este navegador no permite grabar audio.");
+      return;
+    }
+
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (error: unknown) {
+      const denied = error instanceof DOMException && error.name === "NotAllowedError";
+      setFileWarning(
+        denied
+          ? "Permití el acceso al micrófono para grabar audio."
+          : "No se pudo acceder al micrófono.",
+      );
+      return;
+    }
+    if (!audioComponentMountedRef.current) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+
+    const preferredMimeTypes = [
+      "audio/webm;codecs=opus",
+      "audio/webm",
+      "audio/ogg;codecs=opus",
+      "audio/ogg",
+      "audio/mp4",
+    ];
+    const mimeType = preferredMimeTypes.find((type) =>
+      MediaRecorder.isTypeSupported(type),
+    );
+
+    let recorder: MediaRecorder;
+    try {
+      recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+    } catch {
+      stream.getTracks().forEach((track) => track.stop());
+      setFileWarning("No se pudo iniciar la grabación de audio.");
+      return;
+    }
+
+    audioStreamRef.current = stream;
+    audioRecorderRef.current = recorder;
+    audioChunksRef.current = [];
+    audioBytesRef.current = 0;
+    audioTooLargeRef.current = false;
+    audioRecordingFailedRef.current = false;
+
+    recorder.ondataavailable = (event: BlobEvent) => {
+      if (!event.data.size || audioTooLargeRef.current) return;
+      audioBytesRef.current += event.data.size;
+      if (audioBytesRef.current > MAX_AUDIO_INPUT_SIZE) {
+        audioTooLargeRef.current = true;
+        if (recorder.state !== "inactive") recorder.stop();
+        return;
+      }
+      audioChunksRef.current.push(event.data);
+    };
+
+    recorder.onerror = () => {
+      audioRecordingFailedRef.current = true;
+      setFileWarning("Se produjo un error durante la grabación.");
+      if (recorder.state !== "inactive") recorder.stop();
+    };
+
+    recorder.onstop = () => {
+      setIsRecordingAudio(false);
+      audioStreamRef.current?.getTracks().forEach((track) => track.stop());
+      audioStreamRef.current = null;
+      if (audioRecorderRef.current === recorder) audioRecorderRef.current = null;
+
+      const chunks = audioChunksRef.current;
+      audioChunksRef.current = [];
+      if (audioRecordingFailedRef.current) {
+        audioRecordingFailedRef.current = false;
+        return;
+      }
+      if (audioTooLargeRef.current) {
+        audioTooLargeRef.current = false;
+        setFileWarning("La grabación supera el límite de 25 MB.");
+        return;
+      }
+
+      const audioBlob = new Blob(chunks, {
+        type: recorder.mimeType || "audio/webm",
+      });
+      if (!audioBlob.size) {
+        setFileWarning("La grabación de audio está vacía.");
+        return;
+      }
+
+      setIsTranscribingAudio(true);
+      void (async () => {
+        try {
+          const transcript = (await chatService.transcribeAudio(audioBlob)).trim();
+          if (!audioComponentMountedRef.current) return;
+          if (!transcript) {
+            setFileWarning("No se detectó voz en la grabación.");
+            return;
+          }
+          const message = [inputRef.current.trim(), transcript]
+            .filter(Boolean)
+            .join("\n");
+          if (isStreamingRef.current) {
+            setInput(message);
+            setFileWarning("El chat está ocupado; revisá la transcripción y enviala cuando termine.");
+            return;
+          }
+          await sendMessageRef.current(message);
+        } catch (error: unknown) {
+          if (audioComponentMountedRef.current) {
+            setFileWarning(
+              error instanceof Error ? error.message : "No se pudo transcribir el audio.",
+            );
+          }
+        } finally {
+          if (audioComponentMountedRef.current) setIsTranscribingAudio(false);
+        }
+      })();
+    };
+
+    try {
+      recorder.start(1000);
+      setIsRecordingAudio(true);
+    } catch {
+      audioRecorderRef.current = null;
+      audioStreamRef.current?.getTracks().forEach((track) => track.stop());
+      audioStreamRef.current = null;
+      setFileWarning("No se pudo iniciar la grabación de audio.");
+    }
+  }, [
+    chatBlocked,
+    isStreaming,
+    isRecordingAudio,
+    isTranscribingAudio,
+  ]);
+
+  useEffect(() => {
+    audioComponentMountedRef.current = true;
+    return () => {
+      audioComponentMountedRef.current = false;
+      const recorder = audioRecorderRef.current;
+      if (recorder) {
+        recorder.ondataavailable = null;
+        recorder.onerror = null;
+        recorder.onstop = null;
+        if (recorder.state !== "inactive") recorder.stop();
+      }
+      audioStreamRef.current?.getTracks().forEach((track) => track.stop());
+      audioStreamRef.current = null;
+    };
+  }, []);
 
   /* ---- stop streaming ---- */
   const handleCancel = useCallback(() => {
@@ -1451,6 +1633,13 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
           {mediaSupportError && (
             <p className="text-xs text-app-text-secondary mb-2">{mediaSupportError}</p>
           )}
+          {(isRecordingAudio || isTranscribingAudio) && (
+            <p className="text-xs text-app-text-secondary mb-2" role="status">
+              {isRecordingAudio
+                ? "Grabando audio; tocá el botón para detener."
+                : "Transcribiendo audio..."}
+            </p>
+          )}
 
           {/* Hidden file input */}
           <input
@@ -1470,10 +1659,14 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
               onChange={(e) => setInput(e.target.value)}
               onPaste={handlePaste}
               onKeyDown={handleKeyDown}
-              disabled={chatBlocked}
+              disabled={chatBlocked || isRecordingAudio || isTranscribingAudio}
               placeholder={
                 chatBlocked
                   ? "Configurá un proveedor y un modelo para empezar..."
+                  : isRecordingAudio
+                    ? "Grabando audio..."
+                    : isTranscribingAudio
+                      ? "Transcribiendo audio..."
                   : "Escribí tu consulta..."
               }
               rows={1}
@@ -1482,7 +1675,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
                          text-app-text placeholder:text-app-text-secondary
                          focus:outline-none focus:ring-2 focus:ring-app-primary/30 focus:border-app-primary
                          transition-colors
-                         pt-3 sm:pt-4 pb-[52px] sm:pb-[64px] pr-12 sm:pr-12 pl-12 sm:pl-12
+                         pt-3 sm:pt-4 pb-[52px] sm:pb-[64px] pr-24 sm:pr-24 pl-12 sm:pl-12
                          min-h-[80px] sm:min-h-[100px]"
               style={{
                 maxHeight: "220px",
@@ -1493,7 +1686,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              disabled={chatBlocked}
+              disabled={chatBlocked || isRecordingAudio || isTranscribingAudio}
                className="absolute bottom-3 left-3 w-7 h-7 sm:w-8 sm:h-8 rounded-full
                           flex items-center justify-center
                           bg-app-primary/10 hover:bg-app-primary/20 disabled:opacity-40 disabled:cursor-not-allowed
@@ -1502,6 +1695,42 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
               title="Adjuntar archivos"
             >
               <Paperclip size={16} />
+            </button>
+
+            {/* Audio recording button - next to send */}
+            <button
+              type="button"
+              onClick={isRecordingAudio ? stopAudioRecording : () => void startAudioRecording()}
+              disabled={!isRecordingAudio && (chatBlocked || isStreaming || isTranscribingAudio)}
+              className={`absolute bottom-3 right-12 w-7 h-7 sm:w-8 sm:h-8 rounded-full
+                          flex items-center justify-center transition-all duration-150
+                          disabled:opacity-40 disabled:cursor-not-allowed
+                          ${isRecordingAudio
+                            ? "bg-red-100 hover:bg-red-200 text-red-600"
+                            : "bg-app-primary/10 hover:bg-app-primary/20 text-app-primary"}`}
+              aria-label={
+                isRecordingAudio
+                  ? "Detener grabación de audio"
+                  : isTranscribingAudio
+                    ? "Transcribiendo audio"
+                    : "Grabar audio"
+              }
+              title={
+                isRecordingAudio
+                  ? "Detener grabación"
+                  : isTranscribingAudio
+                    ? "Transcribiendo audio..."
+                    : "Grabar audio"
+              }
+              aria-pressed={isRecordingAudio}
+            >
+              {isRecordingAudio ? (
+                <Square size={13} />
+              ) : isTranscribingAudio ? (
+                <LoaderCircle size={16} className="animate-spin" />
+              ) : (
+                <Mic size={16} />
+              )}
             </button>
 
             {/* Send / Stop button - bottom right */}
@@ -1523,7 +1752,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
               <button
                 type="button"
                 onClick={handleSend}
-                disabled={!input.trim() || chatBlocked}
+                disabled={!input.trim() || chatBlocked || isRecordingAudio || isTranscribingAudio}
                 className="absolute bottom-3 right-3 w-7 h-7 sm:w-8 sm:h-8 rounded-full
                            flex items-center justify-center
                            bg-gradient-to-r from-app-primary to-app-gradient-secondary

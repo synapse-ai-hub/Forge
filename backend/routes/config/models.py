@@ -542,15 +542,17 @@ async def search_models(
 
 @router.get("/models/capabilities")
 async def get_model_capabilities(model: str, provider: str) -> JSONResponse:
-    """Return reasoning capabilities for a specific model/provider.
+    """Return catalog capabilities for a model and provider.
 
     Args:
-        model: Model name/ID.
-        provider: Provider name (LOCAL or any curated cloud provider).
+        model: Model identifier.
+        provider: Provider identifier (``LOCAL`` or a curated cloud provider).
 
     Returns:
-        A JSONResponse with ``reasoning_supported``, ``reasoning_options``
-        (array of ``{value, label}`` for the reasoning dropdown) and ``reasoning_type``.
+        A JSON response containing the lookup status and available model
+        capabilities, including reasoning settings, input/output modalities,
+        limits, and cost fields when present. Invalid parameters return HTTP 400;
+        catalog failures return HTTP 500.
     """
     if not model or not provider:
         return JSONResponse(

@@ -5,18 +5,17 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import time as _time
 import os
-import sys
-import uuid
 import sqlite3
+import sys
+import time as _time
+import uuid
 from datetime import datetime, timezone
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
 
+import httpx
 from fastapi import APIRouter, File, Form, Request, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
-
-from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import AsyncGenerator
@@ -32,9 +31,8 @@ if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
 from backend.agent.loop import AgentLoop
-from backend.agent.utils.error_logger import log_error, set_error_context, reset_error_context
 from backend.agent.utils.db import db_transaction, get_connection
-from backend.agent.utils.queries import load_query
+from backend.agent.utils.error_logger import log_error, reset_error_context, set_error_context
 from backend.agent.utils.media_inputs import (
     get_image_mime_type,
     get_video_mime_type,
@@ -43,6 +41,7 @@ from backend.agent.utils.media_inputs import (
     model_supports_image_input,
     model_supports_video_input,
 )
+from backend.agent.utils.queries import load_query
 from backend.instances import agent, session_manager
 from backend.routes.file_text_extractor import (
     ExtractionResult,
@@ -59,6 +58,72 @@ MAX_TOTAL_SIZE_MB = 100
 MAX_TOTAL_SIZE_BYTES = MAX_TOTAL_SIZE_MB * 1024 * 1024
 MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024
 MAX_VIDEO_FILE_SIZE_BYTES = 100 * 1024 * 1024
+MAX_AUDIO_TRANSCRIPTION_FILE_SIZE_BYTES = 25_000_000
+
+
+@router.post("/chat/transcribe-audio")
+async def transcribe_chat_audio(audio: UploadFile = File(...)) -> JSONResponse:
+    """Transcribe a browser recording for direct submission to chat.
+
+    Args:
+        audio: Uploaded audio recording. The content is limited to 25 MB and
+            is not persisted.
+
+    Returns:
+        A JSON response containing the transcript, or an error response when
+        the upload is empty, too large, unsupported, or cannot be transcribed.
+    """
+    content = await audio.read(MAX_AUDIO_TRANSCRIPTION_FILE_SIZE_BYTES + 1)
+    if len(content) > MAX_AUDIO_TRANSCRIPTION_FILE_SIZE_BYTES:
+        return JSONResponse(
+            status_code=413,
+            content={"status": "error", "message": "El audio supera el límite de 25 MB."},
+        )
+    if not content:
+        return JSONResponse(
+            status_code=400,
+            content={"status": "error", "message": "La grabación de audio está vacía."},
+        )
+
+    from backend.agent.utils.audio_transcription import (
+        TranscriptionConfigurationError,
+        TranscriptionProviderError,
+        UnsupportedAudioFormatError,
+        transcribe_audio_with_groq,
+    )
+
+    try:
+        transcript = await transcribe_audio_with_groq(
+            content,
+            filename=audio.filename or "recording",
+            content_type=audio.content_type,
+        )
+    except TranscriptionConfigurationError as exc:
+        return JSONResponse(
+            status_code=503,
+            content={"status": "error", "message": str(exc)},
+        )
+    except UnsupportedAudioFormatError as exc:
+        return JSONResponse(
+            status_code=415,
+            content={"status": "error", "message": str(exc)},
+        )
+    except (TranscriptionProviderError, httpx.HTTPError) as exc:
+        logger.warning("Audio transcription failed: %s", exc)
+        return JSONResponse(
+            status_code=502,
+            content={"status": "error", "message": "No se pudo transcribir el audio."},
+        )
+
+    if not transcript:
+        return JSONResponse(
+            status_code=422,
+            content={"status": "error", "message": "No se detectó voz en la grabación."},
+        )
+    return JSONResponse(
+        status_code=200,
+        content={"status": "success", "transcript": transcript},
+    )
 
 
 def _save_attachments(session_id: str, turn_number: int, files_data: list[tuple[str, bytes, str]]) -> None:
@@ -125,8 +190,9 @@ async def chat_endpoint(
     """Stream a conversation turn via Server-Sent Events.
 
     Accepts the user's message as ``FormData``, optionally with attached
-    files, and returns a ``StreamingResponse`` with ``text/event-stream``
-    content type.
+    files. Supported images and videos are passed to the model as multimodal
+    input after the selected model's capabilities are checked. The endpoint
+    returns a ``StreamingResponse`` with ``text/event-stream`` content type.
 
     Args:
         request: The request, used to detect when the client disconnects.
@@ -134,10 +200,12 @@ async def chat_endpoint(
         session_id: Session of the conversation, or None to start a new one.
         stream_id: Identifier the client uses to cancel the stream.
         telegram_chat_id: Telegram chat the turn comes from, when it does.
-        files: Files attached to the message.
+        files: Files attached to the message, including supported images and
+            videos.
 
     Returns:
-        A StreamingResponse with SSE events.
+        A ``StreamingResponse`` with SSE events, or a ``JSONResponse`` when
+        attachment validation fails.
     """
     # Ensure session_id exists (generate one if not provided)
     if session_id is None or not session_id.strip():
