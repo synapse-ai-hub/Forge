@@ -1,39 +1,86 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { configService } from "../services/configService";
+
+export type TextOutputStatus = "checking" | "supported" | "unsupported" | "unknown";
+
+export function getTextOutputBlockMessage(status: TextOutputStatus): string | null {
+  switch (status) {
+    case "checking":
+      return "Verificando si el modelo puede generar texto...";
+    case "unsupported":
+      return "El modelo seleccionado no genera texto. Elegí otro modelo para iniciar.";
+    case "unknown":
+      return "No se pudo confirmar que el modelo genere texto; la creación está bloqueada.";
+    case "supported":
+      return null;
+  }
+}
 
 export function useMediaInputSupport(
   model: string | null,
   provider: string | null,
   useCurrentModelFallback = false,
 ) {
+  const [textOutputCapability, setTextOutputCapability] = useState<{
+    model: string | null;
+    provider: string | null;
+    source: "selected" | "current";
+    status: TextOutputStatus;
+  }>({
+    model: null,
+    provider: null,
+    source: model && provider ? "selected" : "current",
+    status: "checking",
+  });
   const [imageInputSupported, setImageInputSupported] = useState(false);
   const [videoInputSupported, setVideoInputSupported] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [modelChangeRevision, setModelChangeRevision] = useState(0);
+  const capabilityRequestRef = useRef(0);
 
   useEffect(() => {
     if (!useCurrentModelFallback || (model && provider)) return;
-    const handleModelChange = () => setModelChangeRevision((revision) => revision + 1);
+    const handleModelChange = () => {
+      capabilityRequestRef.current += 1;
+      setTextOutputCapability((current) => ({
+        ...current,
+        source: "current",
+        status: "checking",
+      }));
+      setModelChangeRevision((revision) => revision + 1);
+    };
     window.addEventListener("model-changed", handleModelChange);
     return () => window.removeEventListener("model-changed", handleModelChange);
   }, [model, provider, useCurrentModelFallback]);
 
   useEffect(() => {
     let cancelled = false;
+    const requestId = ++capabilityRequestRef.current;
+    const source = model && provider ? "selected" : "current";
+    let effectiveModel = model;
+    let effectiveProvider = provider;
+    setTextOutputCapability((current) => ({ ...current, status: "checking" }));
     setImageInputSupported(false);
     setVideoInputSupported(false);
     setError(null);
 
     const loadCapability = async () => {
       try {
-        let effectiveModel = model;
-        let effectiveProvider = provider;
         if ((!effectiveModel || !effectiveProvider) && useCurrentModelFallback) {
           const current = await configService.getModels();
           effectiveModel = current.model;
           effectiveProvider = current.provider;
         }
-        if (!effectiveModel || !effectiveProvider) return;
+        if (cancelled || requestId !== capabilityRequestRef.current) return;
+        if (!effectiveModel || !effectiveProvider) {
+          setTextOutputCapability({
+            model: effectiveModel,
+            provider: effectiveProvider,
+            source,
+            status: "unknown",
+          });
+          return;
+        }
 
         const capabilities = await configService.getModelCapabilities(
           effectiveModel,
@@ -42,20 +89,49 @@ export function useMediaInputSupport(
         if (capabilities.status !== "success") {
           throw new Error("The model capability endpoint returned an error.");
         }
-        if (!cancelled) {
-          const modalities = (capabilities.input_modalities ?? []).map(
+        if (cancelled || requestId !== capabilityRequestRef.current) return;
+        const modalities = (capabilities.input_modalities ?? []).map(
+          (modality) => modality.trim().toLowerCase(),
+        );
+        setImageInputSupported(modalities.includes("image"));
+        setVideoInputSupported(modalities.includes("video"));
+        const outputModalities = capabilities.output_modalities;
+        if (
+          capabilities.found === false
+          || !Array.isArray(outputModalities)
+          || outputModalities.length === 0
+        ) {
+          setTextOutputCapability({
+            model: effectiveModel,
+            provider: effectiveProvider,
+            source,
+            status: "unknown",
+          });
+        } else {
+          const normalizedOutputModalities = outputModalities.map(
             (modality) => modality.trim().toLowerCase(),
           );
-          setImageInputSupported(modalities.includes("image"));
-          setVideoInputSupported(modalities.includes("video"));
+          setTextOutputCapability({
+            model: effectiveModel,
+            provider: effectiveProvider,
+            source,
+            status: normalizedOutputModalities.includes("text")
+              ? "supported"
+              : "unsupported",
+          });
         }
       } catch (cause) {
-        console.error("Could not verify media input support:", cause);
-        if (!cancelled) {
-          setImageInputSupported(false);
-          setVideoInputSupported(false);
-          setError("No se pudo verificar el soporte multimedia; se deshabilitó.");
-        }
+        console.error("Could not verify model capabilities:", cause);
+        if (cancelled || requestId !== capabilityRequestRef.current) return;
+        setImageInputSupported(false);
+        setVideoInputSupported(false);
+        setTextOutputCapability({
+          model: effectiveModel,
+          provider: effectiveProvider,
+          source,
+          status: "unknown",
+        });
+        setError("No se pudo verificar el soporte multimedia; se deshabilitó.");
       }
     };
 
@@ -65,5 +141,21 @@ export function useMediaInputSupport(
     };
   }, [model, provider, useCurrentModelFallback, modelChangeRevision]);
 
-  return { imageInputSupported, videoInputSupported, mediaSupportError: error };
+  const source = model && provider ? "selected" : "current";
+  const capabilityMatchesSelection =
+    textOutputCapability.source === source
+    && (
+      source === "current"
+      || (textOutputCapability.model === model && textOutputCapability.provider === provider)
+    );
+  const textOutputStatus = capabilityMatchesSelection
+    ? textOutputCapability.status
+    : "checking";
+
+  return {
+    imageInputSupported,
+    videoInputSupported,
+    textOutputStatus,
+    mediaSupportError: error,
+  };
 }

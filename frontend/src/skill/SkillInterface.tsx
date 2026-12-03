@@ -19,7 +19,10 @@ import { CreatorHistory } from "../components/CreatorHistory";
 import { newCreatorId, type CreatorConversation } from
 "../services/creatorHistoryService";
 import { useCreatorVerify, VerifyToastBanner } from "../hooks/useCreatorVerify";
-import { useMediaInputSupport } from "../hooks/useMediaInputSupport";
+import {
+  getTextOutputBlockMessage,
+  useMediaInputSupport,
+} from "../hooks/useMediaInputSupport";
 import {
   getPastedImageFiles,
   isSupportedImageFile,
@@ -65,11 +68,34 @@ export function SkillInterface() {
   /* Selección efímera de modelo cloud para esta tarea (no se persiste) */
   const [createModel, setCreateModel] = useState<string | null>(null);
   const [createProvider, setCreateProvider] = useState<string | null>(null);
-  const { imageInputSupported, videoInputSupported, mediaSupportError } = useMediaInputSupport(
-    createModel,
-    createProvider,
+  const [draftCreateModel, setDraftCreateModel] = useState<string | null>(null);
+  const [draftCreateProvider, setDraftCreateProvider] = useState<string | null>(null);
+  const [createModelSelectionPending, setCreateModelSelectionPending] = useState(false);
+  const handleCreateModelSelectionChange = useCallback(
+    (model: string | null, provider: string | null, pending: boolean): void => {
+      setDraftCreateModel(model);
+      setDraftCreateProvider(provider);
+      setCreateModelSelectionPending(pending);
+      if (!pending && !model && !provider) {
+        setCreateModel(null);
+        setCreateProvider(null);
+      }
+    },
+    [],
+  );
+  const capabilityModel = createModelSelectionPending ? draftCreateModel : createModel;
+  const capabilityProvider = createModelSelectionPending ? draftCreateProvider : createProvider;
+  const {
+    imageInputSupported,
+    videoInputSupported,
+    textOutputStatus,
+    mediaSupportError,
+  } = useMediaInputSupport(
+    capabilityModel,
+    capabilityProvider,
     true,
   );
+  const textOutputBlockMessage = getTextOutputBlockMessage(textOutputStatus);
   /* Sin proveedores cloud configurados: la creación queda bloqueada */
   const [noProviders, setNoProviders] = useState(false);
 
@@ -267,6 +293,16 @@ export function SkillInterface() {
   const enviar = useCallback(
     async (texto: string, archivos: File[]) => {
       if (isStreaming) return;
+      if (createModelSelectionPending) {
+        setChatError("Aplicá la selección de modelo antes de iniciar.");
+        return;
+      }
+      if (textOutputStatus !== "supported") {
+        setChatError(
+          textOutputBlockMessage ?? "No se puede iniciar con el modelo seleccionado.",
+        );
+        return;
+      }
       if (!imageInputSupported && archivos.some(isSupportedImageFile)) {
         setFileWarning("El modelo seleccionado no admite imágenes; quitá las imágenes adjuntas antes de enviar.");
         return;
@@ -570,7 +606,17 @@ export function SkillInterface() {
         setHistoryKey((k) => k + 1);
       }
     },
-    [isStreaming, nombre, createModel, createProvider, imageInputSupported, videoInputSupported],
+    [
+      isStreaming,
+      nombre,
+      createModel,
+      createProvider,
+      createModelSelectionPending,
+      imageInputSupported,
+      videoInputSupported,
+      textOutputStatus,
+      textOutputBlockMessage,
+    ],
   );
 
   /* ---- enviar desde el chat ---- */
@@ -607,6 +653,16 @@ export function SkillInterface() {
       if (!desc) { setSetupError("Completá la descripción."); return; }
       if (!nameVal) { setSetupError("El nombre es obligatorio."); return; }
       if (!validarNombre(nameVal)) { setSetupError("Corregí el campo Nombre."); return; }
+      if (createModelSelectionPending) {
+        setSetupError("Aplicá la selección de modelo antes de iniciar.");
+        return;
+      }
+      if (textOutputStatus !== "supported") {
+        setSetupError(
+          textOutputBlockMessage ?? "No se puede iniciar con el modelo seleccionado.",
+        );
+        return;
+      }
       if (!imageInputSupported && files.some(isSupportedImageFile)) {
         setSetupError("El modelo seleccionado no admite imágenes. Quitá las imágenes adjuntas.");
         return;
@@ -618,7 +674,18 @@ export function SkillInterface() {
       setSetupDone(true);
       enviar(desc, files);
     },
-    [nombre, descripcion, enviar, validarNombre, files, imageInputSupported, videoInputSupported],
+    [
+      nombre,
+      descripcion,
+      enviar,
+      validarNombre,
+      files,
+      imageInputSupported,
+      videoInputSupported,
+      textOutputStatus,
+      textOutputBlockMessage,
+      createModelSelectionPending,
+    ],
   );
 
   const setupKeyDown = useCallback(
@@ -781,8 +848,19 @@ export function SkillInterface() {
                   setCreateModel(m);
                   setCreateProvider(p);
                 }}
+                onSelectionChange={handleCreateModelSelectionChange}
                 onProvidersChange={(count) => setNoProviders(count === 0)}
               />
+              {createModelSelectionPending && textOutputStatus === "supported" ? (
+                <p className="text-xs text-app-text-secondary mt-2" role="status">
+                  Aplicá la selección de modelo antes de iniciar.
+                </p>
+              ) : textOutputBlockMessage ? (
+                <p className="text-xs text-app-text-secondary mt-2" role="status">
+                  {textOutputBlockMessage}
+                </p>
+              ) : null}
+
               <div>
                 <span className="block text-sm font-medium text-gray-700 mb-1">
                   Archivos adjuntos <span className="text-xs text-gray-500">(opcional)</span>
@@ -820,7 +898,11 @@ export function SkillInterface() {
               </div>
               <button
                 type="submit"
-                disabled={noProviders}
+                disabled={
+                  noProviders
+                  || createModelSelectionPending
+                  || textOutputStatus !== "supported"
+                }
                 className="w-full bg-gradient-to-r from-[#4f46e5] to-[#8b5cf6] text-white text-sm font-medium px-5 py-2.5 rounded-lg transition-colors hover:opacity-90 disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Comenzar

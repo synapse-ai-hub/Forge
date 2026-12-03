@@ -13,6 +13,12 @@ interface ProviderEntry {
 interface CreateModelSelectorProps {
   /** Called when the user applies a (model, provider) selection. */
   onApply: (model: string, provider: string) => void;
+  /** Reports the current dropdown selection and whether it is still unapplied. */
+  onSelectionChange?: (
+    model: string | null,
+    provider: string | null,
+    pending: boolean,
+  ) => void;
   /** Optional: reports how many cloud providers are available after loading. */
   onProvidersChange?: (count: number) => void;
 }
@@ -24,7 +30,11 @@ interface CreateModelSelectorProps {
  * ephemeral — it lives while the tab is open and is sent with each
  * creation request; nothing is persisted.
  */
-export function CreateModelSelector({ onApply, onProvidersChange }: CreateModelSelectorProps) {
+export function CreateModelSelector({
+  onApply,
+  onSelectionChange,
+  onProvidersChange,
+}: CreateModelSelectorProps) {
   const [providers, setProviders] = useState<ProviderEntry[]>([]);
   const [provider, setProvider] = useState("");
   const [models, setModels] = useState<string[]>([]);
@@ -88,7 +98,8 @@ export function CreateModelSelector({ onApply, onProvidersChange }: CreateModelS
     if (!provider || !model) return;
     setApplied({ model, provider });
     onApply(model, provider);
-  }, [provider, model, onApply]);
+    onSelectionChange?.(model, provider, false);
+  }, [provider, model, onApply, onSelectionChange]);
 
   const dirty = !applied || applied.model !== model || applied.provider !== provider;
 
@@ -104,7 +115,16 @@ export function CreateModelSelector({ onApply, onProvidersChange }: CreateModelS
       <div className="flex gap-2">
         <select
           value={provider}
-          onChange={(e) => setProvider(e.target.value)}
+          onChange={(e) => {
+            const nextProvider = e.target.value;
+            setProvider(nextProvider);
+            setModel("");
+            onSelectionChange?.(
+              null,
+              nextProvider || null,
+              Boolean(nextProvider),
+            );
+          }}
           className="flex-1 min-w-0 border border-app-border rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-app-primary-light focus:border-app-primary"
           aria-label="Proveedor"
         >
@@ -117,7 +137,15 @@ export function CreateModelSelector({ onApply, onProvidersChange }: CreateModelS
         </select>
         <select
           value={model}
-          onChange={(e) => setModel(e.target.value)}
+          onChange={(e) => {
+            const nextModel = e.target.value;
+            setModel(nextModel);
+            const pending =
+              !applied
+              || applied.model !== nextModel
+              || applied.provider !== provider;
+            onSelectionChange?.(nextModel || null, provider || null, pending);
+          }}
           disabled={!provider || models.length === 0}
           className="flex-[2] min-w-0 border border-app-border rounded-lg px-3 py-2 text-sm bg-white disabled:bg-gray-50 disabled:text-gray-400 focus:outline-none focus:ring-2 focus:ring-app-primary-light focus:border-app-primary"
           aria-label="Modelo"
