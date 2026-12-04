@@ -1,0 +1,27 @@
+{# name: create_workflow_user
+   description: Formatea el mensaje inicial del creador de workflows.
+   0.0.1
+   updated: 2026-12-04 #}
+Datos del formulario:
+- Nombre: {{ name or "(sin nombre, elegilo vos)" }}
+- Descripción: {{ descripcion }}
+{% if agentes %}
+- Agentes: {{ agentes | join(", ") }}
+{% endif %}
+{% if tools %}
+- Tools: {{ tools | join(", ") }}
+{% endif %}
+{% if tool_args %}
+- Argumentos de tools: {{ tool_args }}
+{% endif %}
+{% if rag %}
+- Colecciones RAG: {{ rag | join(", ") }}
+{% endif %}
+{% if programada %}
+- Es una tarea programada: incluí el bloque schedule indicado.
+{% endif %}
+{% if archivos %}
+- Archivos adjuntos: {{ archivos | join(", ") }}
+{% endif %}
+
+Mensaje del usuario: {{ descripcion }}

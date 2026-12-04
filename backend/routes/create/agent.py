@@ -24,7 +24,6 @@ from backend.agent.utils.creators import is_valid_id
 from backend.instances import agent
 from backend.routes.create.common import (
     _AGENTS_DIR,
-    CreateAgentRequest,
     VerifyCreatorRequest,
     error_response,
     parse_creator_dict,
@@ -40,34 +39,6 @@ logger = logging.getLogger(__name__)
 
 creator_sessions = CreatorSessionManager(kind="agent")
 """Persistence of the agent creator conversations."""
-
-
-def _setup_text(req: CreateAgentRequest, descripcion: str) -> str:
-    """Render the setup form as the head of the first user message.
-
-    Args:
-        req: The creation request.
-        descripcion: What the agent does.
-
-    Returns:
-        The setup block in plain text.
-    """
-    lines = [
-        "Datos del formulario:",
-        f"- Nombre: {(req.name or '').strip() or '(sin nombre, elegilo vos)'}",
-        f"- Descripción: {descripcion}",
-    ]
-    if req.agentes:
-        lines.append(f"- Sub-agentes para delegar: {', '.join(req.agentes)}")
-    if req.tools:
-        lines.append(f"- Tools: {', '.join(req.tools)}")
-    if req.tool_args:
-        lines.append(f"- Argumentos de tools: {req.tool_args}")
-    if req.skills:
-        lines.append(f"- Skills: {', '.join(req.skills)}")
-    if req.rag:
-        lines.append(f"- Colecciones RAG: {', '.join(req.rag)}")
-    return "\n".join(lines)
 
 
 @router.post("/agent", response_model=None)
@@ -141,19 +112,6 @@ async def post_create_agent_stream(
 
     first_turn = not creator_sessions.has_rows(cid)
     if first_turn:
-        req_like = CreateAgentRequest(
-            descripcion=descripcion,
-            name=nombre,
-            agentes=agentes_list,
-            tools=tools_list,
-            skills=skills_list,
-            rag=rag_list,
-            tool_args=tool_args_dict,
-        )
-        setup_text = _setup_text(req_like, descripcion)
-        if file_contents:
-            setup_text += f"\n- Archivos adjuntos: {', '.join(n for n, _ in file_contents)}"
-        user_message = f"{setup_text}\n\nMensaje del usuario: {descripcion}"
         user_setup: dict | None = {
             "name": nombre,
             "descripcion": descripcion,
@@ -165,7 +123,6 @@ async def post_create_agent_stream(
             "files": [{"name": n, "size": len(b)} for n, b in raw_files],
         }
     else:
-        user_message = descripcion
         user_setup = None
 
     try:
@@ -174,8 +131,23 @@ async def post_create_agent_stream(
             skills=skills_list, rag=rag_list, with_skills=True, with_mcp=True,
         )
         system_prompt = agent.prompt("create_agent", carpeta=_AGENTS_DIR.as_posix(), **recursos)
+        user_message = (
+            agent.prompt(
+                "create_agent_user",
+                name=nombre,
+                descripcion=descripcion,
+                agentes=agentes_list,
+                tools=tools_list,
+                tool_args=tool_args_dict,
+                skills=skills_list,
+                rag=rag_list,
+                archivos=[n for n, _ in file_contents],
+            )
+            if first_turn
+            else descripcion
+        )
     except Exception:
-        logger.exception("Prompt create_agent.jinja no encontrado.")
+        logger.exception("No se pudieron cargar los prompts del creador de agentes.")
         return prompt_error_stream()
 
     return StreamingResponse(

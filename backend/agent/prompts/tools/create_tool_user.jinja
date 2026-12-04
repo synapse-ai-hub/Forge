@@ -1,0 +1,36 @@
+{# name: create_tool_user
+   description: Formatea el mensaje inicial del creador de tools.
+   0.0.1
+   updated: 2026-12-04 #}
+Datos del formulario:
+- Nombre: {{ name or "(sin nombre, elegilo vos)" }}
+- Descripción: {{ descripcion }}
+{% if parametros %}
+- Parámetros:
+{% for parametro in parametros %}
+{% if parametro is mapping %}
+  - {{ parametro.get("name", "?") }} ({{ parametro.get("type", "?") }}): {{ parametro.get("description", "") }}
+{% else %}
+  - {{ parametro }}
+{% endif %}
+{% endfor %}
+{% else %}
+- Parámetros: (no indicados, inferilos)
+{% endif %}
+{% if datos %}
+- Datos externos:
+{% for dato in datos %}
+{% if dato is mapping %}
+  - {{ dato.get("name", "?") }}: {{ dato.get("description", "") }}
+{% else %}
+  - {{ dato }}
+{% endif %}
+{% endfor %}
+{% else %}
+- Datos externos: (no indicados)
+{% endif %}
+{% if archivos %}
+- Archivos adjuntos: {{ archivos | join(", ") }}
+{% endif %}
+
+Mensaje del usuario: {{ descripcion }}

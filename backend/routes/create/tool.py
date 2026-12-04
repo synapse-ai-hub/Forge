@@ -40,45 +40,6 @@ creator_sessions = CreatorSessionManager(kind="tool")
 """Persistence of the tool creator conversations."""
 
 
-def _setup_text(name: str | None, descripcion: str, parametros: list | None, datos: list | None) -> str:
-    """Render the setup form as the head of the first user message.
-
-    Args:
-        name: Tool name suggested by the user.
-        descripcion: What the tool does.
-        parametros: Parameters the LLM passes when invoking it.
-        datos: External data (env vars, secrets, fixed endpoints).
-
-    Returns:
-        The setup block in plain text.
-    """
-    lines = ["Datos del formulario:"]
-    lines.append(f"- Nombre: {name or '(sin nombre, elegilo vos)'}")
-    lines.append(f"- Descripción: {descripcion}")
-    if parametros:
-        lines.append("- Parámetros:")
-        for p in parametros:
-            if isinstance(p, dict):
-                pname = p.get("name", "?")
-                ptype = p.get("type", "?")
-                pdesc = p.get("description", "")
-                lines.append(f"  - {pname} ({ptype}): {pdesc}")
-            else:
-                lines.append(f"  - {p}")
-    else:
-        lines.append("- Parámetros: (no indicados, inferilos)")
-    if datos:
-        lines.append("- Datos externos:")
-        for d in datos:
-            if isinstance(d, dict):
-                lines.append(f"  - {d.get('name', '?')}: {d.get('description', '')}")
-            else:
-                lines.append(f"  - {d}")
-    else:
-        lines.append("- Datos externos: (no indicados)")
-    return "\n".join(lines)
-
-
 @router.post("/tool", response_model=None)
 async def post_create_tool_stream(
     descripcion: str = Form(...),
@@ -141,10 +102,6 @@ async def post_create_tool_stream(
 
     first_turn = not creator_sessions.has_rows(cid)
     if first_turn:
-        setup_lines = _setup_text(nombre, descripcion, parametros_list, datos_list)
-        if file_contents:
-            setup_lines += f"\n- Archivos adjuntos: {', '.join(n for n, _ in file_contents)}"
-        user_message = f"{setup_lines}\n\nMensaje del usuario: {descripcion}"
         user_setup: dict | None = {
             "name": nombre,
             "descripcion": descripcion,
@@ -153,15 +110,26 @@ async def post_create_tool_stream(
             "files": [{"name": n, "size": len(b)} for n, b in raw_files],
         }
     else:
-        user_message = descripcion
         user_setup = None
 
     try:
         from backend.agent.utils.email_accounts import load_email_accounts_text
 
         system_prompt = agent.prompt("create_tool", carpeta=_TOOLS_DIR.as_posix(), email_accounts=load_email_accounts_text())
+        user_message = (
+            agent.prompt(
+                "create_tool_user",
+                name=nombre,
+                descripcion=descripcion,
+                parametros=parametros_list,
+                datos=datos_list,
+                archivos=[n for n, _ in file_contents],
+            )
+            if first_turn
+            else descripcion
+        )
     except Exception:
-        logger.exception("Prompt create_tool.jinja no encontrado.")
+        logger.exception("No se pudieron cargar los prompts del creador de tools.")
         return prompt_error_stream()
 
     return StreamingResponse(

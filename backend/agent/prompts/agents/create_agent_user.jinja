@@ -1,0 +1,27 @@
+{# name: create_agent_user
+   description: Formatea el mensaje inicial del creador de agentes.
+   0.0.1
+   updated: 2026-12-04 #}
+Datos del formulario:
+- Nombre: {{ name or "(sin nombre, elegilo vos)" }}
+- Descripción: {{ descripcion }}
+{% if agentes %}
+- Sub-agentes para delegar: {{ agentes | join(", ") }}
+{% endif %}
+{% if tools %}
+- Tools: {{ tools | join(", ") }}
+{% endif %}
+{% if tool_args %}
+- Argumentos de tools: {{ tool_args }}
+{% endif %}
+{% if skills %}
+- Skills: {{ skills | join(", ") }}
+{% endif %}
+{% if rag %}
+- Colecciones RAG: {{ rag | join(", ") }}
+{% endif %}
+{% if archivos %}
+- Archivos adjuntos: {{ archivos | join(", ") }}
+{% endif %}
+
+Mensaje del usuario: {{ descripcion }}

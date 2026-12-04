@@ -91,21 +91,12 @@ async def post_create_skill_stream(
         return error_response(str(exc))
 
     if first_turn:
-        setup_lines = [
-            "Datos del formulario:",
-            f"- Nombre: {nombre or '(sin nombre, elegilo vos)'}",
-            f"- Descripción: {texto}",
-        ]
-        if file_contents:
-            setup_lines.append(f"- Archivos adjuntos: {', '.join(n for n, _ in file_contents)}")
-        user_message = "\n".join(setup_lines) + f"\n\nMensaje del usuario: {texto}"
         user_setup: dict | None = {
             "name": nombre,
             "descripcion": texto,
             "files": [{"name": n, "size": len(b)} for n, b in raw_files],
         }
     else:
-        user_message = texto
         user_setup = None
 
     try:
@@ -116,8 +107,18 @@ async def post_create_skill_stream(
             carpeta=str(_SKILLS_DIR / (nombre or "skill")),
             email_accounts=load_email_accounts_text(),
         )
+        user_message = (
+            agent.prompt(
+                "create_skill_user",
+                nombre=nombre,
+                descripcion=texto,
+                archivos=[n for n, _ in file_contents],
+            )
+            if first_turn
+            else texto
+        )
     except Exception:
-        logger.exception("Prompt create_skill.jinja no encontrado.")
+        logger.exception("No se pudieron cargar los prompts del creador de skills.")
         return prompt_error_stream()
 
     return StreamingResponse(

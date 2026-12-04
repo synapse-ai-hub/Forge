@@ -93,53 +93,6 @@ def _validar_nombre_workflow(name: str | None) -> str | None:
         return None
 
 
-def _yaml_schedule(schedule: dict[str, Any] | None) -> str:
-    """Render a schedule as the YAML block the creator has to write.
-
-    Args:
-        schedule: Validated schedule (``{"enabled", "slots"}``), or ``None``.
-
-    Returns:
-        The ``schedule:`` block as YAML text, or an empty string without schedule.
-    """
-    if not schedule:
-        return ""
-    lines = ["schedule:", "  enabled: true", "  slots:"]
-    for slot in schedule.get("slots", []) or []:
-        lines.append(f"    - time: \"{slot.get('time', '')}\"")
-        days = slot.get("days", [])
-        lines.append(f"      days: [{', '.join(str(d) for d in days)}]")
-    return "\n".join(lines)
-
-
-def _setup_text(req: CreateWorkflowRequest, descripcion: str) -> str:
-    """Render the setup form as the head of the first user message.
-
-    Args:
-        req: The creation request.
-        descripcion: What the workflow does.
-
-    Returns:
-        The setup block in plain text.
-    """
-    lines = [
-        "Datos del formulario:",
-        f"- Nombre: {(req.name or '').strip() or '(sin nombre, elegilo vos)'}",
-        f"- Descripción: {descripcion}",
-    ]
-    if req.agentes:
-        lines.append(f"- Agentes: {', '.join(req.agentes)}")
-    if req.tools:
-        lines.append(f"- Tools: {', '.join(req.tools)}")
-    if req.tool_args:
-        lines.append(f"- Argumentos de tools: {req.tool_args}")
-    if req.rag:
-        lines.append(f"- Colecciones RAG: {', '.join(req.rag)}")
-    if req.schedule:
-        lines.append("- Es una tarea programada: incluí el bloque schedule indicado y terminá sin pedir aprobación.")
-    return "\n".join(lines)
-
-
 @router.post("/workflow", response_model=None)
 async def post_create_workflow_stream(
     descripcion: str = Form(...),
@@ -221,19 +174,6 @@ async def post_create_workflow_stream(
 
     first_turn = not creator_sessions.has_rows(cid)
     if first_turn:
-        req_like = CreateWorkflowRequest(
-            descripcion=descripcion,
-            name=nombre,
-            agentes=agentes_list,
-            tools=tools_list,
-            rag=rag_list,
-            tool_args=tool_args_dict,
-            schedule=schedule_dict,
-        )
-        setup_text = _setup_text(req_like, descripcion)
-        if file_contents:
-            setup_text += f"\n- Archivos adjuntos: {', '.join(n for n, _ in file_contents)}"
-        user_message = f"{setup_text}\n\nMensaje del usuario: {descripcion}"
         user_setup: dict | None = {
             "name": nombre,
             "descripcion": descripcion,
@@ -245,7 +185,6 @@ async def post_create_workflow_stream(
             "files": [{"name": n, "size": len(b)} for n, b in raw_files],
         }
     else:
-        user_message = descripcion
         user_setup = None
 
     try:
@@ -257,7 +196,7 @@ async def post_create_workflow_stream(
             "create_workflow",
             archivo=str(_workflow_file_path(nombre or "workflow")),
             programada=schedule_norm is not None,
-            horarios=_yaml_schedule(schedule_norm),
+            schedule=schedule_norm or {},
             carpeta_workflows=_WORKFLOWS_DIR.as_posix(),
             carpeta_prompts=get_workflow_prompts_dir().as_posix(),
             carpeta_workspace=get_workspace_dir().as_posix(),
@@ -266,13 +205,24 @@ async def post_create_workflow_stream(
             route_functions=list_route_functions(),
             **recursos,
         )
+        user_message = (
+            agent.prompt(
+                "create_workflow_user",
+                name=nombre,
+                descripcion=descripcion,
+                agentes=agentes_list,
+                tools=tools_list,
+                tool_args=tool_args_dict,
+                rag=rag_list,
+                programada=schedule_norm is not None,
+                archivos=[n for n, _ in file_contents],
+            )
+            if first_turn
+            else descripcion
+        )
     except Exception:
-        logger.exception("Prompt create_workflow.jinja no encontrado.")
+        logger.exception("No se pudieron cargar los prompts del creador de workflows.")
         return prompt_error_stream()
-
-    print(f"[DEBUG create_workflow] first_turn={first_turn} cid={cid} nombre={nombre!r} schedule={'yes' if schedule_norm else 'no'}", flush=True)
-    print(f"[DEBUG create_workflow] user_message={user_message[:400]!r}", flush=True)
-    print(f"[DEBUG create_workflow] prompt tiene regla write={'No usa' in system_prompt or 'No uses `write`' in system_prompt} len={len(system_prompt)}", flush=True)
 
     return StreamingResponse(
         stream_creator_turn(

@@ -1,0 +1,12 @@
+{# name: create_skill_user
+   description: Formatea el mensaje inicial del creador de skills.
+   0.0.1
+   updated: 2026-12-04 #}
+Datos del formulario:
+- Nombre: {{ nombre or "(sin nombre, elegilo vos)" }}
+- Descripción: {{ descripcion }}
+{% if archivos %}
+- Archivos adjuntos: {{ archivos | join(", ") }}
+{% endif %}
+
+Mensaje del usuario: {{ descripcion }}

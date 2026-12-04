@@ -287,8 +287,12 @@ async def _create_skill(
         raise RuntimeError("No hay modelo configurado. Seleccioná un modelo en Configuración.")
 
     try:
+        from backend.agent.utils.email_accounts import load_email_accounts_text
+
         prompt = agent.prompt(
             "create_skill",
+            carpeta=str(_SKILLS_DIR / (nombre or "skill")),
+            email_accounts=load_email_accounts_text(),
             nombre=nombre or "(inferir del contexto)",
             conversacion=conversacion,
         )
