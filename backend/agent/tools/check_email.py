@@ -24,10 +24,9 @@ class CheckEmailMixin:
             background. Accounts are stored encrypted in DB, never in ``.env``.
 
             Args:
-                account: Alias or email address of the configured account
-                    (required). Use the exact alias shown in
-                    Configuración → Mails (e.g. ``"Servicios"``) or the full
-                    email address. Never pass an IMAP folder here.
+                account: Email address or alias of the configured
+                    account (required). Both forms are accepted.
+                    Never pass an IMAP folder here.
                 folder: IMAP folder to check (default ``"INBOX"``).
                 sender: Optional sender address to filter UNSEEN messages.
                 date: Relative age filter: ``1h``-``23h`` (hours), ``<n>d``
