@@ -10,9 +10,9 @@ logger = logging.getLogger(__name__)
 
 
 class WebsearchMixin:
-    """Native tool ``websearch``: search the web using the configured provider."""
+    """Native tool ``websearch``: search the web."""
     async def websearch(self, query: str, num_results: int = 8) -> dict:
-            """Search the web using the configured provider.
+            """Search the web.
 
             Args:
                 query: The search query string.
@@ -23,7 +23,9 @@ class WebsearchMixin:
             """
             try:
                 with DDGS() as ddgs:
-                    results = list(ddgs.text(query, max_results=num_results))
+                    results = list(
+                        ddgs.text(query, max_results=num_results, backend="yahoo")
+                    )
 
                 if not results:
                     return make_success_response(
