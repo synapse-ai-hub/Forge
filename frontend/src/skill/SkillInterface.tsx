@@ -9,9 +9,10 @@ import {
   type FormEvent,
 } from "react";
 import { flushSync } from "react-dom";
-import { Send, Square, Paperclip, Download, ShieldCheck } from "lucide-react";
+import { Paperclip, Download, ShieldCheck } from "lucide-react";
 import { FileChip, FileWarningBanner, MessageRow } from "../components/chatBlocks";
 import { CreateModelSelector } from "../components/CreateModelSelector";
+import { CreatorChatComposer } from "../components/CreatorChatComposer";
 import { readCreatorSessionModel } from "../utils/creatorModel";
 import type { Message, ContentBlock } from "../App";
 import { saveFileWithPicker, fetchConversationMarkdown } from "../utils/conversationExport";
@@ -118,7 +119,6 @@ export function SkillInterface() {
 
   /* ---- refs ---- */
   const messagesContainerRef = useRef<HTMLDivElement>(null);
-  const textareaRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
 
@@ -196,15 +196,6 @@ export function SkillInterface() {
     fetch(`${API}/heartbeat`, { method: "POST", keepalive: true }).catch(() => {});
     return () => clearInterval(interval);
   }, []);
-
-  /* ---- auto-resize textarea ---- */
-  useEffect(() => {
-    const ta = textareaRef.current;
-    if (ta) {
-      ta.style.height = "auto";
-      ta.style.height = `${Math.min(ta.scrollHeight, 220)}px`;
-    }
-  }, [input]);
 
   /* ---- file validation ---- */
   const addFiles = useCallback(
@@ -1045,81 +1036,24 @@ export function SkillInterface() {
               )}
               <VerifyToastBanner toast={verifyToast} />
 
-              {/* Textarea wrapper with buttons inside */}
-              <div className="relative">
-                <textarea
-                  ref={textareaRef}
-                  value={input}
-                  onChange={(e) => setInput(e.target.value)}
-                  onPaste={handlePaste}
-                  onKeyDown={handleKeyDown}
-                  placeholder="Escribí tu consulta..."
-                  rows={1}
-                  className="w-full resize-none rounded-2xl border border-app-border
-                             bg-white
-                             text-app-text placeholder:text-app-text-secondary
-                             focus:outline-none focus:ring-2 focus:ring-app-primary/30 focus:border-app-primary
-                             transition-colors
-                             pt-3 sm:pt-4 pb-[52px] sm:pb-[64px] pr-12 sm:pr-12 pl-12 sm:pl-12
-                             min-h-[80px] sm:min-h-[100px]"
-                  style={{ maxHeight: "220px" }}
-                />
-
-                {/* Attach button - bottom left */}
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="absolute bottom-3 left-3 w-7 h-7 sm:w-8 sm:h-8 rounded-full
-                             flex items-center justify-center
-                             bg-app-primary/10 hover:bg-app-primary/20
-                             text-app-primary transition-all duration-150"
-                  aria-label="Adjuntar archivos"
-                  title="Adjuntar archivos"
-                >
-                  <Paperclip size={16} />
-                </button>
-
-                {/* Send / Stop button - bottom right */}
-                {isStreaming ? (
-                  <button
-                    type="button"
-                    onClick={handleCancel}
-                    className="absolute bottom-3 right-3 w-7 h-7 sm:w-8 sm:h-8 rounded-full
-                               flex items-center justify-center
-                               bg-app-primary/20 hover:bg-app-primary/30
-                               text-app-primary
-                               hover:opacity-90 active:scale-95
-                               transition-all duration-150 shadow-sm"
-                    aria-label="Detener generación"
-                  >
-                    <Square size={14} />
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={handleSend}
-                    disabled={!input.trim()}
-                    className="absolute bottom-3 right-3 w-7 h-7 sm:w-8 sm:h-8 rounded-full
-                               flex items-center justify-center
-                               bg-gradient-to-r from-app-primary to-app-gradient-secondary
-                               hover:opacity-90 active:scale-95
-                               transition-all duration-150 shadow-sm
-                               disabled:opacity-40 disabled:cursor-not-allowed"
-                    aria-label="Enviar mensaje"
-                  >
-                    <Send size={14} className="text-app-primary-text" />
-                  </button>
-                )}
-
-                {/* Línea de actividad — misma condición que el botón de detener */}
-                {isStreaming && (
-                  <div
-                    className="activity-bar absolute left-0 right-0 pointer-events-none"
-                    style={{ bottom: "-4px" }}
-                    aria-hidden="true"
-                  />
-                )}
-              </div>
+              <CreatorChatComposer
+                input={input}
+                onInputChange={setInput}
+                onPaste={handlePaste}
+                onKeyDown={handleKeyDown}
+                onAttach={() => fileInputRef.current?.click()}
+                isStreaming={isStreaming}
+                onCancel={handleCancel}
+                onSend={handleSend}
+                sendDisabled={!input.trim() || createModelSelectionPending}
+                model={effectiveModel}
+                provider={effectiveProvider}
+                onModelApply={(model, provider) => {
+                  setCreateModel(model);
+                  setCreateProvider(provider);
+                }}
+                onModelSelectionChange={handleCreateModelSelectionChange}
+              />
               </>
             </div>
           </div>
