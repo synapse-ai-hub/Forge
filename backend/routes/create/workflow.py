@@ -195,7 +195,11 @@ async def post_create_workflow_stream(
     rag_list = parse_creator_list(rag)
     tool_args_dict = parse_creator_dict(tool_args)
     schedule_dict = parse_creator_dict(schedule) or None
-    schedule_norm = normalize_schedule(schedule_dict) if schedule_dict else None
+    schedule_norm: dict[str, Any] | None = None
+    if schedule_dict:
+        schedule_norm, schedule_error = normalize_schedule(schedule_dict)
+        if schedule_error:
+            return error_response(schedule_error)
 
     parameters: dict | None = None
     resolved_model: str | None = None
@@ -265,6 +269,10 @@ async def post_create_workflow_stream(
     except Exception:
         logger.exception("Prompt create_workflow.jinja no encontrado.")
         return prompt_error_stream()
+
+    print(f"[DEBUG create_workflow] first_turn={first_turn} cid={cid} nombre={nombre!r} schedule={'yes' if schedule_norm else 'no'}", flush=True)
+    print(f"[DEBUG create_workflow] user_message={user_message[:400]!r}", flush=True)
+    print(f"[DEBUG create_workflow] prompt tiene regla write={'No usa' in system_prompt or 'No uses `write`' in system_prompt} len={len(system_prompt)}", flush=True)
 
     return StreamingResponse(
         stream_creator_turn(

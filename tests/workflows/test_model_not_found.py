@@ -1,11 +1,11 @@
-"""Missing decision model (404): detection, clean user message and notification.
+"""Missing decision model (404): detection, clean user message and silent approval.
 
 Covers the new 404 flow without any LLM call: the shared detector
 (``_is_model_not_found``), the ``DecisionMixin.decision`` mapping of a dead
-slug to a disabled model, the judge helpers (``_decision_model_not_found``,
-``_notify_missing_decision_model``) and ``judge_run`` notifying once and
-approving silently when the configured decision model does not exist.
-``log_error`` and ``notify`` are stubbed, so no database is touched.
+slug to a disabled model, and ``judge_run`` approving silently (without any
+notification) when the configured decision model does not exist — only the
+run's own result notification is emitted by the service.
+``log_error`` is stubbed, so no database is touched.
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ from backend.agent.llm.decision import (
     DecisionMixin,
     _is_model_not_found,
 )
-from backend.agent.utils import notifications_helpers, provider_keys
+from backend.agent.utils import provider_keys
 from backend.agent.utils import workflow_judge as judge
 
 
@@ -178,121 +178,6 @@ def test_decision_keeps_error_path_for_transient_failure(
     assert response["message"] == "timeout after 30s"
 
 
-@pytest.mark.parametrize(
-    ("response", "expected"),
-    [
-        (_not_found_response(), True),
-        ({"status": "error", "message": "boom", "data": {}}, False),
-        ({"status": "success", "message": "Decision ok.", "data": {"available": True}}, False),
-        (
-            {
-                "status": "success",
-                "message": "Decision model not enabled.",
-                "data": {"available": False},
-            },
-            False,
-        ),
-        ({"status": "success", "message": "", "data": {"available": False}}, False),
-        ({"status": "success", "data": {"available": False}}, False),
-        (None, False),
-        ("nope", False),
-    ],
-)
-def test_decision_model_not_found(response: Any, expected: bool) -> None:
-    """Only match an unavailable model whose message carries the marker.
-
-    Args:
-        response: Contract answer of ``Agent.decision``.
-        expected: Whether it means the configured slug was not found.
-    """
-    assert judge._decision_model_not_found(response) is expected
-
-
-def _stub_notify(monkeypatch: pytest.MonkeyPatch) -> tuple[list[dict[str, Any]], list[Exception]]:
-    """Replace ``notify`` with a recorder.
-
-    Args:
-        monkeypatch: Pytest monkeypatch fixture.
-
-    Returns:
-        The recorded calls and the failures ``notify`` should raise per call.
-    """
-    calls: list[dict[str, Any]] = []
-    failures: list[Exception] = []
-
-    async def _fake(**kwargs: Any) -> None:
-        """Record the call or raise the next configured failure.
-
-        Args:
-            **kwargs: Notification arguments.
-
-        Raises:
-            Exception: The next configured failure, when any.
-        """
-        if failures:
-            raise failures.pop(0)
-        calls.append(kwargs)
-
-    monkeypatch.setattr(notifications_helpers, "notify", _fake)
-    return calls, failures
-
-
-def test_notify_missing_model_on_play(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Notify as a workflow error without a run id on manual plays."""
-    calls, _ = _stub_notify(monkeypatch)
-
-    _run(judge._notify_missing_decision_model("wf", "play"))
-
-    assert len(calls) == 1
-    assert calls[0]["kind"] == "workflow"
-    assert calls[0]["status"] == "error"
-    assert "run_id" not in calls[0]
-    assert "404" not in calls[0]["message"]
-    assert "decisi" in calls[0]["message"]
-
-
-def test_notify_missing_model_on_schedule(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Notify as a schedule error on scheduled runs."""
-    calls, _ = _stub_notify(monkeypatch)
-
-    _run(judge._notify_missing_decision_model("wf", "schedule"))
-
-    assert len(calls) == 1
-    assert calls[0]["kind"] == "schedule"
-
-
-@pytest.mark.parametrize("source", ["tool", "other", ""])
-def test_notify_missing_model_skips_other_sources(
-    monkeypatch: pytest.MonkeyPatch, source: str
-) -> None:
-    """Never notify for tool runs or unknown sources.
-
-    Args:
-        monkeypatch: Pytest monkeypatch fixture.
-        source: Source that must not notify.
-    """
-    calls, _ = _stub_notify(monkeypatch)
-
-    _run(judge._notify_missing_decision_model("wf", source))
-
-    assert calls == []
-
-
-def test_notify_missing_model_swallows_notify_errors(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Swallow notification failures: the judge must never break the run."""
-    calls, failures = _stub_notify(monkeypatch)
-    failures.append(RuntimeError("db down"))
-    logged: list[str] = []
-    monkeypatch.setattr(judge, "log_error", lambda message, source="": logged.append(message))
-
-    _run(judge._notify_missing_decision_model("wf", "play"))
-
-    assert calls == []
-    assert logged == ["db down"]
-
-
 class _JudgeAgent:
     """Fake agent whose decision model slug does not exist."""
 
@@ -333,11 +218,30 @@ class _JudgeAgent:
         return self._response
 
 
-def test_judge_run_notifies_and_approves_on_missing_model(
+def test_judge_run_approves_silently_on_missing_model(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Notify once and approve silently when the decision slug does not exist."""
-    calls, _ = _stub_notify(monkeypatch)
+    """Approve without any notification when the decision slug does not exist.
+
+    Only the run's own result notification may reach the user; a missing
+    decision model must not produce an extra one.
+
+    Args:
+        monkeypatch: Pytest monkeypatch fixture.
+    """
+    notified: list[Any] = []
+
+    async def _notify(**kwargs: Any) -> None:
+        """Record the notification call.
+
+        Args:
+            **kwargs: Notification arguments.
+        """
+        notified.append(kwargs)
+
+    monkeypatch.setattr(
+        "backend.agent.utils.notifications_helpers.notify", _notify, raising=False
+    )
     monkeypatch.setattr(judge, "log_error", lambda *args, **kwargs: None)
     agent = _JudgeAgent(_not_found_response())
 
@@ -346,25 +250,4 @@ def test_judge_run_notifies_and_approves_on_missing_model(
     )
 
     assert (ok, reason) == (True, "")
-    assert len(calls) == 1
-    assert calls[0]["kind"] == "workflow"
-    assert calls[0]["workflow_name"] == "wf"
-
-
-def test_judge_run_skips_notification_for_tool_source(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    """Approve silently without notifying when the run came from a tool."""
-    calls, _ = _stub_notify(monkeypatch)
-    monkeypatch.setattr(judge, "log_error", lambda *args, **kwargs: None)
-    agent = _JudgeAgent(_not_found_response())
-
-    ok, reason = _run(
-        judge.judge_run(
-            agent, "wf", "run1", "desc", [{"id": "a", "type": "run"}], {"a": "ok"}, "fin",
-            source="tool",
-        )
-    )
-
-    assert (ok, reason) == (True, "")
-    assert calls == []
+    assert notified == [], "a missing decision model must not notify on its own"

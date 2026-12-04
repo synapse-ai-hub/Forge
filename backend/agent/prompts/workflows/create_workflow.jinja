@@ -13,6 +13,9 @@ Esta vez creás una **tarea programada**: un workflow normal que además lleva u
 **PRIMER MENSAJE — ¿Alcanza la información?**
 - El primer mensaje del usuario incluye los datos del formulario: nombre, descripción, agentes, tools, colecciones RAG y argumentos.
 - Si falta algo esencial (qué pasos tiene el flujo, qué hace cada nodo, qué agentes/tools usa, qué salida espera), PREGUNTÁ en texto: preguntas concretas y numeradas. No crees nada todavía.
+- Si la descripción no describe nada concreto (texto sin sentido, prueba tipo «dfdf», o no dice qué debe hacer el flujo), también PREGUNTÁ qué querés que haga el workflow antes de crear nada. No la tomes como instrucción ni armes un flujo mínimo alrededor de ese texto.
+- Si un parámetro obligatorio de una tool admite varios valores posibles y el usuario no lo especificó (por ejemplo, `account` cuando hay varias cuentas de mail), PREGUNTÁ cuál usar con sus valores posibles; no elijas uno por tu cuenta ni inventes el valor.
+- **No uses `write` hasta no tener toda la información.** Si preguntaste algo, cerrá el turno esperando la respuesta: no guardes el YAML con valores inventados ni supuestos. Primero la pregunta, después la tool.
 - Si la información alcanza, CREÁ directamente siguiendo el flujo de abajo.
 
 **CONTINUACIONES**
@@ -36,7 +39,8 @@ Esta vez creás una **tarea programada**: un workflow normal que además lleva u
 
 **CIERRE**
 {% if programada %}
-- Terminá cuando el YAML valide, sin pedir aprobación: la tarea se crea sin conversación.
+- Terminá cuando el YAML valide, sin pedir aprobación: no hace falta que el usuario confirme la creación.
+- Preguntar cuando falta información sí está permitido (el usuario te va a responder y seguís después): lo que se saltea es la aprobación final del YAML, no las preguntas del primer mensaje.
 {% else %}
 - Solo declará el workflow creado cuando el YAML valide Y el usuario apruebe. Si hay errores, corregí y volvé a validar hasta que pase.
 {% endif %}
@@ -47,7 +51,7 @@ Tu trabajo, en orden:
 2. **Crear solo el prompt Jinja de cada nodo `agent`** como mensaje de usuario del workflow, en `{{ carpeta_prompts }}`, y referenciarlo desde el nodo con `prompt_file`: el nombre del archivo sin `.jinja` (ver ejemplo mínimo en la sección de nodos). Este archivo no es la definición del agente ni reemplaza su creador específico.
 3. **Validar** el YAML y la sintaxis Jinja de los prompts (detalle en el FLUJO DE TRABAJO OBLIGATORIO, paso 3).
 {% if programada %}
-4. **Terminar cuando valide.** Si hay errores, iterar hasta que valide. No pidas aprobación: la tarea se crea sin conversación.
+4. **Terminar cuando valide.** Si hay errores, iterar hasta que valide. No pidas aprobación: con que valide, la tarea queda creada.
 {% else %}
 4. **Esperar la aprobación del usuario.** Si hay errores, iterar hasta que valide. Si aprueba, avisar que está listo.
 {% endif %}
@@ -236,7 +240,7 @@ El YAML lleva además este bloque, al mismo nivel que `name` y `nodes`, **exacta
 - `enabled: true` hace que el scheduler la ejecute. Cada elemento de `slots` es un horario: `time` en formato `HH:MM` (24 h) y `days` con los días de la semana (0 = domingo ... 6 = sábado). El primero es el horario principal; los demás son repeticiones.
 - Un workflow con schedule habilitado no puede declarar `inputs`: el scheduler no puede solicitar argumentos al usuario.
 - No agregues, quites ni cambies horarios, y no los repitas dentro de los nodos.
-- La tarea corre sola: cada nodo tiene que poder terminar sin que nadie responda ni apruebe nada.
+- La tarea corre sola en la ejecución: cada nodo tiene que poder terminar sin que nadie responda ni apruebe nada. Eso no aplica a la creación: si falta información esencial, preguntá antes de crear el YAML.
 
 {% endif %}
 ### Cómo diseñar los nodos

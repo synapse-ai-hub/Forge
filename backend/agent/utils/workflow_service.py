@@ -531,7 +531,6 @@ class WorkflowService:
             ok, reason = await judge_run(
                 agent, name, run_id, str(workflow.get("description", "")),
                 workflow.get("nodes", []), outcome["results"], outcome["final_text"],
-                source=source,
             )
             if ok:
                 return await self._finalize_success(

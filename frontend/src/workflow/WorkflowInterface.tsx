@@ -13,6 +13,7 @@ import { Send, Square, Download, Play, ShieldCheck, Paperclip } from "lucide-rea
 import { FileChip, FileWarningBanner, MessageRow } from "../components/chatBlocks";
 import { CreateModelSelector } from "../components/CreateModelSelector";
 import { ResourceCards } from "../components/ResourceCards";
+import { SchedulePicker, type ScheduleSlot } from "../components/SchedulePicker";
 import {
   EMPTY_SELECTION,
   selectionFromSetup,
@@ -109,6 +110,12 @@ export function WorkflowInterface() {
 
   /* Recursos que el usuario eligió en las tarjetas de permisos: son obligatorios para el creador */
   const [seleccion, setSeleccion] = useState<ResourceSelection>(EMPTY_SELECTION);
+
+  /* Programación opcional del workflow: apagada = ejecución manual */
+  const [scheduleEnabled, setScheduleEnabled] = useState(false);
+  const [scheduleTime, setScheduleTime] = useState("09:00");
+  const [scheduleDays, setScheduleDays] = useState<number[]>([0, 1, 2, 3, 4, 5, 6]);
+  const [scheduleSlots, setScheduleSlots] = useState<ScheduleSlot[]>([]);
 
   const [messages, setMessages] = useState<Message[]>([]);
   /* Conversation of the creator: the history sidebar reopens it later. */
@@ -417,6 +424,15 @@ export function WorkflowInterface() {
         for (const [k, v] of Object.entries(sel)) {
           formData.append(k, typeof v === "string" ? v : JSON.stringify(v ?? []));
         }
+        if (scheduleEnabled) {
+          formData.append(
+            "schedule",
+            JSON.stringify({
+              enabled: true,
+              slots: [{ time: scheduleTime, days: scheduleDays }, ...scheduleSlots],
+            }),
+          );
+        }
         archivos.forEach((f) => formData.append("files", f));
         const resp = await fetch(`${API}/create/workflow`, {
           method: "POST",
@@ -664,6 +680,10 @@ export function WorkflowInterface() {
       createProvider,
       createModelSelectionPending,
       seleccion,
+      scheduleEnabled,
+      scheduleTime,
+      scheduleDays,
+      scheduleSlots,
       imageInputSupported,
       videoInputSupported,
       textOutputStatus,
@@ -722,6 +742,26 @@ export function WorkflowInterface() {
         setSetupError("El modelo seleccionado no admite videos. Quitá los videos adjuntos.");
         return;
       }
+      if (scheduleEnabled) {
+        if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(scheduleTime)) {
+          setSetupError("Horario de programación inválido (formato HH:MM).");
+          return;
+        }
+        if (scheduleDays.length === 0) {
+          setSetupError("Seleccioná al menos un día para la programación.");
+          return;
+        }
+        for (const slot of scheduleSlots) {
+          if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(slot.time)) {
+            setSetupError("Horario adicional inválido (formato HH:MM).");
+            return;
+          }
+          if (slot.days.length === 0) {
+            setSetupError("Cada horario adicional necesita al menos un día.");
+            return;
+          }
+        }
+      }
       setSetupDone(true);
       enviar(desc, files);
     },
@@ -736,6 +776,10 @@ export function WorkflowInterface() {
       textOutputStatus,
       textOutputBlockMessage,
       createModelSelectionPending,
+      scheduleEnabled,
+      scheduleTime,
+      scheduleDays,
+      scheduleSlots,
     ],
   );
 
@@ -766,6 +810,10 @@ export function WorkflowInterface() {
     setFiles([]);
     setFileWarning(null);
     setSeleccion(EMPTY_SELECTION);
+    setScheduleEnabled(false);
+    setScheduleTime("09:00");
+    setScheduleDays([0, 1, 2, 3, 4, 5, 6]);
+    setScheduleSlots([]);
     setCreatedWorkflowName(null);
     setRunMsg(null);
     setRunLoading(false);
@@ -784,6 +832,22 @@ export function WorkflowInterface() {
     setNombre(typeof setup.name === "string" ? setup.name : "");
     setDescripcion(typeof setup.descripcion === "string" ? setup.descripcion : "");
     setSeleccion(selectionFromSetup(setup));
+    /* Schedule of the stored setup: off when there is none (manual run). */
+    const storedSchedule = setup.schedule as { enabled?: boolean; slots?: Array<{ time?: string; days?: number[] }> } | null;
+    const storedSlots = Array.isArray(storedSchedule?.slots) ? storedSchedule.slots : [];
+    setScheduleEnabled(Boolean(storedSchedule?.enabled) && storedSlots.length > 0);
+    setScheduleTime(storedSlots[0]?.time ?? "09:00");
+    setScheduleDays(
+      Array.isArray(storedSlots[0]?.days) && storedSlots[0].days.length > 0
+        ? storedSlots[0].days
+        : [0, 1, 2, 3, 4, 5, 6],
+    );
+    setScheduleSlots(
+      storedSlots.slice(1).map((s) => ({
+        time: typeof s.time === "string" ? s.time : "09:00",
+        days: Array.isArray(s.days) ? s.days : [0, 1, 2, 3, 4, 5, 6],
+      })),
+    );
     setFiles([]);
     const setupFiles = Array.isArray(setup.files) ? setup.files : [];
     let filesAttached = false;
@@ -913,6 +977,18 @@ export function WorkflowInterface() {
                 selection={seleccion}
                 onChange={setSeleccion}
                 idPrefix="workflow"
+              />
+
+              <SchedulePicker
+                idPrefix="workflow"
+                enabled={scheduleEnabled}
+                onEnabledChange={setScheduleEnabled}
+                time={scheduleTime}
+                onTimeChange={setScheduleTime}
+                days={scheduleDays}
+                onDaysChange={setScheduleDays}
+                slots={scheduleSlots}
+                onSlotsChange={setScheduleSlots}
               />
 
               <CreateModelSelector

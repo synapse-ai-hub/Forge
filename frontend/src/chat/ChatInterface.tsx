@@ -22,7 +22,6 @@ import {
   DollarSign,
   LogOut,
   BookOpen,
-  AlarmClock,
   Bell,
   CheckCircle2,
   XCircle,
@@ -135,7 +134,6 @@ interface ChatInterfaceProps {
   verboseMode: boolean;
   telegramEnabled: boolean;
   onTelegramToggle: (val: boolean) => void;
-  onShowScheduler?: () => void;
   /** Bell notifications (persisted): workflow runs and scheduled-task executions. */
   notifications?: AppNotification[];
   /** Called when the bell opens: the app marks every notification as read. */
@@ -182,7 +180,6 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       verboseMode,
       telegramEnabled,
       onTelegramToggle,
-      onShowScheduler,
       notifications = [],
       onOpenNotifications,
       onDeleteNotification,
@@ -1440,18 +1437,6 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
               />
             </span>
           </button>
-
-          {/* Scheduler — mismo formato que Docs/Métricas */}
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={onShowScheduler}
-            className="gap-1.5 sm:gap-2 text-sm h-9 sm:h-10"
-            title="Tareas programadas"
-          >
-            <AlarmClock size={16} />
-            <span className="hidden sm:inline">Agenda</span>
-          </Button>
 
           {/* Notificaciones de workflows y tareas programadas — campanita con badge */}
           <div className="relative">

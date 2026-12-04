@@ -14,7 +14,6 @@ import {
 } from "./components/ui/dialog";
 import { UsageTab } from "./components/UsageTab";
 import { BillingTab } from "./components/BillingTab";
-import { SchedulerModal } from "./components/SchedulerModal";
 import { SetupScreen } from "./components/SetupScreen";
 import { Sidebar } from "./components/Sidebar";
 import sessionService, {
@@ -144,7 +143,6 @@ function App() {
   const [showMetrics, setShowMetrics] = useState(false);
   const [showUsage, setShowUsage] = useState(false);
   const [showBilling, setShowBilling] = useState(false);
-  const [showScheduler, setShowScheduler] = useState(false);
   const [verboseMode, setVerboseMode] = useState<boolean>(
     () => localStorage.getItem("verboseMode") === "true"
   );
@@ -520,7 +518,6 @@ const handleTelegramToggle = useCallback((val: boolean) => {
           verboseMode={verboseMode}
           telegramEnabled={telegramEnabled}
           onTelegramToggle={handleTelegramToggle}
-          onShowScheduler={() => setShowScheduler(true)}
           notifications={notifications}
           onOpenNotifications={handleOpenNotifications}
           onDeleteNotification={handleDeleteNotification}
@@ -567,13 +564,7 @@ const handleTelegramToggle = useCallback((val: boolean) => {
         </DialogContent>
       </Dialog>
 
-      <SchedulerModal
-        open={showScheduler}
-        onClose={() => setShowScheduler(false)}
-      />
-
-      {/* Popup de activación de Telegram con contador regresivo */}
-      {telegramCountdown !== null && (
+      {/* Popup de activación de Telegram con contador regresivo */}      {telegramCountdown !== null && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40">
           <div className="rounded-2xl bg-white p-6 shadow-xl text-center">
             <div className="text-sm font-semibold text-app-text mb-2">
