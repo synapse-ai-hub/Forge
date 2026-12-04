@@ -198,8 +198,8 @@ async def save_provider_key(provider: str, data: dict[str, Any]) -> JSONResponse
 async def delete_provider_key(provider: str) -> JSONResponse:
     """Remove the stored API key for a provider and rebuild its client.
 
-    After deletion the client becomes unavailable and the providers cache
-    is refreshed so the provider disappears from the selectable list.
+    After deletion the client becomes unavailable and that provider is
+    removed from the selectable-provider cache.
     Decision-only providers are deleted from the same table.
 
     Args:
@@ -236,6 +236,10 @@ async def delete_provider_key(provider: str) -> JSONResponse:
                     if deleted
                     else f"No había API key guardada para {pid}."
                 )
+                if session_manager is not None:
+                    cache_result = await asyncio.to_thread(session_manager.clear_provider_models, pid)
+                    if cache_result.get("status") != "success":
+                        return JSONResponse(status_code=500, content=cache_result)
                 return JSONResponse(status_code=200, content={"status": "success", "message": message})
             except Exception as exc:
                 log_error(str(exc), source="backend/routes/config.py:delete_provider_key(decision)")
@@ -251,9 +255,10 @@ async def delete_provider_key(provider: str) -> JSONResponse:
     result = await asyncio.to_thread(provider_keys.delete_key, provider)
     if result.get("status") != "success":
         return JSONResponse(status_code=400, content=result)
-    # Refresh the providers cache FIRST so the removed provider disappears
-    # even if the client rebuild below fails.
-    await asyncio.to_thread(refresh_providers_cache)
+    if session_manager is not None:
+        cache_result = await asyncio.to_thread(session_manager.clear_provider_models, pid)
+        if cache_result.get("status") != "success":
+            return JSONResponse(status_code=500, content=cache_result)
     if agent is not None:
         rebuild = await asyncio.to_thread(agent.rebuild_provider_client, provider)
         if rebuild.get("status") != "success":

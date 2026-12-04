@@ -271,8 +271,24 @@ export function ConfigTab({ verboseMode, onVerboseModeChange }: ConfigTabProps) 
       setSavingKeyProvider(provider);
       await configService.deleteProviderKey(provider);
       await loadProviderKeys();
-      // Refresh providers so the removed provider disappears from the list.
-      await load();
+      const providersResponse = await configService.getProviders();
+      const availableProviders = providersResponse.providers || [];
+      setProviders(availableProviders);
+
+      if (selectedProvider === provider) {
+        const fallbackProvider = availableProviders.some(
+          (item) => item.provider === currentProvider,
+        )
+          ? currentProvider
+          : availableProviders[0]?.provider || "";
+        if (fallbackProvider) {
+          await load(fallbackProvider);
+        } else {
+          setSelectedProvider("");
+          setModels([]);
+          setPendingModel(null);
+        }
+      }
     } catch (err) {
       setKeysError(err instanceof Error ? err.message : "Error eliminando la API key.");
     } finally {
@@ -331,7 +347,9 @@ export function ConfigTab({ verboseMode, onVerboseModeChange }: ConfigTabProps) 
 
   const load = useCallback(async (prov?: string) => {
     try {
-      setLoading(true);
+      if (isFirstLoadRef.current) {
+        setLoading(true);
+      }
       const [provResp, m, cw, prm, dec] = await Promise.all([
         configService.getProviders(),
         configService.getModels(prov),
@@ -341,15 +359,14 @@ export function ConfigTab({ verboseMode, onVerboseModeChange }: ConfigTabProps) 
       ]);
       setProviders(provResp.providers || []);
       setModels(m.models || []);
-      // Set both currentModel and pendingModel to backend's current model.
-      // When model changes externally (Telegram, another tab), both stay in sync.
-      // User changes dropdown → pendingModel changes → Apply button enables.
-      // User clicks Apply → currentModel updated to pendingModel.
-      const model = m.model || null;
+      // Keep the backend model as the comparison baseline; if it's unavailable
+      // for an inactive provider, preselect that provider's first model.
+      const currentModel = m.model || null;
+      const model = currentModel || m.models[0] || null;
       // No default: when the backend reports no provider selected, keep the
       // dropdown empty so the user must choose one explicitly.
       const provider = m.provider || "";
-      setCurrentModel(model);
+      setCurrentModel(currentModel);
       setPendingModel(model);
       // Only set currentProvider on first load (initial mount).
       // On provider change or external model change, keep currentProvider as last applied.
@@ -362,8 +379,8 @@ export function ConfigTab({ verboseMode, onVerboseModeChange }: ConfigTabProps) 
       setSelectedProvider(effective);
       setMaxTurns(typeof cw.max_turns === "number" ? cw.max_turns : -1);
       // Fetch reasoning options for the current model so budget/effort UI shows.
-      if (model && effective) {
-        fetchReasoningOptions(model, effective);
+      if (currentModel && effective) {
+        fetchReasoningOptions(currentModel, effective);
       }
       // Advanced parameters: null = "default" (agent frontmatter value).
       if (prm && prm.status === "success") {
@@ -393,9 +410,9 @@ export function ConfigTab({ verboseMode, onVerboseModeChange }: ConfigTabProps) 
           )
         );
         // Voice panel: options for the current model (hidden when N/A).
-        if (model && effective) {
+        if (currentModel && effective) {
           try {
-            const v = await configService.getVoices(model, effective);
+            const v = await configService.getVoices(currentModel, effective);
             setVoiceOptions(v && v.status === "success" ? v : null);
           } catch {
             setVoiceOptions(null);

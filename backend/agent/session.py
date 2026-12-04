@@ -776,7 +776,7 @@ class SessionManager:
             conn.close()
 
     def get_providers(self) -> list[dict]:
-        """Return all cached providers with their model lists.
+        """Return cached providers that have selectable models.
 
         Returns:
             A list of dicts with ``provider``, ``label`` and ``models`` keys.
@@ -788,6 +788,8 @@ class SessionManager:
             result: list[dict] = []
             for row in rows:
                 models = json.loads(row["models"]) if row["models"] else []
+                if not models:
+                    continue
                 result.append(
                     {
                         "provider": row["provider"],
@@ -827,6 +829,40 @@ class SessionManager:
             log_error(str(e), source="backend/agent/session.py")
             logger.exception("Failed to save providers cache")
             return make_error_response(message="Failed to save providers cache.", usage=zero_usage())
+        finally:
+            conn.close()
+
+    def clear_provider_models(self, provider: str) -> dict:
+        """Clear a provider's cached models without deleting its provider row.
+
+        Provider rows are referenced by API-key, catalog, billing, and usage
+        tables, so the row must remain after its API key is removed.
+
+        Args:
+            provider: Provider id to remove from the selectable-model cache.
+
+        Returns:
+            A contract response dict indicating success or failure.
+        """
+        conn = self._get_connection()
+        try:
+            with self._lock:
+                conn.execute(
+                    load_query("providers/clear_models.sql"),
+                    (datetime.now().isoformat(), provider),
+                )
+                conn.commit()
+            return make_success_response(
+                message="Provider models cleared from cache.",
+                usage=zero_usage(),
+            )
+        except Exception as e:
+            log_error(str(e), source="backend/agent/session.py")
+            logger.exception("Failed to clear provider models from cache")
+            return make_error_response(
+                message="Failed to clear provider models from cache.",
+                usage=zero_usage(),
+            )
         finally:
             conn.close()
 
