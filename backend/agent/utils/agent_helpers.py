@@ -12,15 +12,64 @@ import os
 from typing import Any
 
 from backend.agent.utils.config_dir import get_skills_dir
-from backend.agent.permissions import list_agents
+from backend.agent.permissions import (
+    dict_to_ruleset,
+    evaluate,
+    filter_tools,
+    get_skill_permissions,
+    get_tool_permissions,
+    is_tool_allowed,
+    list_agents,
+)
 from backend.agent.utils.skill_loader import _parse_frontmatter as parse_skill_frontmatter
 from backend.agent.utils.mcp_helper import check_all_mcp_servers_health, is_internal_mcp_tool, is_mcp_tool
 from backend.instances import agent
 
 logger = logging.getLogger(__name__)
 
-_HIDDEN_FROM_UI = frozenset({"query_model_capabilities", "skill", "reference"})
+_HIDDEN_FROM_UI = frozenset({
+    "query_model_capabilities",
+    "save_user_memory",
+    "search_memory",
+    "skill",
+    "reference",
+})
 """Native helpers never listed in the UI dropdowns (not for the user)."""
+
+
+def _decode_agent_permissions(
+    result: dict[str, Any],
+    agent_name: str,
+    permission_type: str,
+) -> dict[str, Any]:
+    """Decode a permission resolver response for an agent.
+
+    Args:
+        result: Contract response returned by a permission resolver.
+        agent_name: Name of the agent whose permissions were resolved.
+        permission_type: Human-readable permission category.
+
+    Returns:
+        The decoded permission mapping.
+
+    Raises:
+        ValueError: If resolution fails or the response data is invalid.
+    """
+    if result.get("status") != "success":
+        raise ValueError(
+            result.get("message")
+            or f"Could not resolve {permission_type} for agent '{agent_name}'."
+        )
+    raw_data = result.get("data", "{}")
+    try:
+        permissions = json.loads(raw_data) if isinstance(raw_data, str) else raw_data
+    except (json.JSONDecodeError, TypeError) as exc:
+        raise ValueError(
+            f"Invalid {permission_type} for agent '{agent_name}'."
+        ) from exc
+    if not isinstance(permissions, dict):
+        raise ValueError(f"Invalid {permission_type} for agent '{agent_name}'.")
+    return permissions
 
 
 def get_skills_list() -> list[dict[str, str]]:
@@ -67,8 +116,8 @@ def get_tools_list(include_mcp: bool = False) -> list[dict[str, Any]]:
     Reads the already-built ``_tools_registry`` (native + external tools)
     **without** applying any permission filtering. MCP tools are excluded
     by default because they are managed separately via the MCP endpoint.
-    Internal helpers (``_HIDDEN_FROM_UI``) are never listed: they are not
-    for the user, the creator flows allow them via their own permissions.
+    Internal helpers and system-provided memory tools are never listed:
+    they are not selectable resources in the UI.
 
     Args:
         include_mcp: When ``True``, MCP tools are listed too (the router
@@ -101,13 +150,16 @@ def get_tools_list(include_mcp: bool = False) -> list[dict[str, Any]]:
 
 
 def get_agents_list() -> list[dict[str, Any]]:
-    """Return list of sub-agents, excluding AGENT.md and ROUTER.md.
+    """Return sub-agents with display metadata and their effective resources.
 
-    Reuses ``list_agents()`` from permissions, which already reads the
-    agents directory and parses frontmatter for name + description.
+    Reuses ``list_agents()`` from permissions, which reads the agents
+    directory and parses frontmatter for display and model metadata. Each
+    agent's effective YAML permissions are expanded to the resource names
+    available in the current runtime for display in the chat resources panel.
 
     Returns:
-        List of agent dicts with ``name`` and ``description`` keys.
+        List of agent dicts with ``name``, ``description`` and optional
+        ``color`` and ``resources`` keys.
     """
     agents_result = list_agents()
     if agents_result.get("status") != "success":
@@ -117,6 +169,77 @@ def get_agents_list() -> list[dict[str, Any]]:
     except (json.JSONDecodeError, TypeError) as e:
         logger.warning("Error parseando agentes: %s", e)
         return []
+
+    tool_registry = (
+        getattr(agent.tools, "_tools_registry", [])
+        if agent is not None and agent.tools is not None
+        else []
+    )
+    visible_tool_names = {
+        tool["name"] for tool in get_tools_list(include_mcp=True) if tool.get("name")
+    }
+    available_agent_names = {
+        item["name"] for item in data if isinstance(item.get("name"), str)
+    }
+    available_skill_names = {
+        item["name"] for item in get_skills_list() if isinstance(item.get("name"), str)
+    }
+    from backend.agent.utils.rag_helpers import list_collections
+
+    available_rag_names = set(list_collections())
+
+    for item in data:
+        agent_name = item.get("name")
+        if not isinstance(agent_name, str):
+            continue
+        tool_permissions = _decode_agent_permissions(
+            get_tool_permissions(agent_name),
+            agent_name,
+            "tool permissions",
+        )
+        skill_permissions = _decode_agent_permissions(
+            get_skill_permissions(agent_name),
+            agent_name,
+            "skill permissions",
+        )
+        allowed_tool_specs = filter_tools(tool_registry, tool_permissions)
+        allowed_tool_names = {
+            spec.get("function", {}).get("name")
+            for spec in allowed_tool_specs
+            if isinstance(spec.get("function"), dict)
+        }
+        item["resources"] = {
+            "agentes": sorted(
+                name
+                for name in available_agent_names
+                if is_tool_allowed(
+                    tool_permissions,
+                    "task",
+                    {"agent_name": name},
+                )
+            ),
+            "tools": sorted(
+                name
+                for name in allowed_tool_names
+                if isinstance(name, str)
+                and name in visible_tool_names
+                and name not in {"task", "rag", "skill", "reference"}
+            ),
+            "skills": sorted(
+                name
+                for name in available_skill_names
+                if evaluate(name, "*", dict_to_ruleset(skill_permissions)) == "allow"
+            ),
+            "rag": sorted(
+                name
+                for name in available_rag_names
+                if is_tool_allowed(
+                    tool_permissions,
+                    "rag",
+                    {"collection": name},
+                )
+            ),
+        }
     return data
 
 

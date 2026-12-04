@@ -1,4 +1,5 @@
 import { API_BASE_URL } from "../config/api";
+import type { SessionChatConfig } from "./sessionService";
 
 export interface StreamEvent {
   type: string;
@@ -9,6 +10,7 @@ export interface ChatParams {
   message: string;
   files?: File[];
   sessionId?: string | null;
+  chatConfig?: SessionChatConfig;
   /** When set, the backend delivers the final answer to this Telegram chat. */
   telegramChatId?: string | null;
 }
@@ -24,13 +26,14 @@ const chatService = {
   async *sendMessage(params: ChatParams): AsyncGenerator<StreamEvent> {
     const _t0 = performance.now();
     // console.log(`[DEBUG_TIEMPO_SSE] sendMessage started — t=${_t0}`);
-    const { message, files, sessionId, telegramChatId } = params;
+    const { message, files, sessionId, chatConfig, telegramChatId } = params;
     const controller = new AbortController();
     activeController = controller;
 
     const formData = new FormData();
     formData.append("message", message);
     if (sessionId) formData.append("session_id", sessionId);
+    if (chatConfig) formData.append("chat_config", JSON.stringify(chatConfig));
     if (telegramChatId) formData.append("telegram_chat_id", telegramChatId);
     if (files && files.length > 0) {
       files.forEach((f) => formData.append("files", f));

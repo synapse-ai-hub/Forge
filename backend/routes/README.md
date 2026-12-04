@@ -348,23 +348,17 @@ Lista los servidores MCP configurados con su estado (`connected`, `failed` o `di
 
 #### `GET /api/config/router`
 
-Permisos del agente principal: la selección guardada en la tabla `router_config` más los permisos efectivos que resultan de ella (con el conjunto base y el piso fijo de RAG ya aplicados).
+Lee la selección global del Router almacenada en `router_config`. No lee ni cambia la configuración guardada en una sesión; el chat usa `PUT /api/sessions/{session_id}/config`.
 
-**Respuesta:** `{status, selection, permissions}`.
+**Respuesta:** `{status, selection, source}`. `source` indica `db` si existe una selección guardada y `floor` si se aplican los permisos base.
 
 #### `PUT /api/config/router`
 
-Guarda la selección de permisos del agente principal (`agentes`, `tools`, `skills`, `rag`). Se aplica en el siguiente mensaje, sin reiniciar el backend.
+Guarda la selección global del Router (`agentes`, `tools`, `skills`, `rag`). No reemplaza los recursos configurados por sesión en el chat.
 
-**Body (JSON):** `{"selection": {"agentes": [...], "tools": [...], "skills": [...], "rag": [...]}}`.
+**Body (JSON):** `{"agentes": [...], "tools": [...], "skills": [...], "rag": [...]}`.
 
-**Respuesta:** `{status, message, selection, permissions}`.
-
-#### `GET /api/config/router/selection`
-
-Devuelve solo la selección guardada (vacía si todavía no se guardó nada).
-
-**Respuesta:** `{status, selection}`.
+**Respuesta:** `{status, message}`.
 
 #### `POST /api/config/workflows/validate`
 

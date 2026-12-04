@@ -7,6 +7,7 @@ import {
   type KeyboardEvent,
   type ChangeEvent,
   type FormEvent,
+  type ReactElement,
 } from "react";
 import { flushSync } from "react-dom";
 import { Send, Square, Download, ShieldCheck, Paperclip } from "lucide-react";
@@ -65,11 +66,16 @@ function generateId(): string {
   return `${Date.now()}-${Math.random().toString(36).substring(2, 11)}`;
 }
 
-export function AgentInterface() {
+/** Render the standalone agent creator interface.
+ *
+ * @returns The agent creator page.
+ */
+export function AgentInterface(): ReactElement {
   /* ---- state ---- */
   const [setupDone, setSetupDone] = useState(false);
   const [nombre, setNombre] = useState("");
   const [descripcion, setDescripcion] = useState("");
+  const [color, setColor] = useState<string | null>(null);
   /* Recursos que el usuario eligió en las tarjetas de permisos: son obligatorios para el creador */
   const [seleccion, setSeleccion] = useState<ResourceSelection>(EMPTY_SELECTION);
   const [nameError, setNameError] = useState<string | null>(null);
@@ -360,6 +366,7 @@ export function AgentInterface() {
         const formData = new FormData();
         formData.append("descripcion", texto);
         if (nombre) formData.append("name", nombre);
+        if (color) formData.append("color", color);
         formData.append("creator_id", creatorIdRef.current);
         if (createModel) formData.append("model", createModel);
         if (createProvider) formData.append("provider", createProvider);
@@ -591,6 +598,7 @@ export function AgentInterface() {
     [
       isStreaming,
       nombre,
+      color,
       createModel,
       createProvider,
       createModelSelectionPending,
@@ -692,6 +700,7 @@ export function AgentInterface() {
     setSetupDone(false);
     setNombre("");
     setDescripcion("");
+    setColor(null);
     setSeleccion(EMPTY_SELECTION);
     setInput("");
     setChatError(null);
@@ -711,6 +720,7 @@ export function AgentInterface() {
     creatorIdRef.current = c.creator_id;
     setNombre(typeof setup.name === "string" ? setup.name : "");
     setDescripcion(typeof setup.descripcion === "string" ? setup.descripcion : "");
+    setColor(typeof setup.color === "string" ? setup.color : null);
     setSeleccion(selectionFromSetup(setup));
     setFiles([]);
     const setupFiles = Array.isArray(setup.files) ? setup.files : [];
@@ -828,6 +838,38 @@ export function AgentInterface() {
                 />
                 <p className="text-xs text-app-text-secondary mt-1">
                   Describí el rol, qué debe hacer y qué NO debe hacer. El LLM va a inferir qué tools y skills necesita.
+                </p>
+              </div>
+
+              <div>
+                <label htmlFor="agent-color" className="block text-sm font-medium text-gray-700 mb-1">
+                  Color <span className="text-xs text-app-text-secondary">(opcional)</span>
+                </label>
+                <div className="flex items-center gap-3">
+                  <label className="flex items-center gap-1.5 text-xs text-app-text-secondary">
+                    <input
+                      type="checkbox"
+                      checked={color !== null}
+                      onChange={(e) => setColor(e.target.checked ? "#000000" : null)}
+                      aria-label="Asignar color al agente"
+                    />
+                    Asignar
+                  </label>
+                  <input
+                    id="agent-color"
+                    type="color"
+                    value={color ?? "#000000"}
+                    disabled={color === null}
+                    onChange={(e) => setColor(e.target.value)}
+                    aria-label="Elegir color del agente"
+                    className="h-9 w-12 cursor-pointer rounded border border-app-border bg-white p-1 disabled:cursor-not-allowed disabled:opacity-50"
+                  />
+                  <span className="text-sm text-app-text-secondary">
+                    {color ?? "Sin definir"}
+                  </span>
+                </div>
+                <p className="text-xs text-app-text-secondary mt-1">
+                  Activá el color para abrir la paleta y guardarlo como hexadecimal en el YAML.
                 </p>
               </div>
 

@@ -116,6 +116,7 @@ from backend.agent.loop.helpers import (
     _read_param_override,
     _resolve_tool_api_type,
     _router_tool_permissions,
+    selection_to_router_perms,
 )
 
 logger = logging.getLogger(__name__)
@@ -169,6 +170,7 @@ class AgentLoop:
         user_setup: dict | None = None,
         image_contents: list[tuple[str, str, bytes]] | None = None,
         video_contents: list[tuple[str, str, bytes]] | None = None,
+        session_config: dict[str, Any] | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Run the agent loop for a single user message.
 
@@ -209,6 +211,9 @@ class AgentLoop:
                 embedded in conversation-history text.
             video_contents: Optional video attachments sent to the model but
                 not embedded in conversation-history text.
+            session_config: Optional chat configuration for a root session.
+                When present, its model, parameters, and resources are used
+                instead of application-global chat selections.
 
         Yields:
             SSE events (raw ``"data: {...}\\n\\n"`` strings):
@@ -267,13 +272,51 @@ class AgentLoop:
             agent.tools._stream_cancel_event = stream_cancel_event
             agent.tools._temp_files = set()
 
-            # --- 0. Model (resuelto por el endpoint /api/config/models) ---
-            model = agent._resolved_model
+            # --- 0. Resolve the session model, then agent frontmatter overrides. ---
+            session_model = (
+                session_config.get("model", {})
+                if isinstance(session_config, dict)
+                else {}
+            )
+            model = (
+                session_model.get("model")
+                if isinstance(session_model, dict)
+                else None
+            ) or agent._resolved_model
+            session_parameters = (
+                session_model.get("parameters", {})
+                if isinstance(session_model, dict)
+                else {}
+            )
+            if not isinstance(session_parameters, dict):
+                session_parameters = {}
+            if session_config is None:
+                from backend.agent.llm.voices import read_stored_voice_settings
+
+                voice_settings = read_stored_voice_settings()
+            else:
+                voice_settings = {
+                    "voice": parameters.get("voice") if parameters else None,
+                    "speed": parameters.get("voice_speed") if parameters else None,
+                    "instructions": (
+                        parameters.get("voice_instructions") if parameters else None
+                    ),
+                    "audio_format": (
+                        parameters.get("voice_format") if parameters else None
+                    ),
+                }
+                for session_key, voice_key in (
+                    ("voice", "voice"),
+                    ("voice_speed", "speed"),
+                    ("voice_instructions", "instructions"),
+                    ("voice_format", "audio_format"),
+                ):
+                    if session_parameters.get(session_key) is not None:
+                        voice_settings[voice_key] = session_parameters[session_key]
 
             # --- 0a. Resolve model parameters (temperature, top_p, reasoning, model override) ---
-            # Precedence per parameter: explicit global override (persisted via
-            # /api/config/models/select, non-null) → agent frontmatter
-            # (`parameters`, via task tool or router) → hardcoded fallback.
+            # Session values override agent frontmatter when non-null. Legacy
+            # callers without a session config keep the persisted global values.
             temperature = 0.0
             top_p = 0.5
             reasoning = True  # Default: reasoning enabled (boolean or string level)
@@ -306,24 +349,48 @@ class AgentLoop:
                     model_from_frontmatter = True
                 max_tokens = parameters.get("max_tokens", max_tokens)
 
-            # Explicit global overrides win over frontmatter values; a "null"
-            # (default) override never masks the agent's own frontmatter.
-            override_temperature = _read_param_override("param_temperature")
+            # Explicit session overrides win over frontmatter. Legacy callers
+            # without a session config retain the existing global behavior.
+            override_temperature = (
+                session_parameters.get("temperature")
+                if session_config is not None
+                else _read_param_override("param_temperature")
+            )
             if override_temperature is not None:
                 temperature = override_temperature
-            override_top_p = _read_param_override("param_top_p")
+            override_top_p = (
+                session_parameters.get("top_p")
+                if session_config is not None
+                else _read_param_override("param_top_p")
+            )
             if override_top_p is not None:
                 top_p = override_top_p
-            override_reasoning = _read_param_override("param_reasoning")
+            override_reasoning = (
+                session_parameters.get("reasoning")
+                if session_config is not None
+                else _read_param_override("param_reasoning")
+            )
             if override_reasoning is not None:
                 reasoning = override_reasoning
-            override_budget = _read_param_override("param_budget_tokens")
+            override_budget = (
+                session_parameters.get("budget_tokens")
+                if session_config is not None
+                else _read_param_override("param_budget_tokens")
+            )
             if override_budget is not None:
                 budget_tokens = override_budget
-            override_response_format = _read_param_override("param_response_format")
+            override_response_format = (
+                session_parameters.get("response_format")
+                if session_config is not None
+                else _read_param_override("param_response_format")
+            )
             if override_response_format is not None:
                 response_format = override_response_format
-            override_output = _read_param_override("param_output")
+            override_output = (
+                session_parameters.get("output")
+                if session_config is not None
+                else _read_param_override("param_output")
+            )
             frontmatter_output = parameters.get("output") if parameters else None
             try:
                 from backend.agent.llm.outputs import resolve_output
@@ -336,7 +403,11 @@ class AgentLoop:
             # sets `parameters.provider`, use it for this loop only (passed
             # explicitly to llm_process / llm_streaming). Otherwise fall back
             # to the global agent.provider.
-            effective_provider = agent.provider
+            effective_provider = (
+                session_model.get("provider")
+                if isinstance(session_model, dict)
+                else None
+            ) or agent.provider
             if parameters and parameters.get("provider"):
                 effective_provider = parameters["provider"]
             if isinstance(effective_provider, str):
@@ -437,7 +508,21 @@ class AgentLoop:
 
             # Router permissions (router_config table) are read once: tools and
             # tasks are resolved below, skills are injected into the system prompt.
-            router_perms = _load_router_permissions() if agent_name is None else None
+            if agent_name is None:
+                if session_config is None:
+                    router_perms = _load_router_permissions()
+                else:
+                    resources = session_config.get("resources", {})
+                    has_resource_selection = isinstance(resources, dict) and any(
+                        resources.get(key) for key in ("agentes", "tools", "skills", "rag")
+                    )
+                    router_perms = (
+                        selection_to_router_perms(resources)
+                        if has_resource_selection
+                        else None
+                    )
+            else:
+                router_perms = None
             # Router's explicit skill selection ({} when nothing is selected).
             # Resolved here so both the prompt and the skill permission check
             # use the same per-turn value.
@@ -719,6 +804,7 @@ class AgentLoop:
                                 top_p=top_p,
                                 reasoning=False,
                                 provider=effective_provider,
+                                voice_settings=voice_settings,
                             )
                             raw_title = title_result.get("data", "") if isinstance(title_result, dict) else ""
                             title = (raw_title or "").strip().replace('"', "").replace("'", "")
@@ -931,20 +1017,18 @@ class AgentLoop:
                         try:
                             from backend.agent.llm.outputs import generate_speech
                             from backend.agent.llm.voices import (
-                                read_stored_voice_settings as _read_voice,
                                 translate_voice as _translate_voice,
                             )
                             from backend.agent.utils.contract import zero_usage as zero_usage_audio
                             import html as _html_a
 
                             speech_text = user_message if isinstance(user_message, str) else ""
-                            # Voice panel settings travel to the SDK: stored
-                            # voice/format are validated first so a stale
-                            # value fails with a friendly message, not a 400.
+                            # Voice settings are scoped to this session when
+                            # available; legacy callers retain persisted values.
                             # Untouched (Default) keeps each provider's own
                             # default: None voice = model default on Gemini,
                             # alloy/mp3 on OpenAI-compatible providers.
-                            _stored_voice = _read_voice()
+                            _stored_voice = voice_settings
                             _voice_arg: str | None = None
                             _format_arg = "mp3"
                             _has_voice_setting = any(
@@ -1085,6 +1169,7 @@ class AgentLoop:
                             provider=effective_provider,
                             response_format=response_format,
                             output=effective_output,
+                            voice_settings=voice_settings,
                         ):
                             if event["type"] == "chunk":
                                 collected_content += event.get("content", "")
@@ -1500,6 +1585,7 @@ class AgentLoop:
                             "task_config": btc_cfg,
                             "subagent_event_queue": btc_queue,
                             "file_contents": file_contents,
+                            "session_config": session_config,
                         }
                         token = _tool_call_ctx.set(snap)
                         started = _time.perf_counter()
@@ -1589,6 +1675,7 @@ class AgentLoop:
                                 # (only when both are LOCAL with different models).
                                 "parent_model": model,
                                 "parent_provider": effective_provider,
+                                "session_config": session_config,
                             }
 
                             # Get actual skill names for the log (uses cached permissions, no extra .md read)
@@ -1751,7 +1838,7 @@ class AgentLoop:
                     # Parent needs to reload its model from persisted config.
                     # Once per block (not per call): same outcome, one reload.
                     # An agent with its own frontmatter model keeps it.
-                    if not model_from_frontmatter and any(btc.get("name") == "task" for _, btc, _c, _q in pending):
+                    if session_config is None and not model_from_frontmatter and any(btc.get("name") == "task" for _, btc, _c, _q in pending):
                         try:
                             # Read resolved model from agent singleton (persisted in SQLite via config endpoint)
                             nuevo_modelo = agent._resolved_model

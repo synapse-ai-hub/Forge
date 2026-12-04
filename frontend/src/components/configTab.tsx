@@ -7,10 +7,14 @@ import configService from "../services/configService";
 import type { ProviderKeyStatus, AdvancedParams, DecisionProvider, VoicesResponse, ModelSearchResult } from "../services/configService";
 import contextFilesService, { type ContextFile } from "../services/contextFilesService";
 import userMemoryService, { type UserPreference } from "../services/userMemoryService";
+import type { SessionChatConfig } from "../services/sessionService";
 
 interface ConfigTabProps {
   verboseMode: boolean;
   onVerboseModeChange: (val: boolean) => void;
+  sessionModel: SessionChatConfig["model"];
+  onSessionModelChange: (model: SessionChatConfig["model"]) => void;
+  configSaveError: string | null;
 }
 
 const DEFAULT_PARAMS: AdvancedParams = {
@@ -62,7 +66,13 @@ function buildOutputOptions(
   return opts;
 }
 
-export function ConfigTab({ verboseMode, onVerboseModeChange }: ConfigTabProps) {
+export function ConfigTab({
+  verboseMode,
+  onVerboseModeChange,
+  sessionModel,
+  onSessionModelChange,
+  configSaveError,
+}: ConfigTabProps) {
   const [providers, setProviders] = useState<Array<{ provider: string; label: string }>>([]);
   const [models, setModels] = useState<string[]>([]);
   const [currentModel, setCurrentModel] = useState<string | null>(null);
@@ -345,81 +355,24 @@ export function ConfigTab({ verboseMode, onVerboseModeChange }: ConfigTabProps) 
     }
   };
 
-  const load = useCallback(async (prov?: string) => {
+  const load = useCallback(async (prov?: string): Promise<string[]> => {
     try {
       if (isFirstLoadRef.current) {
         setLoading(true);
       }
-      const [provResp, m, cw, prm, dec] = await Promise.all([
+      const effectiveProvider = prov || sessionModel.provider;
+      const [provResp, m, cw, dec] = await Promise.all([
         configService.getProviders(),
-        configService.getModels(prov),
+        configService.getModels(effectiveProvider),
         configService.getContextWindow(),
-        configService.getParameters().catch(() => null),
         configService.getDecisionModels().catch(() => null),
       ]);
       setProviders(provResp.providers || []);
       setModels(m.models || []);
-      // Keep the backend model as the comparison baseline; if it's unavailable
-      // for an inactive provider, preselect that provider's first model.
-      const currentModel = m.model || null;
-      const model = currentModel || m.models[0] || null;
-      // No default: when the backend reports no provider selected, keep the
-      // dropdown empty so the user must choose one explicitly.
-      const provider = m.provider || "";
-      setCurrentModel(currentModel);
-      setPendingModel(model);
-      // Only set currentProvider on first load (initial mount).
-      // On provider change or external model change, keep currentProvider as last applied.
-      // This allows the Apply button to enable when user switches provider in UI.
-      if (isFirstLoadRef.current) {
-        setCurrentProvider(provider);
-        isFirstLoadRef.current = false;
-      }
-      const effective = prov || provider;
-      setSelectedProvider(effective);
       setMaxTurns(typeof cw.max_turns === "number" ? cw.max_turns : -1);
-      // Fetch reasoning options for the current model so budget/effort UI shows.
-      if (currentModel && effective) {
-        fetchReasoningOptions(currentModel, effective);
-      }
-      // Advanced parameters: null = "default" (agent frontmatter value).
-      if (prm && prm.status === "success") {
-        const p: AdvancedParams = {
-          temperature: prm.temperature,
-          top_p: prm.top_p,
-          reasoning: prm.reasoning,
-          budget_tokens: prm.budget_tokens,
-          response_format: prm.response_format,
-          output: prm.output ?? null,
-          voice: prm.voice ?? null,
-          voice_speed: prm.voice_speed ?? null,
-          voice_instructions: prm.voice_instructions ?? null,
-          voice_format: prm.voice_format ?? null,
-        };
-        setPendingParams(p);
-        setSavedParams(p);
-        setReasoningSupported(prm.reasoning_supported);
-        setResponseFormatSupported(prm.response_format_supported);
-        setOutputModalities(prm.output_modalities ?? null);
-        setModelType(prm.model_type ?? null);
-        setOutputOptions(
-          buildOutputOptions(
-            prm.output_modalities ?? null,
-            prm.response_format_supported,
-            prm.model_type ?? null
-          )
-        );
-        // Voice panel: options for the current model (hidden when N/A).
-        if (currentModel && effective) {
-          try {
-            const v = await configService.getVoices(currentModel, effective);
-            setVoiceOptions(v && v.status === "success" ? v : null);
-          } catch {
-            setVoiceOptions(null);
-          }
-        } else {
-          setVoiceOptions(null);
-        }
+      setSelectedProvider(effectiveProvider);
+      if (sessionModel.model && effectiveProvider) {
+        fetchReasoningOptions(sessionModel.model, effectiveProvider);
       }
       // Decision section: providers come from the decision_catalog table.
       if (dec && dec.status === "success") {
@@ -433,12 +386,24 @@ export function ConfigTab({ verboseMode, onVerboseModeChange }: ConfigTabProps) 
           fetchDecisionInfo(dec.model, dec.provider);
         }
       }
+      return m.models || [];
     } catch (err) {
       console.error("Error cargando configuración:", err);
+      return [];
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [fetchDecisionInfo, sessionModel.model, sessionModel.provider]);
+
+  useEffect(() => {
+    const params = { ...DEFAULT_PARAMS, ...sessionModel.parameters };
+    setCurrentModel(sessionModel.model || null);
+    setPendingModel(sessionModel.model || null);
+    setCurrentProvider(sessionModel.provider);
+    setSelectedProvider(sessionModel.provider);
+    setPendingParams(params);
+    setSavedParams(params);
+  }, [sessionModel]);
 
   useEffect(() => {
     load();
@@ -482,7 +447,11 @@ export function ConfigTab({ verboseMode, onVerboseModeChange }: ConfigTabProps) 
 
   const handleProviderChange = (value: string) => {
     setSelectedProvider(value);
-    load(value);
+    void load(value).then((availableModels) => {
+      const nextModel = availableModels[0] || null;
+      setPendingModel(nextModel);
+      if (nextModel) fetchReasoningOptions(nextModel, value);
+    });
   };
 
   const handleModelChange = (value: string) => {
@@ -703,12 +672,16 @@ export function ConfigTab({ verboseMode, onVerboseModeChange }: ConfigTabProps) 
     try {
       setSavingModel(true);
       setApplyMessage(null);
-      await configService.selectModel(pendingModel, selectedProvider, pendingParams);
+      onSessionModelChange({
+        provider: selectedProvider,
+        model: pendingModel,
+        parameters: pendingParams,
+      });
       setCurrentModel(pendingModel);
       setCurrentProvider(selectedProvider);
       setSavedParams(pendingParams);
       window.dispatchEvent(new Event("model-changed"));
-      setApplyMessage({ type: "success", text: "Configuración aplicada correctamente." });
+      setApplyMessage({ type: "success", text: "Configuración de esta sesión aplicada." });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Error al aplicar la configuración.";
       console.error("Error aplicando configuración:", err);
@@ -722,7 +695,11 @@ export function ConfigTab({ verboseMode, onVerboseModeChange }: ConfigTabProps) 
     try {
       setSavingModel(true);
       setApplyMessage(null);
-      await configService.selectModel(model, selectedProvider, savedParams);
+      onSessionModelChange({
+        provider: selectedProvider,
+        model,
+        parameters: savedParams,
+      });
       setCurrentModel(model);
       setPendingModel(model);
       window.dispatchEvent(new Event("model-changed"));
@@ -917,7 +894,7 @@ export function ConfigTab({ verboseMode, onVerboseModeChange }: ConfigTabProps) 
 
       <div>
         <div className="text-xs font-medium text-app-text-secondary">
-          Modelo
+          Modelo de esta sesión
         </div>
         <select
           value={pendingModel || ""}
@@ -1368,6 +1345,11 @@ export function ConfigTab({ verboseMode, onVerboseModeChange }: ConfigTabProps) 
           "Aplicar"
         )}
       </Button>
+      {configSaveError && (
+        <p className="text-xs text-red-500" role="alert">
+          No se pudo guardar la configuración de esta sesión: {configSaveError}
+        </p>
+      )}
       {applyMessage && (
         <div
           className={`text-xs rounded-lg px-3 py-2 border ${

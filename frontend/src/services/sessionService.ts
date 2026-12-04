@@ -9,6 +9,57 @@ export interface ChatSession {
   message_count: number;
 }
 
+export interface SessionResources {
+  agentes: string[];
+  tools: string[];
+  skills: string[];
+  rag: string[];
+}
+
+export interface SessionChatConfig {
+  version: 1;
+  target: { type: "router" | "agent"; name: string | null };
+  model: {
+    provider: string;
+    model: string;
+    parameters: {
+      temperature: number | null;
+      top_p: number | null;
+      reasoning: string | null;
+      budget_tokens: number | null;
+      response_format: string | null;
+      output: string | null;
+      voice: string | null;
+      voice_speed: number | null;
+      voice_instructions: string | null;
+      voice_format: string | null;
+    };
+  };
+  resources: SessionResources;
+}
+
+export const DEFAULT_SESSION_CHAT_CONFIG: SessionChatConfig = {
+  version: 1,
+  target: { type: "router", name: null },
+  model: {
+    provider: "google",
+    model: "gemini-3.5-flash-lite",
+    parameters: {
+      temperature: null,
+      top_p: null,
+      reasoning: null,
+      budget_tokens: null,
+      response_format: null,
+      output: null,
+      voice: null,
+      voice_speed: null,
+      voice_instructions: null,
+      voice_format: null,
+    },
+  },
+  resources: { agentes: [], tools: [], skills: [], rag: [] },
+};
+
 export interface TextBlock {
   type: "text";
   content: string;
@@ -77,6 +128,7 @@ export interface SessionMessages {
   session_id: string;
   messages: SessionMessage[];
   context?: SessionContext;
+  chat_config: SessionChatConfig;
 }
 
 export interface SessionListResponse {
@@ -121,6 +173,27 @@ export const sessionService = {
       throw new Error(result.message || "Error al obtener la sesión");
     }
     return result.data;
+  },
+
+  /** Persist the chat configuration owned by a session. */
+  async saveSessionConfig(
+    sessionId: string,
+    chatConfig: SessionChatConfig,
+  ): Promise<void> {
+    const response = await fetch(
+      `${API_BASE_URL}/api/sessions/${encodeURIComponent(sessionId)}/config`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(chatConfig),
+      },
+    );
+    const result = await response.json().catch(() => null);
+    if (!response.ok || (result && result.status === "error")) {
+      throw new Error(
+        (result && result.message) || `HTTP ${response.status}: ${response.statusText}`,
+      );
+    }
   },
 
   /** Delete a session and all its messages. */

@@ -40,6 +40,15 @@ export interface ToolInfo {
 export interface AgentInfo {
   name: string;
   description: string;
+  color?: string | null;
+  model?: string | null;
+  provider?: string | null;
+  resources: {
+    agentes: string[];
+    tools: string[];
+    skills: string[];
+    rag: string[];
+  };
 }
 
 export interface McpServerStatus {
@@ -639,6 +648,7 @@ export const configService = {
   async getAgents(): Promise<AgentInfo[]> {
     const response = await fetch(`${API_BASE_URL}/api/config/agents`, {
       method: "GET",
+      cache: "no-store",
     });
     if (!response.ok) {
       throw new Error(`HTTP ${response.status}: ${response.statusText}`);

@@ -31,6 +31,7 @@ El archivo resultante debe ser: frontmatter YAML delimitado por `---` + cuerpo m
 ---
 name: analizador-ventas
 description: Analiza datos de ventas y genera reportes con gráficos.
+color: "#2F80ED"
 parameters:
   temperature: 0.0
   top_p: 0.5
@@ -96,8 +97,9 @@ Usá los nombres exactos de la lista de tools de los recursos del sistema. Las t
 
 1. `name`: con guiones medios (kebab-case, como `code-reviewer`, `buscador-ofertas`). DEBE coincidir con el nombre del archivo (sin `.md`): el sistema resuelve al agente por nombre de archivo y un `name` distinto hace que `task` falle o abra otro agente.
 2. `description`: una línea clara con qué hace el agente y cuándo delegarle tareas. La usan los demás agentes para decidir si delegarle.
-3. `temperature`, `top_p`, `model`, `provider`, `max_tokens`, `seed`: van DENTRO del bloque `parameters:` (hermano de `permissions`, al mismo nivel). PROHIBIDO ponerlos como claves sueltas de primer nivel: el sistema solo lee el bloque `parameters` y las claves sueltas se ignoran. Definí `temperature` y `top_p` según el rol del agente (0.0/0.5 para tareas deterministas, 0.3-0.7/0.8-0.9 para creativas). `model`, `provider`, `max_tokens` y `seed` son opcionales y normalmente se omiten (el agente usa los valores globales): solo incluilos si el agente necesita un modelo específico para su tarea. No escribas `reasoning` ni `response_format`: el agente usa los valores del modelo actual de cada turno.
-4. `permissions`: tres sub-bloques en plural: `tools` (incluye los grupos `rag` y los servidores MCP), `skills` y `tasks`. Incluí SOLO lo que el agente necesita (mínimo privilegio). Las tools seleccionadas van en `tools`; sumá las nativas que su rol exija. Las skills van en `skills` y la delegación en `tasks`.
+3. `color`: opcional. Si el usuario eligió un color, escribilo inmediatamente debajo de `description` como hexadecimal `"#RRGGBB"` y entre comillas para que `#` no se interprete como comentario YAML. Si no indicó un color, omití el campo.
+4. `temperature`, `top_p`, `model`, `provider`, `max_tokens`, `seed`: van DENTRO del bloque `parameters:` (hermano de `permissions`, al mismo nivel). PROHIBIDO ponerlos como claves sueltas de primer nivel: el sistema solo lee el bloque `parameters` y las claves sueltas se ignoran. Definí `temperature` y `top_p` según el rol del agente (0.0/0.5 para tareas deterministas, 0.3-0.7/0.8-0.9 para creativas). `model`, `provider`, `max_tokens` y `seed` son opcionales y normalmente se omiten (el agente usa los valores globales): solo incluilos si el agente necesita un modelo específico para su tarea. No escribas `reasoning` ni `response_format`: el agente usa los valores del modelo actual de cada turno.
+5. `permissions`: tres sub-bloques en plural: `tools` (incluye los grupos `rag` y los servidores MCP), `skills` y `tasks`. Incluí SOLO lo que el agente necesita (mínimo privilegio). Las tools seleccionadas van en `tools`; sumá las nativas que su rol exija. Las skills van en `skills` y la delegación en `tasks`.
 
 ## CÓMO GENERAR EL CUERPO DEL SYSTEM PROMPT
 

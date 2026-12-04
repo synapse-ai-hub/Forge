@@ -185,10 +185,10 @@ def _router_tool_permissions(router_perms: dict[str, Any] | None) -> dict[str, A
     table) they are used exclusively: ``tools`` become flat permissions,
     ``tasks`` the nested ``task`` permission and ``rag`` the nested
     ``rag`` permission. Without permissions the guaranteed floor tools
-    are used. In both cases the internal RAG collections
-    (``_ROUTER_RAG_FLOOR``) are always readable, whatever the stored
-    selection says. Non-dict values are tolerated: only dict values are
-    applied.
+    are used. Memory tools are always added in either case. The internal RAG
+    collections (``_ROUTER_RAG_FLOOR``) are always readable, whatever the
+    stored selection says. Non-dict values are tolerated: only dict values
+    are applied.
 
     Args:
         router_perms: Result of :func:`_load_router_permissions`.
@@ -199,8 +199,6 @@ def _router_tool_permissions(router_perms: dict[str, Any] | None) -> dict[str, A
     if not router_perms:
         tool_permissions: dict[str, Any] = {
             "task": "allow",
-            "search_memory": "allow",
-            "save_user_memory": "allow",
             "read": "allow",
             "websearch": "allow",
             "webfetch": "allow",
@@ -230,8 +228,8 @@ def _router_tool_permissions(router_perms: dict[str, Any] | None) -> dict[str, A
     # Reference files belong to skills: whenever skill is available,
     # reference is too. Hidden from the UI, never toggled by selection.
     tool_permissions["reference"] = "allow"
-    # User memory saver is floor too: preferences must work even with a
-    # stored router selection that does not list the tool.
+    # Memory tools are always available, regardless of the stored selection.
+    tool_permissions["search_memory"] = "allow"
     tool_permissions["save_user_memory"] = "allow"
     return tool_permissions
 

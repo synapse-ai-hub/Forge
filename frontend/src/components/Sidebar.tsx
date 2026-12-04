@@ -10,11 +10,15 @@ import ConfigTab from "./configTab";
 import AgentInfoTab from "./agentInfoTab";
 import CreateTab from "./createTab";
 import RouterTab from "./RouterTab";
+import type { SessionChatConfig } from "../services/sessionService";
 
-type SidebarTab = "sessions" | "config" | "router" | "agent" | "create";
+type SidebarTab = "sessions" | "config" | "resources" | "agent" | "create";
 
 interface SidebarProps {
   activeSessionId: string | null;
+  chatConfig: SessionChatConfig;
+  onChatConfigChange: (config: SessionChatConfig) => void;
+  configSaveError: string | null;
   onSelectSession: (id: string) => void;
   onNewChat: () => void;
   refreshTrigger: number;
@@ -47,6 +51,9 @@ function tabClass(active: boolean): string {
 
 export function Sidebar({
   activeSessionId,
+  chatConfig,
+  onChatConfigChange,
+  configSaveError,
   onSelectSession,
   onNewChat,
   refreshTrigger,
@@ -154,7 +161,7 @@ export function Sidebar({
   const menuItems: Array<{ key: SidebarTab; label: string; icon: React.ReactNode; devOnly?: boolean }> = [
     { key: "sessions", label: "Conversaciones", icon: <History size={14} /> },
     { key: "config", label: "Configuración", icon: <Settings size={14} /> },
-    { key: "router", label: "Router", icon: <SlidersHorizontal size={14} /> },
+    { key: "resources", label: "Recursos", icon: <SlidersHorizontal size={14} /> },
     ...(isDevOnly ? [{ key: "agent" as SidebarTab, label: "Agente", icon: <Brain size={14} /> }] : []),
     ...(isDevOnly ? [{ key: "create" as SidebarTab, label: "Crear", icon: <Wrench size={14} /> }] : []),
   ];
@@ -223,15 +230,30 @@ export function Sidebar({
           className="flex-1 flex flex-col min-h-0 overflow-y-auto"
           style={{ display: tab === "config" ? "flex" : "none" }}
         >
-          <ConfigTab verboseMode={verboseMode} onVerboseModeChange={onVerboseModeChange} />
+          <ConfigTab
+            verboseMode={verboseMode}
+            onVerboseModeChange={onVerboseModeChange}
+            sessionModel={chatConfig.model}
+            onSessionModelChange={(model) =>
+              onChatConfigChange({ ...chatConfig, model })
+            }
+            configSaveError={configSaveError}
+          />
         </div>
 
-        {/* Router tab */}
+        {/* Session resources tab */}
         <div
           className="flex-1 flex flex-col min-h-0 overflow-y-auto"
-          style={{ display: tab === "router" ? "flex" : "none" }}
+          style={{ display: tab === "resources" ? "flex" : "none" }}
         >
-          <RouterTab />
+          <RouterTab
+            target={chatConfig.target}
+            resources={chatConfig.resources}
+            configSaveError={configSaveError}
+            onResourcesChange={(resources) =>
+              onChatConfigChange({ ...chatConfig, resources })
+            }
+          />
         </div>
 
         {/* Agent info tab (dev only) */}

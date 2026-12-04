@@ -52,6 +52,9 @@ _GROUP_ARG = {"task": "agent_name", "rag": "collection"}
 ``rag: {docs: allow}`` constrains ``rag(collection=...)``.
 """
 
+ALWAYS_AVAILABLE_TOOLS = frozenset({"search_memory", "save_user_memory"})
+"""Memory tools granted to every agent and intentionally hidden from resource pickers."""
+
 # ---------------------------------------------------------------------------
 # Ensure the project root is in sys.path so absolute imports (backend.*)
 # resolve correctly regardless of how the file is invoked.
@@ -327,15 +330,17 @@ def get_agent_parameters(agent_name: str | None) -> dict[str, Any]:
 
 
 def list_agents() -> dict:
-    """List all available agents with their ``name`` and ``description``.
+    """List available agents with display metadata from YAML frontmatter.
 
     Scans the ``agents/`` folder (dev/prod), parses frontmatter of each
-    ``.md`` file, and returns ``name`` + ``description`` for each agent.
+    ``.md`` file and returns its file-based name, description, color and
+    optional model/provider overrides.
     Reuses existing ``_locate_agents_dir`` and ``_parse_frontmatter``.
 
     Returns:
         Contract response. On success, ``data`` is a JSON list of
-        ``{"name": str, "description": str}``.
+        ``{"name": str, "description": str, "color": str | None,
+        "model": str | None, "provider": str | None}`` objects.
     """
     agents_dir = _locate_agents_dir()
     if not agents_dir:
@@ -344,7 +349,7 @@ def list_agents() -> dict:
             data=json.dumps([]),
         )
 
-    result: list[dict[str, str]] = []
+    result: list[dict[str, Any]] = []
     for entry in sorted(os.listdir(agents_dir)):
         if not entry.endswith(".md") or entry.upper() in ("AGENT.MD", "ROUTER.MD"):
             continue
@@ -363,7 +368,17 @@ def list_agents() -> dict:
         # frontmatter would make ``task`` fail or open another agent).
         name = entry[:-3]
         description = fm.get("description", "")
-        result.append({"name": name, "description": description})
+        color = fm.get("color")
+        parameters = fm.get("parameters", {})
+        if not isinstance(parameters, dict):
+            parameters = {}
+        result.append({
+            "name": name,
+            "description": description,
+            "color": color if isinstance(color, str) else None,
+            "model": parameters.get("model") if isinstance(parameters.get("model"), str) else None,
+            "provider": parameters.get("provider") if isinstance(parameters.get("provider"), str) else None,
+        })
 
     return make_success_response(
         message=f"{len(result)} agente(s) encontrado(s).",
@@ -459,13 +474,13 @@ def is_tool_allowed(
     tool_name: str,
     tool_args: dict[str, Any] | None = None,
 ) -> bool:
-    """Return whether a tool call is explicitly allowed (deny by default).
+    """Return whether a tool call is allowed (deny by default).
 
     Runtime enforcement counterpart of :func:`filter_tools`: while
     ``filter_tools`` decides which tools are *shown* to the LLM, this
     function validates each *execution* attempt against the same
     permission semantics, so a tool that was filtered out cannot be
-    invoked anyway.
+    invoked anyway. System memory tools are always allowed.
 
     Supported formats (mirroring ``filter_tools``):
 
@@ -481,15 +496,20 @@ def is_tool_allowed(
 
     Args:
         tool_perms: Effective tool permission dict of the running agent.
-            ``None``/empty → not allowed (deny by default).
+            ``None``/empty → not allowed except for system memory tools.
         tool_name: Name of the tool being invoked.
         tool_args: Arguments of the call (used to resolve the sub-key of
             grouped tools such as ``task``).
 
     Returns:
-        ``True`` only when the call resolves to an explicit ``"allow"``.
+        ``True`` when the tool is a system memory tool or resolves to an
+        explicit ``"allow"``.
     """
-    if not tool_perms or not tool_name:
+    if not tool_name:
+        return False
+    if tool_name in ALWAYS_AVAILABLE_TOOLS:
+        return True
+    if not tool_perms:
         return False
 
     # Reference belongs to skill: whenever skill is allowed, reference is
@@ -561,8 +581,9 @@ def filter_tools(
 ) -> list[dict[str, Any]]:
     """Filter a tool registry by an agent's tool permissions.
 
-    Works as an allow-list (no deny): only tools that resolve to
-    ``"allow"`` are returned.
+    For regular tools, works as an allow-list (no deny): only tools that
+    resolve to ``"allow"`` are returned. System memory tools are always
+    included.
 
     Supports two formats:
 
@@ -577,8 +598,9 @@ def filter_tools(
       are kept; for a single tool (like ``task``) the first ``string``
       parameter is constrained to an ``enum`` of the allowed sub-keys.
 
-    When *tool_perms* is ``None``, empty, or contains no entries that
-    resolve to ``"allow"``, no tools are returned (deny by default).
+    ``search_memory`` and ``save_user_memory`` are always included, regardless
+    of *tool_perms*. Other tools are denied by default when *tool_perms* is
+    ``None``, empty, or contains no entries that resolve to ``"allow"``.
 
     Args:
         tools: List of tool schemas in API format.
@@ -587,8 +609,7 @@ def filter_tools(
     Returns:
         Filtered list of tool schemas.
     """
-    if not tool_perms:
-        return []
+    tool_perms = tool_perms or {}
 
     # Separate flat (string values) from nested (dict values)
     flat_perms: dict[str, Any] = {}
@@ -605,6 +626,9 @@ def filter_tools(
     for tool in tools:
         name = tool.get("function", {}).get("name", "")
         if not name:
+            continue
+        if name in ALWAYS_AVAILABLE_TOOLS:
+            filtered.append(tool)
             continue
 
         # --- Internal tools (context7docs_*): explicit nested grant only ---

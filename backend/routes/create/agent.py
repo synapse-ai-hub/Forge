@@ -11,6 +11,7 @@ emits none.
 from __future__ import annotations
 
 import logging
+import re
 import uuid
 
 from typing import Optional
@@ -45,6 +46,7 @@ creator_sessions = CreatorSessionManager(kind="agent")
 async def post_create_agent_stream(
     descripcion: str = Form(...),
     name: str | None = Form(None),
+    color: str | None = Form(None),
     creator_id: str | None = Form(None),
     agentes: str | None = Form(None),
     tools: str | None = Form(None),
@@ -64,6 +66,7 @@ async def post_create_agent_stream(
     Args:
         descripcion: What the agent does (or follow-up message).
         name: Agent name suggested by the user.
+        color: Optional hexadecimal display color for the agent.
         creator_id: Creator conversation id.
         agentes: JSON string with sub-agents list.
         tools: JSON string with tools list.
@@ -84,6 +87,9 @@ async def post_create_agent_stream(
     descripcion = (descripcion or "").strip()
     if not descripcion:
         return error_response("La descripción es obligatoria.")
+    color_value = (color or "").strip() or None
+    if color_value and re.fullmatch(r"#[0-9A-Fa-f]{6}", color_value) is None:
+        return error_response("El color debe ser hexadecimal, por ejemplo #2F80ED.")
     cid = creator_id if creator_id and is_valid_id(creator_id) else str(uuid.uuid4())
     nombre = (name or "").strip() or None
     agentes_list = parse_creator_list(agentes)
@@ -115,6 +121,7 @@ async def post_create_agent_stream(
         user_setup: dict | None = {
             "name": nombre,
             "descripcion": descripcion,
+            "color": color_value,
             "agentes": agentes_list,
             "tools": tools_list,
             "skills": skills_list,
@@ -136,6 +143,7 @@ async def post_create_agent_stream(
                 "create_agent_user",
                 name=nombre,
                 descripcion=descripcion,
+                color=color_value,
                 agentes=agentes_list,
                 tools=tools_list,
                 tool_args=tool_args_dict,

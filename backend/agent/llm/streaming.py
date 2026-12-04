@@ -42,6 +42,7 @@ class StreamingMixin:
                              reasoning: bool = True,
                              budget_tokens: int | None = None,
                              output: str | None = None,
+                             voice_settings: dict[str, Any] | None = None,
                              **kwargs: Any) -> AsyncGenerator[dict[str, Any], None]:
         """Async generator that streams LLM response chunks.
 
@@ -84,6 +85,8 @@ class StreamingMixin:
                         ``None`` means the provider default.
             output: Requested output modality or format hint, when supported by
                 the selected provider.
+            voice_settings: Optional per-session voice settings for
+                OpenAI-compatible audio output.
             **kwargs: Forwarded to the provider client.
 
         Yields:
@@ -348,7 +351,7 @@ class StreamingMixin:
                 )
 
                 oa_kwargs.update(
-                    _oa_audio_kwargs_s(effective_provider, model)
+                    _oa_audio_kwargs_s(effective_provider, model, voice_settings)
                 )
             except (ImportError, AttributeError):
                 pass

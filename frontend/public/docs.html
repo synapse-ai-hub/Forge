@@ -275,20 +275,16 @@ synapseForge init d:/proyectos/nuevo    # también acepta rutas absolutas</code>
             </tbody>
           </table>
           <p>Todo esto se lee en tiempo de ejecución, así que podés agregar, modificar o quitar archivos sin reinstalar nada. Las skills y los agentes se leen cada vez que se usan; las tools externas y los servidores MCP se vuelven a leer al pulsar <strong>Actualizar</strong> en el panel de agentes o al reiniciar el backend.</p>
-          <h3>Permisos del agente principal (panel Router)</h3>
-          <p>El agente principal (el router) se configura únicamente desde la interfaz, en la pestaña <strong>Router</strong> del panel de agentes, con listas desplegables por dimensión:</p>
+          <h3>Configuración por sesión y permisos del destino</h3>
+          <p>Cada sesión guarda su propio destino (Router o un agente directo), proveedor, modelo, parámetros avanzados y recursos. Al volver a una sesión, se restaura su configuración. En el chat, pulsá <code>TAB</code> para cambiar el destino; el nombre del agente seleccionado aparece junto al control de adjuntos.</p>
+          <p>La pestaña <strong>Recursos</strong> muestra lo que puede usar el destino seleccionado:</p>
           <ul>
-            <li><strong>Subagentes</strong> — A quiénes puede delegar trabajo.</li>
-            <li><strong>Tools</strong> — Qué herramientas puede usar (los servidores MCP aparecen agrupados en un contenedor con scroll).</li>
-            <li><strong>Skills</strong> — Qué habilidades se le inyectan en su prompt.</li>
-            <li><strong>RAG</strong> — Qué colecciones de la base de conocimiento puede consultar.</li>
+            <li>Al seleccionar un agente directo, se seleccionan inicialmente los subagentes, tools, skills y colecciones RAG permitidos por su YAML.</li>
+            <li>Una selección manual reemplaza esos permisos para el chat; si se deja vacía, el agente directo vuelve a usar su YAML.</li>
+            <li>Cuando el destino es Router, una selección de recursos limita lo que puede usar en esa sesión; si queda vacía, usa su base de lectura y delegación. Si Router delega con <code>task</code>, el sub-agente conserva los permisos de su propio YAML.</li>
+            <li><code>search_memory</code> y <code>save_user_memory</code> están siempre disponibles para todos los agentes, incluido Router, y no aparecen en los selectores de recursos.</li>
           </ul>
-          <ul>
-            <li>Si no guardás nada → opera con un conjunto base de lectura y delegación, sin skills.</li>
-            <li>Si guardás una selección → usa <strong>solo</strong> eso: no se suma nada base.</li>
-            <li>Haya o no selección, siempre puede consultar la documentación del sistema y la memoria de tus conversaciones; lo que agregues en RAG se suma a eso.</li>
-          </ul>
-          <p>Los cambios se aplican en el siguiente mensaje, sin reiniciar el backend. El prompt del router incluye solo las secciones de las tools habilitadas, así que cada tool de menos son tokens de contexto que se ahorran.</p>
+          <p>Los servidores MCP tienen interruptores globales: activarlos los hace disponibles en el sistema, pero no concede permisos a cada agente. En Recursos se agrupan primero los servidores con tools permitidas para el destino activo; los demás conservan su interruptor global y se muestran aparte.</p>
         </section>
 
         <section id="rag">
@@ -371,7 +367,7 @@ synapseForge init d:/proyectos/nuevo    # también acepta rutas absolutas</code>
 │   └── data/                  # datos estáticos compartidos
 └── ...</code></pre>
           <h3>Tools nativas (built-in)</h3>
-          <p>Además de las tools externas, el sistema incluye <strong>tools nativas</strong> escritas en Python que están incorporadas en el core. Estas tools también deben ser habilitadas explícitamente por cada agente. Las tools nativas incluyen:</p>
+          <p>Además de las tools externas, el sistema incluye <strong>tools nativas</strong> escritas en Python que están incorporadas en el core. Las tools comunes se habilitan explícitamente por agente; <code>search_memory</code> y <code>save_user_memory</code> son la excepción: siempre están disponibles y no aparecen en los selectores de recursos. Las tools nativas incluyen:</p>
           <table>
             <thead>
               <tr><th>Tool</th><th>Qué hace</th></tr>
@@ -390,7 +386,8 @@ synapseForge init d:/proyectos/nuevo    # también acepta rutas absolutas</code>
               <tr><td><code>skill</code></td><td>Carga el contenido de una skill por nombre.</td></tr>
               <tr><td><code>reference</code></td><td>Carga un archivo de referencia específico de una skill.</td></tr>
               <tr><td><code>rag</code></td><td>Consulta una colección RAG (solo las permitidas en <code>permissions.tools.rag</code>).</td></tr>
-              <tr><td><code>search_memory</code></td><td>Busca en conversaciones anteriores y devuelve los fragmentos relevantes.</td></tr>
+              <tr><td><code>search_memory</code></td><td>Busca en conversaciones anteriores y devuelve los fragmentos relevantes. Siempre disponible, no seleccionable en la interfaz.</td></tr>
+              <tr><td><code>save_user_memory</code></td><td>Guarda preferencias explícitas del usuario después de pedir confirmación. Siempre disponible, no seleccionable en la interfaz.</td></tr>
               <tr><td><code>check_email</code></td><td>Revisa correos de una cuenta (parámetro <code>account</code>: alias o mail) con filtros de carpeta, remitente y fecha.</td></tr>
               <tr><td><code>send_email</code></td><td>Envía un email desde una cuenta (parámetro <code>account</code>: alias o mail).</td></tr>
               <tr><td><code>help</code></td><td>Documentación interna del agente.</td></tr>
@@ -468,9 +465,9 @@ synapseForge init d:/proyectos/nuevo    # también acepta rutas absolutas</code>
     "headers": { "Authorization": "Bearer tu-token" }
   }
 ]</code></pre>
-          <p>Si no indicás <code>transport</code>, se infiere: un <code>command</code> es stdio y una URL es http. Las tools de cada servidor se registran con el prefijo del servidor (<code>nombre-servidor_nombre-tool</code>) y se habilitan en los permisos de cada agente dentro de <code>permissions.tools</code>, agrupadas por servidor.</p>
+          <p>Si no indicás <code>transport</code>, se infiere: un <code>command</code> es stdio y una URL es http. Las tools de cada servidor se registran con el prefijo del servidor (<code>nombre-servidor_nombre-tool</code>) y se habilitan en los permisos de cada agente dentro de <code>permissions.tools</code>, agrupadas por servidor. En <strong>Recursos</strong>, los servidores permitidos por el destino de la sesión aparecen agrupados primero.</p>
           <h3>Activar y desactivar servidores</h3>
-          <p>Cada servidor tiene un interruptor en la pestaña <strong>MCP</strong> del panel de agentes. Desactivarlo escribe <code>"disabled": true</code> en su entrada de <code>mcp.json</code>: el servidor no se levanta, sus tools no llegan a ningún agente y no se ejecuta. También podés editar el archivo a mano; los cambios se aplican al pulsar <strong>Actualizar</strong> o al reiniciar el backend.</p>
+          <p>El interruptor de cada servidor es global, también cuando se cambia desde <strong>Recursos</strong>. Desactivarlo escribe <code>"disabled": true</code> en su entrada de <code>mcp.json</code>: el servidor no se levanta, sus tools no llegan a ningún agente y no se ejecuta. Activarlo no otorga permisos: el destino activo solo puede usar las tools de MCP habilitadas por su YAML o por la selección de recursos de esa sesión. También podés editar el archivo a mano; los cambios se aplican al pulsar <strong>Actualizar</strong> o al reiniciar el backend.</p>
           <h3>Estado y tolerancia a fallos</h3>
           <ul>
             <li>Las tools de cada servidor se descubren automáticamente al iniciar (o al pulsar <strong>Actualizar</strong>) y se registran como tools del agente.</li>
@@ -491,6 +488,7 @@ synapseForge init d:/proyectos/nuevo    # también acepta rutas absolutas</code>
           <ul>
             <li><strong>Nombre</strong> — Identificador del agente. Tiene que coincidir con el nombre del archivo (sin la extensión <code>.md</code>).</li>
             <li><strong>Descripción</strong> — Una línea que describe qué hace el agente. Se usa en listados y búsquedas.</li>
+            <li><strong>Color</strong> — Campo opcional con un hexadecimal entre comillas, debajo de <code>description</code>, por ejemplo <code>color: "#2F80ED"</code>. Se muestra como color del agente.</li>
             <li><strong>Parámetros del modelo</strong> — Temperatura, top-p, modelo, semilla, etc.</li>
             <li><strong>Permisos</strong> — Bloque <code>permissions</code> con <code>tools</code> (incluye las colecciones RAG y los servidores MCP), <code>skills</code> y <code>tasks</code> (a qué sub-agentes puede delegar).</li>
           </ul>
@@ -512,7 +510,7 @@ synapseForge init d:/proyectos/nuevo    # también acepta rutas absolutas</code>
             </tbody>
           </table>
           <h3>Permisos</h3>
-          <p>El sistema de permisos te permite controlar qué tools, skills y colecciones RAG están disponibles para cada agente. <strong>Deny by default</strong>: si un agente no declara permisos, no tiene acceso a ninguna tool, skill ni colección. Cada agente debe declarar explícitamente qué puede usar.</p>
+          <p>El sistema de permisos te permite controlar qué tools, skills y colecciones RAG están disponibles para cada agente. <strong>Deny by default</strong>: si un agente no declara permisos, no tiene acceso a recursos comunes. La excepción son <code>search_memory</code> y <code>save_user_memory</code>, que siempre están disponibles y ocultas de la interfaz.</p>
           <blockquote>
             <strong>Nota sobre contexto:</strong> tanto las tools como las skills disponibles consumen contexto de ventana. Se recomienda que cada agente declare solo las que realmente necesita para sus tareas específicas.
           </blockquote>
@@ -592,7 +590,7 @@ synapseForge init d:/proyectos/nuevo    # también acepta rutas absolutas</code>
             <li><strong>Crear Workflow</strong>: entrevista por chat y editor YAML con generar, validar y guardar para definir un workflow determinista (<code>.yaml</code>).</li>
             <li><strong>Gestionar RAG</strong>: página para crear colecciones RAG, subir archivos y agregar URLs, procesada con ChromaDB.</li>
           </ul>
-          <p>En las pantallas iniciales de creación (skill, tool, agente y workflow) podés elegir con qué modelo cloud se genera el elemento: seleccionás proveedor y modelo y pulsás <strong>Aplicar</strong>. La selección es efímera (solo vale para esa tarea mientras la pestaña está abierta); si no aplicás ninguna, se usa el modelo por defecto.</p>
+          <p>En las pantallas iniciales de creación (skill, tool, agente y workflow) podés elegir con qué modelo cloud se genera el elemento: seleccionás proveedor y modelo y pulsás <strong>Aplicar</strong>. La selección es efímera (solo vale para esa tarea mientras la pestaña está abierta); si no aplicás ninguna, se usa el modelo por defecto. El creador de agentes ofrece además un selector opcional de color, que se escribe en el YAML como <code>color: "#RRGGBB"</code>.</p>
           <p>Cada página muestra un indicador de trabajo mientras el backend procesa. Al finalizar, muestra un mensaje de éxito. Las páginas de creación incluyen un botón <strong>Descargar conversación</strong> para guardar la entrevista en Markdown.</p>
           <h3>Panel de agentes (modo desarrollador)</h3>
           <p>La pestaña <strong>Agente</strong> (modo dev) muestra el estado de los elementos del agente, con opción de eliminarlos:</p>
@@ -603,12 +601,12 @@ synapseForge init d:/proyectos/nuevo    # también acepta rutas absolutas</code>
             <li><strong>MCP</strong> — Lista los servidores MCP con su estado (Conectado, Error o Desactivado) y un interruptor para activar o desactivar cada uno.</li>
             <li><strong>RAG</strong> — Lista las colecciones de la base de conocimiento.</li>
             <li><strong>Workflows</strong> — Una tarjeta por workflow guardado, con un botón <strong>play</strong> para ejecutarlo (y cancelarlo mientras corre).</li>
-            <li><strong>Router</strong> — Permisos del agente principal: listas desplegables de subagentes, tools, skills y colecciones RAG (los servidores MCP aparecen en un contenedor con scroll). Sin selección guardada usa el conjunto base; los cambios se aplican en el siguiente mensaje.</li>
+            <li><strong>Recursos</strong> — Recursos del destino de la sesión. Al elegir un agente, aparecen seleccionados los permisos de su YAML; una selección manual los reemplaza y, si queda vacía, se vuelve al YAML. Los servidores MCP se agrupan por permisos, aunque sus interruptores siguen siendo globales.</li>
           </ul>
           <h3>Panel de configuración</h3>
           <p>En el panel lateral, hay una pestaña de <strong>Configuración</strong> con las siguientes opciones:</p>
           <h4>Proveedor y modelo</h4>
-          <p>Podés seleccionar el proveedor de modelos (Ollama local si está corriendo, o cualquier provider cloud curado: Google y 14 OpenAI-compatibles) y el modelo específico a utilizar. Los modelos se listan desde el catálogo models.dev cacheado en SQLite: no hay modelos fijos. El catálogo cubre tipos texto, imagen, audio, video, transcripción, embeddings, decisión y rerank; para OpenRouter se suma un suplemento con los modelos no-texto que models.dev no publica (embeddings, speech, transcripción, etc.). El catálogo se re-sincroniza solo cada 24 horas, y también cuando se vacía o cuando cambia la lógica de sincronización. La selección se persiste entre sesiones y se aplica con el botón <strong>Aplicar</strong>. Al primer arranque aparece una pantalla inicial de configuración (que podés saltar) para cargar tus API keys; sin ningún proveedor disponible, el chat y los creadores quedan bloqueados hasta configurar uno.</p>
+          <p>Podés seleccionar el proveedor de modelos (Ollama local si está corriendo, o cualquier provider cloud curado: Google y 14 OpenAI-compatibles) y el modelo específico a utilizar. Los modelos se listan desde el catálogo models.dev cacheado en SQLite: no hay modelos fijos. El catálogo cubre tipos texto, imagen, audio, video, transcripción, embeddings, decisión y rerank; para OpenRouter se suma un suplemento con los modelos no-texto que models.dev no publica (embeddings, speech, transcripción, etc.). El catálogo se re-sincroniza solo cada 24 horas, y también cuando se vacía o cuando cambia la lógica de sincronización. El modelo y los parámetros del chat se guardan por sesión y se aplican con el botón <strong>Aplicar</strong>. Al primer arranque aparece una pantalla inicial de configuración (que podés saltar) para cargar tus API keys; sin ningún proveedor disponible, el chat y los creadores quedan bloqueados hasta configurar uno.</p>
           <h4>Filtrar modelos (todos los proveedores)</h4>
           <p>Debajo del selector hay un buscador que filtra modelos de <strong>todos los proveedores donde tenés API key cargada</strong>, sin cambiar de proveedor. Tiene un campo de texto (busca en proveedor, id, nombre y descripción) y un filtro por tipo: Todos, Texto, Imagen, Audio, Video, Transcripción, Embeddings, Decisión y Rerank. Los resultados muestran <code>proveedor — modelo</code>; al elegir uno se aplica ese proveedor y ese modelo en el selector.</p>
           <h4>Providers (API keys)</h4>
@@ -631,6 +629,7 @@ synapseForge init d:/proyectos/nuevo    # también acepta rutas absolutas</code>
           <h4>Instrucciones y documentos</h4>
           <p>Podés subir archivos (PDF, Word, TXT, Markdown, CSV, JSON, YAML, XML, Python) que se usarán como contexto adicional para el agente. Estos archivos se procesan y se inyectan en el system prompt del agente, proporcionando información de empresa, instrucciones o datos de referencia. Los archivos subidos aparecen en una lista con opción de eliminarlos individualmente.</p>
           <h3>Chat</h3>
+          <p>El destino del chat se cambia con <code>TAB</code>. Si elegís un agente, podés hablarle directamente; la etiqueta del agente aparece resaltada junto al botón de adjuntos. Su configuración y recursos pertenecen a esa sesión, sin modificar las demás.</p>
           <p>La interfaz de chat muestra los mensajes de usuario y asistente en burbujas. Los mensajes del asistente pueden incluir:</p>
           <ul>
             <li><strong>Texto</strong> — Respuesta del modelo, con streaming en tiempo real.</li>
@@ -764,6 +763,7 @@ synapseForge init d:/proyectos/nuevo    # también acepta rutas absolutas</code>
               <tr><td>GET</td><td><code>/api/sessions</code></td><td>Listar todas las sesiones de chat.</td></tr>
               <tr><td>GET</td><td><code>/api/sessions/titles</code></td><td>Listar los títulos de las sesiones.</td></tr>
               <tr><td>GET</td><td><code>/api/sessions/{id}</code></td><td>Cargar una sesión completa con todos sus mensajes.</td></tr>
+              <tr><td>PUT</td><td><code>/api/sessions/{session_id}/config</code></td><td>Guardar el destino, modelo, parámetros y recursos de esa sesión.</td></tr>
               <tr><td>DELETE</td><td><code>/api/sessions/{id}</code></td><td>Eliminar una sesión, sus mensajes y su memoria vectorial (<code>agent_conversations</code>).</td></tr>
               <tr><td>GET</td><td><code>/api/feedback/{session_id}</code></td><td>Feedback 👍/👎 de todas las respuestas de la sesión.</td></tr>
               <tr><td>PUT</td><td><code>/api/feedback/{session_id}/{turn_number}</code></td><td>Guardar o cambiar el feedback de una respuesta.</td></tr>
@@ -793,9 +793,8 @@ synapseForge init d:/proyectos/nuevo    # también acepta rutas absolutas</code>
               <tr><td>POST</td><td><code>/api/config/tools/refresh</code></td><td>Releer las tools externas y reconstruir el registry (incluye MCP).</td></tr>
               <tr><td>GET</td><td><code>/api/config/agents</code></td><td>Listar sub-agentes disponibles.</td></tr>
               <tr><td>GET</td><td><code>/api/config/mcp</code></td><td>Listar servidores MCP con su estado.</td></tr>
-              <tr><td>GET</td><td><code>/api/config/router</code></td><td>Permisos del agente principal (selección guardada + permisos efectivos).</td></tr>
-              <tr><td>PUT</td><td><code>/api/config/router</code></td><td>Guardar la selección de permisos del agente principal.</td></tr>
-              <tr><td>GET</td><td><code>/api/config/router/selection</code></td><td>Selección guardada del agente principal (vacía si no hay).</td></tr>
+              <tr><td>GET</td><td><code>/api/config/router</code></td><td>Leer la selección global de Router (no sustituye la configuración por sesión).</td></tr>
+              <tr><td>PUT</td><td><code>/api/config/router</code></td><td>Guardar la selección global de Router; el chat con configuración de sesión usa los recursos de esa sesión.</td></tr>
               <tr><td>GET</td><td><code>/api/workflows</code></td><td>Listar los workflows con su estado (en ejecución, última ejecución).</td></tr>
               <tr><td>POST</td><td><code>/api/workflows/{name}/run</code></td><td>Ejecutar un workflow en segundo plano (botón play).</td></tr>
               <tr><td>DELETE</td><td><code>/api/workflows/{name}</code></td><td>Eliminar un workflow con sus ejecuciones y notificaciones.</td></tr>

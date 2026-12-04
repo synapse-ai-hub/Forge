@@ -11,7 +11,7 @@ import sys
 import time as _time
 import uuid
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, Optional
+from typing import TYPE_CHECKING, Any, Optional
 
 import httpx
 from fastapi import APIRouter, File, Form, Request, UploadFile
@@ -31,6 +31,13 @@ if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
 from backend.agent.loop import AgentLoop
+from backend.agent.permissions import (
+    get_agent_parameters,
+    get_agent_prompt,
+    get_skill_permissions,
+    get_tool_permissions,
+)
+from backend.agent.session_config import SessionChatConfig, default_chat_config
 from backend.agent.utils.db import db_transaction, get_connection
 from backend.agent.utils.error_logger import log_error, reset_error_context, set_error_context
 from backend.agent.utils.media_inputs import (
@@ -42,6 +49,7 @@ from backend.agent.utils.media_inputs import (
     model_supports_video_input,
 )
 from backend.agent.utils.queries import load_query
+from backend.agent.utils.contract import make_error_response
 from backend.instances import agent, session_manager
 from backend.routes.file_text_extractor import (
     ExtractionResult,
@@ -58,6 +66,104 @@ MAX_TOTAL_SIZE_MB = 100
 MAX_TOTAL_SIZE_BYTES = MAX_TOTAL_SIZE_MB * 1024 * 1024
 MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024
 MAX_VIDEO_FILE_SIZE_BYTES = 100 * 1024 * 1024
+
+
+def _read_chat_config(
+    session_id: str,
+    raw_config: str | None,
+) -> SessionChatConfig:
+    """Resolve the persisted or submitted chat configuration for a session.
+
+    Args:
+        session_id: The session identifier.
+        raw_config: JSON configuration submitted for this chat turn, if any.
+
+    Returns:
+        A validated session configuration.
+
+    Raises:
+        ValueError: If stored or submitted configuration is invalid.
+    """
+    metadata = session_manager.get_session_metadata(session_id)
+    if raw_config:
+        return SessionChatConfig.model_validate_json(raw_config)
+    persisted = metadata.get("chat_config")
+    if persisted is not None:
+        return SessionChatConfig.model_validate(persisted)
+    return SessionChatConfig.model_validate(default_chat_config())
+
+
+def _agent_config_data(result: dict[str, Any], label: str) -> dict[str, Any]:
+    """Decode a permission resolver's contract data as a dictionary.
+
+    Args:
+        result: Contract response from an agent permission resolver.
+        label: Human-readable name of the resolved configuration.
+
+    Returns:
+        The decoded configuration dictionary.
+
+    Raises:
+        ValueError: If resolution failed or returned invalid JSON data.
+    """
+    if result.get("status") != "success":
+        raise ValueError(str(result.get("message") or f"Could not resolve {label}."))
+    value = result.get("data", "{}")
+    try:
+        decoded = json.loads(value) if isinstance(value, str) else value
+    except (json.JSONDecodeError, TypeError) as exc:
+        raise ValueError(f"Invalid {label} configuration.") from exc
+    if not isinstance(decoded, dict):
+        raise ValueError(f"Invalid {label} configuration.")
+    return decoded
+
+
+def _resolve_direct_agent_config(
+    agent_name: str,
+    resources: dict[str, Any],
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """Resolve YAML permissions or the session's explicit direct-agent allowlist.
+
+    Args:
+        agent_name: Name of the selected agent.
+        resources: Session resource selections.
+
+    Returns:
+        A tuple of tool permissions, skill permissions, and model parameters.
+
+    Raises:
+        ValueError: If the agent's YAML configuration cannot be resolved.
+    """
+    parameters = _agent_config_data(get_agent_parameters(agent_name), "agent parameters")
+    selected = any(resources.get(key) for key in ("agentes", "tools", "skills", "rag"))
+    if not selected:
+        tool_permissions = _agent_config_data(
+            get_tool_permissions(agent_name), "agent tool permissions"
+        )
+        skill_permissions = _agent_config_data(
+            get_skill_permissions(agent_name), "agent skill permissions"
+        )
+        return tool_permissions, skill_permissions, parameters
+
+    tool_permissions: dict[str, Any] = {
+        name: "allow"
+        for name in resources.get("tools", [])
+        if isinstance(name, str) and name not in ("task", "rag")
+    }
+    if resources.get("agentes"):
+        tool_permissions["task"] = {
+            name: "allow" for name in resources["agentes"] if isinstance(name, str)
+        }
+    if resources.get("rag"):
+        tool_permissions["rag"] = {
+            name: "allow" for name in resources["rag"] if isinstance(name, str)
+        }
+    if resources.get("skills"):
+        tool_permissions["skill"] = "allow"
+    skill_permissions = {
+        name: "allow" for name in resources.get("skills", []) if isinstance(name, str)
+    }
+    return tool_permissions, skill_permissions, parameters
 MAX_AUDIO_TRANSCRIPTION_FILE_SIZE_BYTES = 25_000_000
 
 
@@ -183,6 +289,7 @@ async def chat_endpoint(
     request: Request,
     message: str = Form(...),
     session_id: str | None = Form(None),
+    chat_config: str | None = Form(None),
     stream_id: str | None = Form(None),
     telegram_chat_id: str | None = Form(None),
     files: Optional[list[UploadFile]] = File(None),
@@ -198,6 +305,7 @@ async def chat_endpoint(
         request: The request, used to detect when the client disconnects.
         message: Text the user wrote.
         session_id: Session of the conversation, or None to start a new one.
+        chat_config: Optional JSON configuration for this session and turn.
         stream_id: Identifier the client uses to cancel the stream.
         telegram_chat_id: Telegram chat the turn comes from, when it does.
         files: Files attached to the message, including supported images and
@@ -210,6 +318,62 @@ async def chat_endpoint(
     # Ensure session_id exists (generate one if not provided)
     if session_id is None or not session_id.strip():
         session_id = uuid.uuid4().hex
+
+    try:
+        effective_chat_config = _read_chat_config(session_id, chat_config)
+    except Exception as exc:
+        log_error(str(exc), source="chat.py:chat_endpoint:session_config")
+        return JSONResponse(
+            status_code=400,
+            content=make_error_response(message="La configuración de chat no es válida."),
+        )
+
+    direct_agent_name = (
+        effective_chat_config.target.name
+        if effective_chat_config.target.type == "agent"
+        else None
+    )
+    direct_tool_permissions: dict[str, Any] | None = None
+    direct_skill_permissions: dict[str, Any] | None = None
+    direct_parameters: dict[str, Any] | None = None
+    runtime_model = effective_chat_config.model.model
+    runtime_provider = effective_chat_config.model.provider
+    if effective_chat_config.target.type == "agent":
+        if not direct_agent_name:
+            return JSONResponse(
+                status_code=422,
+                content=make_error_response(message="El agente seleccionado no es válido."),
+            )
+        prompt_result = get_agent_prompt(direct_agent_name)
+        if prompt_result.get("status") != "success":
+            return JSONResponse(
+                status_code=422,
+                content=make_error_response(message="El agente seleccionado no existe."),
+            )
+        try:
+            direct_tool_permissions, direct_skill_permissions, direct_parameters = (
+                _resolve_direct_agent_config(
+                    direct_agent_name,
+                    effective_chat_config.resources.model_dump(mode="json"),
+                )
+            )
+        except ValueError as exc:
+            log_error(str(exc), source="chat.py:chat_endpoint:agent_config")
+            return JSONResponse(
+                status_code=422,
+                content=make_error_response(message=str(exc)),
+            )
+        runtime_model = direct_parameters.get("model") or runtime_model
+        runtime_provider = direct_parameters.get("provider") or runtime_provider
+
+    media_parameters = dict(direct_parameters or {})
+    media_parameters.update(
+        {
+            key: value
+            for key, value in effective_chat_config.model.parameters.model_dump().items()
+            if value is not None
+        }
+    )
 
     # Process up to 3 attachments, with 100 MB total and video-specific sizing.
     file_contents: list[tuple[str, str]] = []  # (filename, extracted_text) for the loop
@@ -257,8 +421,8 @@ async def chat_endpoint(
         if image_mimes:
             supports_images = await asyncio.to_thread(
                 model_supports_image_input,
-                getattr(agent, "provider", None),
-                getattr(agent, "_resolved_model", None),
+                runtime_provider,
+                runtime_model,
             )
             if not supports_images:
                 return JSONResponse(
@@ -272,8 +436,8 @@ async def chat_endpoint(
         if video_mimes:
             supports_videos = await asyncio.to_thread(
                 model_supports_video_input,
-                getattr(agent, "provider", None),
-                getattr(agent, "_resolved_model", None),
+                runtime_provider,
+                runtime_model,
             )
             if not supports_videos:
                 return JSONResponse(
@@ -371,7 +535,10 @@ async def chat_endpoint(
             file_contents.append((filename, text))
             files_data.append((filename, content, text))
 
-    session_result = session_manager.create_session(session_id)
+    session_result = session_manager.create_session(
+        session_id,
+        metadata={"chat_config": effective_chat_config.model_dump(mode="json")},
+    )
     if session_result.get("status") == "error":
         session_message = str(session_result.get("message") or "")
         if "already exists" not in session_message.lower():
@@ -382,6 +549,19 @@ async def chat_endpoint(
                     "message": session_message or "No se pudo iniciar la sesión.",
                 },
             )
+        if chat_config:
+            config_result = session_manager.update_session_chat_config(
+                session_id,
+                effective_chat_config.model_dump(mode="json"),
+            )
+            if config_result.get("status") == "error":
+                return JSONResponse(
+                    status_code=500,
+                    content={
+                        "status": "error",
+                        "message": "No se pudo guardar la configuración de la sesión.",
+                    },
+                )
 
     # Get the next turn number and save attachments
     turn_number = session_manager.get_last_turn_number(session_id) + 1
@@ -413,8 +593,8 @@ async def chat_endpoint(
                 from backend.agent.llm.outputs import is_media_only_turn
                 from backend.agent.utils.model_catalog import get_reasoning_options
 
-                _model = getattr(agent, "_resolved_model", None)
-                _provider = getattr(agent, "provider", None)
+                _model = runtime_model
+                _provider = runtime_provider
                 _caps = get_reasoning_options(
                     (_provider or "").strip() if isinstance(_provider, str) else "",
                     _model,
@@ -434,6 +614,9 @@ async def chat_endpoint(
                     stream_cancel_event=stream_cancel_event,
                     image_contents=image_contents or None,
                     video_contents=video_contents or None,
+                    model_override=runtime_model,
+                    provider_override=runtime_provider,
+                    model_parameters=media_parameters,
                 )
             else:
                 agent_loop = AgentLoop(
@@ -447,6 +630,11 @@ async def chat_endpoint(
                     stream_cancel_event=stream_cancel_event,
                     image_contents=image_contents or None,
                     video_contents=video_contents or None,
+                    agent_name=direct_agent_name,
+                    tool_permissions=direct_tool_permissions,
+                    skill_permissions=direct_skill_permissions,
+                    parameters=direct_parameters,
+                    session_config=effective_chat_config.model_dump(mode="json"),
                 )
             async for sse_event in event_source:
                 # If client disconnected, signal cancellation but let generator finish naturally

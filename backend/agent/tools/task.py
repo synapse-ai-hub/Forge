@@ -63,6 +63,7 @@ class TaskMixin:
                 parameters = cached["parameters"]
                 parent_model = cached.get("parent_model")
                 parent_provider = cached.get("parent_provider")
+                session_config = cached.get("session_config")
                 # Clear cache for next delegation
                 self._task_config = None
             else:
@@ -72,6 +73,7 @@ class TaskMixin:
                 from backend.instances import agent as _agent_singleton
                 parent_model = getattr(_agent_singleton, "_resolved_model", None)
                 parent_provider = getattr(_agent_singleton, "provider", None)
+                session_config = None
 
                 tool_perms: dict = {}
                 tp = get_tool_permissions(agent_name)
@@ -182,7 +184,25 @@ class TaskMixin:
                 if parent_id
                 else f"{agent_name}:{uuid.uuid4().hex[:8]}"
             )
-            create_res = session_manager.create_session(child_id, parent_id=parent_id)
+            child_metadata = None
+            if isinstance(session_config, dict):
+                child_chat_config = dict(session_config)
+                child_chat_config["target"] = {
+                    "type": "agent",
+                    "name": agent_name,
+                }
+                child_chat_config["resources"] = {
+                    "agentes": [],
+                    "tools": [],
+                    "skills": [],
+                    "rag": [],
+                }
+                child_metadata = {"chat_config": child_chat_config}
+            create_res = session_manager.create_session(
+                child_id,
+                metadata=child_metadata,
+                parent_id=parent_id,
+            )
             if create_res.get("status") != "success":
                 return make_error_response(
                     message=f"No se pudo crear la sub-sesión: {create_res.get('message')}",
@@ -217,6 +237,7 @@ class TaskMixin:
                     parent_id=parent_id,
                     parent_model=parent_model,
                     parent_provider=parent_provider,
+                    session_config=session_config,
                     stream_cancel_event=stream_cancel_event,
                     file_contents=parent_files,
                 ):

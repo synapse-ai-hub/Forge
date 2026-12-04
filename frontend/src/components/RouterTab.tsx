@@ -1,98 +1,120 @@
-import { useCallback, useEffect, useRef, useState, type ReactElement } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from "react";
 import { RefreshCw } from "lucide-react";
-import configService, { type McpServerStatus } from "../services/configService";
+import configService, { type AgentInfo, type McpServerStatus } from "../services/configService";
 import { ResourceCards } from "./ResourceCards";
-import { EMPTY_SELECTION, type ResourceSelection } from "../utils/resourceSelection";
+import type { SessionChatConfig, SessionResources } from "../services/sessionService";
+import type { ResourceSelection } from "../utils/resourceSelection";
 
-type SaveState = "idle" | "saving" | "saved" | "error";
+type SaveState = "idle" | "saved";
+
+interface RouterTabProps {
+  target: SessionChatConfig["target"];
+  resources: SessionResources;
+  onResourcesChange: (resources: SessionResources) => void;
+  configSaveError: string | null;
+}
 
 /**
- * Sidebar "Router" tab: what the router may use, picked from dropdowns.
+ * Sidebar "Recursos" tab: resources available to this session's selected target.
  *
- * @returns The router configuration panel.
+ * @param props - Session target, resources, and their change handler.
+ * @returns The session resource panel.
  */
-export function RouterTab(): ReactElement {
-  const [selection, setSelection] = useState<ResourceSelection>(EMPTY_SELECTION);
-  const [source, setSource] = useState<"db" | "floor">("floor");
-  const [loaded, setLoaded] = useState(false);
-  const [loadError, setLoadError] = useState("");
+export function RouterTab({
+  target,
+  resources,
+  onResourcesChange,
+  configSaveError,
+}: RouterTabProps): ReactElement {
+  const [selection, setSelection] = useState<ResourceSelection>({
+    ...resources,
+    toolArgs: {},
+  });
   const [saveState, setSaveState] = useState<SaveState>("idle");
-  const [saveError, setSaveError] = useState("");
   const [servers, setServers] = useState<McpServerStatus[]>([]);
+  const [agents, setAgents] = useState<AgentInfo[]>([]);
+  const [agentLoadError, setAgentLoadError] = useState("");
   const [toggling, setToggling] = useState<string | null>(null);
   const [toggleError, setToggleError] = useState("");
   const [toolsKey, setToolsKey] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState("");
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const mounted = useRef(true);
 
   useEffect(() => {
     mounted.current = true;
-    let cancelled = false;
-    configService
-      .getRouter()
-      .then((data) => {
-        if (cancelled) return;
-        setSelection({
-          agentes: data.selection.agentes ?? [],
-          tools: data.selection.tools ?? [],
-          toolArgs: {},
-          skills: data.selection.skills ?? [],
-          rag: data.selection.rag ?? [],
-        });
-        setSource(data.source);
-        setLoaded(true);
-      })
-      .catch((err: unknown) => {
-        if (cancelled) return;
-        setLoadError(err instanceof Error ? err.message : "No se pudo cargar.");
-        setLoaded(true);
-      });
     configService
       .getMcp()
-      .then((data) => {
-        if (!cancelled) setServers(data.servers);
-      })
+      .then((data) => setServers(data.servers))
       .catch(() => undefined);
     return () => {
-      cancelled = true;
       mounted.current = false;
-      if (timer.current) clearTimeout(timer.current);
     };
   }, []);
 
-  // Serialized saves: PUTs run one after another so a slow request can
-  // never overwrite a newer one (last-write-wins in user order).
-  const saveChain = useRef(Promise.resolve());
+  useEffect(() => {
+    setSelection({ ...resources, toolArgs: {} });
+  }, [resources]);
 
-  const save = useCallback((next: ResourceSelection) => {
-    setSaveState("saving");
-    setSaveError("");
-    saveChain.current = saveChain.current
-      .then(() =>
-        configService.saveRouter({ agentes: next.agentes, tools: next.tools, skills: next.skills, rag: next.rag })
-      )
-      .then(() => {
-        if (!mounted.current) return;
-        setSource("db");
-        setSaveState("saved");
+  useEffect(() => {
+    if (target.type !== "agent" || !target.name) {
+      setAgents([]);
+      setAgentLoadError("");
+      return;
+    }
+
+    let active = true;
+    setAgents([]);
+    setAgentLoadError("");
+    configService
+      .getAgents()
+      .then((data) => {
+        if (active) setAgents(data);
       })
       .catch((err: unknown) => {
-        if (!mounted.current) return;
-        setSaveError(err instanceof Error ? err.message : "No se pudo guardar.");
-        setSaveState("error");
+        if (active) {
+          setAgentLoadError(
+            err instanceof Error ? err.message : "No se pudieron cargar los permisos del agente.",
+          );
+        }
       });
-  }, []);
+    return () => {
+      active = false;
+    };
+  }, [target.name, target.type, toolsKey]);
 
-  const change = useCallback(
-    (next: ResourceSelection) => {
-      setSelection(next);
-      if (timer.current) clearTimeout(timer.current);
-      timer.current = setTimeout(() => save(next), 800);
-    },
-    [save]
+  const selectedAgent = agents.find((agent) => agent.name === target.name);
+  const hasExplicitResourceSelection = Object.values(resources).some(
+    (selected) => selected.length > 0,
   );
+  const permittedMcpTools =
+    target.type === "agent" && !hasExplicitResourceSelection
+      ? selectedAgent?.resources.tools ?? []
+      : resources.tools;
+  const serverGroups = useMemo(() => {
+    const permitted = servers.filter((server) =>
+      permittedMcpTools.some((tool) => tool.startsWith(`${server.label}_`)),
+    );
+    const other = servers.filter((server) => !permitted.includes(server));
+    return [
+      {
+        title: `Permitidos para ${target.type === "agent" ? target.name || "Agente" : "Router"}`,
+        servers: permitted,
+      },
+      { title: "Otros servidores MCP", servers: other },
+    ].filter((group) => group.servers.length > 0);
+  }, [permittedMcpTools, servers, target.name, target.type]);
+
+  const change = useCallback((next: ResourceSelection) => {
+    setSelection(next);
+    onResourcesChange({
+      agentes: next.agentes,
+      tools: next.tools,
+      skills: next.skills,
+      rag: next.rag,
+    });
+    setSaveState("saved");
+  }, [onResourcesChange]);
 
   const toggleServer = useCallback(
     async (label: string, enabled: boolean) => {
@@ -120,29 +142,13 @@ export function RouterTab(): ReactElement {
    * then agentes, tools, skills, RAG and MCP servers) without a page refresh.
    */
   const refreshAll = useCallback(async (): Promise<void> => {
-    // Drop any pending debounced save: it holds the pre-refresh selection
-    // and would overwrite what we are about to load.
-    if (timer.current) {
-      clearTimeout(timer.current);
-      timer.current = null;
-    }
     setRefreshing(true);
     setRefreshError("");
     try {
-      // Let an in-flight save finish first so the reload reads its result.
-      await saveChain.current;
       // Rebuild the tools registry on the backend (external + native + MCP).
       await configService.refresh();
-      const [router, mcp] = await Promise.all([configService.getRouter(), configService.getMcp()]);
+      const mcp = await configService.getMcp();
       if (!mounted.current) return;
-      setSelection({
-        agentes: router.selection.agentes ?? [],
-        tools: router.selection.tools ?? [],
-        toolArgs: {},
-        skills: router.selection.skills ?? [],
-        rag: router.selection.rag ?? [],
-      });
-      setSource(router.source);
       setServers(mcp.servers);
       // ResourceCards fetches its options on mount: remount it to refetch.
       setToolsKey((k) => k + 1);
@@ -158,7 +164,7 @@ export function RouterTab(): ReactElement {
     <div className="space-y-4 p-3">
       <div>
         <div className="flex items-center justify-between gap-2">
-          <h3 className="text-sm font-semibold text-app-text">Router</h3>
+          <h3 className="text-sm font-semibold text-app-text">Recursos</h3>
           <button
             type="button"
             onClick={refreshAll}
@@ -171,46 +177,42 @@ export function RouterTab(): ReactElement {
           </button>
         </div>
         <p className="text-xs text-app-text-secondary mt-0.5">
-          Qué puede usar el router. Se guarda solo y rige desde la próxima respuesta.
+          Qué puede usar el destino seleccionado en esta sesión.
         </p>
         {refreshError && (
           <p className="text-xs text-red-500 mt-1">No se pudo actualizar: {refreshError}</p>
         )}
       </div>
 
-      {!loaded ? (
-        <p className="text-xs text-app-text-secondary">Cargando...</p>
-      ) : loadError ? (
-        <p className="text-xs text-red-500">No se pudo cargar la configuración del router: {loadError}</p>
-      ) : (
-        <>
-          {source !== "db" && (
-            <p className="rounded-lg border border-app-border bg-app-bg-tertiary px-2 py-1.5 text-[11px] text-app-text-secondary">
-              Todavía no guardaste: el router usa sus herramientas base.
-            </p>
-          )}
-          <ResourceCards
-            key={toolsKey}
-            kinds={["agentes", "tools", "skills", "rag"]}
-            selection={selection}
-            onChange={change}
-            idPrefix="router"
-            hideToolArgs
-            intro="Lo que agregues es lo que el router puede usar. Si lo dejás vacío, usa sus herramientas base."
-          />
-          <p className="text-[11px] text-app-text-secondary" aria-live="polite">
-            {saveState === "saving" && "Guardando..."}
-            {saveState === "saved" && "Guardado."}
-            {saveState === "error" && `Error: ${saveError}`}
-          </p>
-        </>
+      <ResourceCards
+        key={toolsKey}
+        kinds={["agentes", "tools", "skills", "rag"]}
+        selection={selection}
+        onChange={change}
+        idPrefix="session-resources"
+        hideToolArgs
+        showOptionalLabel={false}
+        intro="Una selección explícita limita los recursos del destino. Si queda vacía, el agente directo usa su YAML; Router usa sus recursos base."
+      />
+      <p className="text-[11px] text-app-text-secondary" aria-live="polite">
+        {saveState === "saved" && !configSaveError && "La configuración pertenece a esta sesión."}
+      </p>
+      {configSaveError && (
+        <p className="text-xs text-red-500" role="alert">
+          No se pudo guardar la configuración de esta sesión: {configSaveError}
+        </p>
       )}
 
       <div className="space-y-1.5">
         <h4 className="text-xs font-semibold text-app-text">Servidores MCP</h4>
         <p className="text-[11px] text-app-text-secondary">
-          Apagado = sus tools no existen (ni para el router ni para nadie).
+          El interruptor habilita o deshabilita cada servidor globalmente; los permisos del destino limitan qué tools puede usar.
         </p>
+        {agentLoadError && (
+          <p className="text-[11px] text-red-500" role="alert">
+            No se pudieron cargar los permisos MCP del agente: {agentLoadError}
+          </p>
+        )}
         {toggleError && (
           <p className="text-[11px] text-red-500" aria-live="polite">
             Error: {toggleError}
@@ -220,24 +222,41 @@ export function RouterTab(): ReactElement {
           <p className="text-[11px] text-app-text-secondary">No hay servidores MCP configurados.</p>
         )}
         {servers.length > 0 && (
-          <div className="max-h-48 space-y-1.5 overflow-y-auto pr-1">
-            {servers.map((server) => (
-              <label
-                key={server.label}
-                className="flex items-center justify-between gap-2 rounded-lg border border-app-border px-2 py-1.5"
-              >
-                <span className="min-w-0">
-                  <span className="block truncate text-xs font-medium text-app-text">{server.label}</span>
-                  <span className="block text-[11px] text-app-text-secondary">{server.status}</span>
-                </span>
-                <input
-                  type="checkbox"
-                  checked={server.status !== "disabled"}
-                  disabled={toggling === server.label}
-                  onChange={(e) => toggleServer(server.label, e.target.checked)}
-                  aria-label={`${server.label} activado`}
-                />
-              </label>
+          <div className="max-h-64 space-y-3 overflow-y-auto pr-1">
+            {serverGroups.map((group) => (
+              <section key={group.title} className="space-y-1.5">
+                <h5 className="text-[11px] font-semibold text-app-text-secondary">
+                  {group.title}
+                </h5>
+                {group.servers.map((server) => {
+                  const allowedTools = permittedMcpTools.filter((tool) =>
+                    tool.startsWith(`${server.label}_`),
+                  );
+                  return (
+                    <label
+                      key={server.label}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-app-border px-2 py-1.5"
+                    >
+                      <span className="min-w-0">
+                        <span className="block truncate text-xs font-medium text-app-text">
+                          {server.label}
+                        </span>
+                        <span className="block text-[11px] text-app-text-secondary">
+                          {server.status}
+                          {allowedTools.length > 0 && ` · ${allowedTools.length} tools permitidas`}
+                        </span>
+                      </span>
+                      <input
+                        type="checkbox"
+                        checked={server.status !== "disabled"}
+                        disabled={toggling === server.label}
+                        onChange={(e) => toggleServer(server.label, e.target.checked)}
+                        aria-label={`${server.label} activado`}
+                      />
+                    </label>
+                  );
+                })}
+              </section>
             ))}
           </div>
         )}

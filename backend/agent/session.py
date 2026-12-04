@@ -11,6 +11,7 @@ import sqlite3
 import sys
 import threading
 from datetime import datetime, timezone
+from typing import Any
 
 # ---------------------------------------------------------------------------
 # Ensure the project root is in sys.path so absolute imports (backend.*)
@@ -258,6 +259,76 @@ class SessionManager:
                 "Failed to load metadata for session '%s'", session_id
             )
             return {}
+        finally:
+            conn.close()
+
+    def update_session_chat_config(
+        self, session_id: str, chat_config: dict[str, Any]
+    ) -> dict:
+        """Update a session's chat configuration without replacing other metadata.
+
+        Args:
+            session_id: The session identifier.
+            chat_config: JSON-compatible configuration to store under
+                ``metadata.chat_config``.
+
+        Returns:
+            A contract response indicating whether the configuration was saved.
+        """
+        conn = self._get_connection()
+        try:
+            with self._lock:
+                row = conn.execute(
+                    load_query("sessions/get_metadata.sql"),
+                    (session_id,),
+                ).fetchone()
+                if row is None:
+                    return make_error_response(
+                        message=f"Session '{session_id}' not found."
+                    )
+
+                raw_metadata = row["metadata"]
+                if raw_metadata:
+                    try:
+                        metadata = json.loads(raw_metadata)
+                    except (json.JSONDecodeError, TypeError) as exc:
+                        log_error(
+                            str(exc),
+                            source="backend/agent/session.py:update_session_chat_config",
+                        )
+                        return make_error_response(
+                            message=f"Session '{session_id}' has invalid metadata."
+                        )
+                    if not isinstance(metadata, dict):
+                        return make_error_response(
+                            message=f"Session '{session_id}' metadata must be an object."
+                        )
+                else:
+                    metadata = {}
+
+                metadata["chat_config"] = chat_config
+                conn.execute(
+                    load_query("sessions/update_metadata.sql"),
+                    (json.dumps(metadata), session_id),
+                )
+                conn.commit()
+
+            return make_success_response(
+                message="Session chat configuration saved.",
+                data={"session_id": session_id},
+                usage=zero_usage(),
+            )
+        except Exception as exc:
+            log_error(
+                str(exc),
+                source="backend/agent/session.py:update_session_chat_config",
+            )
+            logger.exception(
+                "Failed to update chat configuration for session '%s'", session_id
+            )
+            return make_error_response(
+                message=f"Failed to update chat configuration for session '{session_id}'."
+            )
         finally:
             conn.close()
 

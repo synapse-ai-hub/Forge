@@ -161,6 +161,7 @@ function ToolCard({ tool, name, args, onArgs, onRemove }: ToolCardProps): ReactE
 interface PickerProps {
   id: string;
   label: string;
+  showOptionalLabel: boolean;
   hint: string;
   options: Option[];
   picked: string[];
@@ -176,12 +177,13 @@ interface PickerProps {
  * @param props - Label, options, what is picked and how to change it.
  * @returns The picker.
  */
-function Picker({ id, label, hint, options, picked, loading, disabled, onChange, renderPicked }: PickerProps): ReactElement {
+function Picker({ id, label, showOptionalLabel, hint, options, picked, loading, disabled, onChange, renderPicked }: PickerProps): ReactElement {
   const available = options.filter((o) => !picked.includes(o.name));
   return (
     <div>
       <label htmlFor={id} className="block text-sm font-medium text-gray-700 mb-1">
-        {label} <span className="text-xs text-app-text-secondary">(opcional)</span>
+        {label}
+        {showOptionalLabel && <span className="text-xs text-app-text-secondary"> (opcional)</span>}
       </label>
       <select
         id={id}
@@ -246,6 +248,8 @@ interface ResourceCardsProps {
   disabled?: boolean;
   /** Render picked tools as plain chips (no argument cards). */
   hideToolArgs?: boolean;
+  /** Show the optional marker in each picker label. */
+  showOptionalLabel?: boolean;
   /** Intro text; defaults to the creators one (picked = mandatory). */
   intro?: string;
 }
@@ -257,7 +261,7 @@ interface ResourceCardsProps {
  * @param props - Kinds to offer, what is picked and how to change it.
  * @returns The cards.
  */
-export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled = false, hideToolArgs = false, intro }: ResourceCardsProps): ReactElement {
+export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled = false, hideToolArgs = false, showOptionalLabel = true, intro }: ResourceCardsProps): ReactElement {
   const [agentes, setAgentes] = useState<Option[]>([]);
   const [tools, setTools] = useState<ToolInfo[]>([]);
   const [skills, setSkills] = useState<Option[]>([]);
@@ -296,6 +300,7 @@ export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled =
         <Picker
           id={`${idPrefix}-agentes`}
           label="Agentes"
+          showOptionalLabel={showOptionalLabel}
           hint="Agentes existentes que tiene que usar."
           options={agentes}
           picked={selection.agentes}
@@ -308,6 +313,7 @@ export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled =
         <Picker
           id={`${idPrefix}-tools`}
           label="Tools"
+          showOptionalLabel={showOptionalLabel}
           hint="Tools existentes que tiene que usar. Abrí cada una para indicar sus argumentos."
           options={tools}
           picked={selection.tools}
@@ -337,6 +343,7 @@ export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled =
         <Picker
           id={`${idPrefix}-skills`}
           label="Skills"
+          showOptionalLabel={showOptionalLabel}
           hint="Skills existentes que tiene que usar."
           options={skills}
           picked={selection.skills}
@@ -349,6 +356,7 @@ export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled =
         <Picker
           id={`${idPrefix}-rag`}
           label="Colecciones RAG"
+          showOptionalLabel={showOptionalLabel}
           hint="Colecciones existentes que tiene que consultar."
           options={rag}
           picked={selection.rag}

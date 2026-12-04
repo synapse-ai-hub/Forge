@@ -84,9 +84,9 @@ La fábrica transforma esas definiciones en sistemas autónomos.
 - **Seguridad** — reglas contra prompt injection, fuga de datos y comandos o SQL peligrosos; van en el prompt del router o, con el modelo de decisión habilitado, las aplica el modelo de decisión como guardrail sobre el mensaje del usuario
 - **Agent loop** — razonamiento iterativo → tool calling → ejecución → continuación, con streaming SSE
 - **Workflows** — ejecución determinista de DAGs con un botón play: steps secuenciales, nodos del mismo step en paralelo, ejecución en segundo plano con reintentos, resultados persistidos y notificaciones
-- **Memoria** — indexación persistente de conversaciones y recuperación cross-sesión, más preferencias del usuario (`user_memory`): el router guarda preferencias explícitas vía `save_user_memory`, las inyecta en cada turno (cada guardado pide confirmación en un modal) y se gestionan (ver/agregar/editar/eliminar) desde Config
+- **Memoria** — indexación persistente de conversaciones y recuperación cross-sesión, más preferencias del usuario (`user_memory`): `search_memory` y `save_user_memory` están siempre disponibles para todos los agentes y no aparecen en los selectores de tools; las preferencias explícitas se inyectan en cada turno y se gestionan desde Config
 - **LLM multi-proveedor** — Ollama (local), providers cloud curados (OpenAI-compatibles + Google)
-- **Integración MCP** — conectá servidores de herramientas externos vía Model Context Protocol (stdio, HTTP o SSE), con un interruptor por servidor
+- **Integración MCP** — conectá servidores de herramientas externos vía Model Context Protocol (stdio, HTTP o SSE); la activación del servidor es global y los permisos limitan las tools por agente o sesión
 - **Scheduler** — workflows con bloque `schedule` que corren en un horario, notifican vía UI y Telegram
 
 ### Vos distribuís
@@ -160,6 +160,10 @@ Un **modelo de decisión** opcional (System One) se puede habilitar en **Config*
 ### Frontend
 
 SPA React/Vite/TypeScript con Tailwind v4 y shadcn/ui. Multi-página: chat, creación de skills, tools, agentes y workflows, gestión de RAG, documentación. Streaming SSE, visualización de tool calls, indicador de contexto, tareas programadas, uso y facturación, dashboard de métricas (sesiones, mensajes, herramientas, modelos, gastos, errores, workflows, creadores y calidad, con filtros de tiempo y exportación CSV/JSON), toggle de Telegram. Borrar una conversación también borra su memoria vectorial de largo plazo (`agent_conversations`).
+
+### Chat por sesión y agentes
+
+Cada sesión guarda y restaura su propio destino (Router o un agente), proveedor, modelo, parámetros avanzados y recursos. En el chat, `TAB` permite cambiar el destino; al elegir un agente directo, **Recursos** selecciona inicialmente las tools, skills, colecciones RAG y subagentes autorizados por su YAML. Una selección manual reemplaza esos permisos para ese chat; si se deja vacía, el agente directo vuelve a usar su YAML. Si Router queda sin selección de recursos, usa su base de lectura y delegación; una selección limita esos recursos solo en esa sesión. Cuando el Router delega con `task`, el subagente conserva los permisos de su propio YAML. Los servidores MCP se activan globalmente, mientras que Recursos los agrupa según los permisos del destino activo. El campo opcional `color` va debajo de `description` en el frontmatter y acepta un hexadecimal entre comillas, por ejemplo `color: "#2F80ED"`; el creador también ofrece un selector de color.
 
 ### Proveedores
 
@@ -237,7 +241,6 @@ synapseForge/
 ├─ workflows/         # Workflows deterministas (<nombre>.yaml)
 ├─ knowledge/         # Colecciones RAG (ChromaDB)
 ├─ mcp.json           # Servidores MCP
-├─ config.yaml        # Permisos del router (opcional)
 └─ .secret_key        # Clave que cifra las API keys guardadas (se genera sola)
 ```
 

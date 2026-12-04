@@ -188,10 +188,10 @@ class ToolsBase:
     def tools_registry(self, tool_permissions: dict | None = None) -> list[dict]:
             """Tools available for LLM function calling.
 
-            When *tool_permissions* is ``None`` or empty, no tools are returned
-            (deny by default). When a dict is provided (resolved from an agent's
-            frontmatter via ``get_tool_permissions``) only the allowed tools are
-            kept.
+            ``search_memory`` and ``save_user_memory`` are always available.
+            Other tools are denied by default when *tool_permissions* is
+            ``None`` or empty; when a dict is provided, only the allowed tools
+            are kept.
 
             Args:
                 tool_permissions: Top-level permission dict from the agent

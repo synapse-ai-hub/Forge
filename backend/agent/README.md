@@ -112,7 +112,7 @@ Resuelve en tiempo de ejecución:
 - Skills habilitadas (`get_skill_permissions`).
 - Contenido del system prompt (`get_agent_prompt`).
 - Filtrado de herramientas/skills según el agente activo.
-- Permisos del agente principal (router) desde la tabla `router_config` (ver `router_config` más abajo).
+- Permisos del agente principal (router) desde la configuración de recursos de la sesión; la tabla `router_config` queda como fallback para ejecuciones sin configuración de sesión.
 
 ### 7. `utils/contract.py` — Contratos de respuesta
 
@@ -355,9 +355,13 @@ Este archivo almacena **exclusivamente** la configuración de servidores MCP (Mo
 
 `AGENT.md` (si existe en `~/.config/synapseForge/agents/`) se inyecta como sección `## Behavior` en el system prompt de **todos** los agentes (router y sub-agentes), **antes** de `## MANDATORY:`. No reemplaza el system prompt: `system_prompt.jinja` es siempre la base del router, y cada sub-agente usa su propio `.md`. Sirve para comportamiento general del proyecto (compatibilidad con opencode/claude code).
 
-### 1c. `router_config` — Permisos del router
+### 1c. Permisos del router por sesión y fallback `router_config`
 
-El agente principal (router) toma sus permisos de la tabla interna `router_config` de la base de datos del sistema (una sola fila con las selecciones de subagentes, tools, skills y colecciones RAG). Se edita únicamente desde la interfaz: panel lateral, pestaña **Router**, con listas desplegables por dimensión (los servidores MCP aparecen en un contenedor con scroll). Misma lógica que el frontmatter de los agentes:
+El chat guarda destino, modelo, parámetros y recursos en `chat_config` dentro de la metadata de cada sesión. Cuando el loop recibe esa configuración, los recursos de la sesión rigen Router; si la selección está vacía, se aplican sus permisos base. Un agente directo usa su YAML si la selección está vacía y la selección explícita de la sesión si no lo está. Una delegación `task` sigue resolviendo los permisos del sub-agente desde su propio frontmatter.
+
+La tabla interna `router_config` conserva una selección global para las ejecuciones del loop que no reciben `session_config`. Los endpoints `/api/config/router` permiten consultar y guardar esa selección global; no configuran las sesiones de chat.
+
+La selección global tiene las mismas dimensiones que el frontmatter de un agente:
 
 | Dimensión | Qué guarda | Cómo se aplica |
 |-----------|-------------|----------------|
@@ -368,7 +372,7 @@ El agente principal (router) toma sus permisos de la tabla interna `router_confi
 
 Las skills listadas se inyectan en el system prompt del router como `## Skills Disponibles`, igual que en un sub-agente.
 
-- Si no hay nada guardado → el router usa las tools base (`task`, `search_memory`, `read`, `websearch`, `webfetch`) y no tiene skills.
+- Si no hay nada guardado → el router usa las tools base (`task`, `read`, `websearch`, `webfetch`) y no tiene skills. Las tools `search_memory` y `save_user_memory` se agregan siempre para todos los agentes, independientemente de esta selección.
 - Si hay una selección guardada → usa **solo** esos permisos: no se suma ninguna tool base.
 - **Piso fijo**: con o sin selección, el router siempre puede usar `rag` sobre las colecciones internas `help` (documentación del sistema, un documento por sección) y `agent_conversations`. Lo que la selección liste en `rag` se suma a esas dos. Las colecciones internas no son para el usuario: no aparecen en las listas de la interfaz.
 - `task` solo está disponible si la selección incluye la tool `task` o nombra subagentes; `agentes` limita a qué sub-agentes puede delegar.

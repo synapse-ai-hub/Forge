@@ -42,6 +42,7 @@ class CompletionMixin:
                            budget_tokens: int | None = None,
                            provider: str | None = None,
                            output: str | None = None,
+                           voice_settings: dict[str, Any] | None = None,
                            **kwargs: Any) -> ContractResponse:
         """Send a chat completion and return content + tool_calls.
 
@@ -78,6 +79,8 @@ class CompletionMixin:
                         ``None`` means the provider default.
             output: Requested output modality or format hint, when supported by
                 the selected provider.
+            voice_settings: Optional per-session voice settings for
+                OpenAI-compatible audio output.
             provider: Optional provider override (any curated provider id,
                         e.g. ``"OPENAI"``, ``"GOOGLE"``, or ``"LOCAL"``).
                        When ``None``, falls back to ``self.provider`` so existing
@@ -234,7 +237,7 @@ class CompletionMixin:
                     )
 
                     oa_kwargs.update(
-                        _oa_audio_kwargs(effective_provider, model)
+                        _oa_audio_kwargs(effective_provider, model, voice_settings)
                     )
                 except (ImportError, AttributeError):
                     pass

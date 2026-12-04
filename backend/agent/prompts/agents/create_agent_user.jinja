@@ -5,6 +5,9 @@
 Datos del formulario:
 - Nombre: {{ name or "(sin nombre, elegilo vos)" }}
 - Descripción: {{ descripcion }}
+{% if color %}
+- Color hexadecimal: {{ color }}
+{% endif %}
 {% if agentes %}
 - Sub-agentes para delegar: {{ agentes | join(", ") }}
 {% endif %}

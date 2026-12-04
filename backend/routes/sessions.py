@@ -16,8 +16,11 @@ import sys
 from backend.agent.utils.error_logger import log_error
 from backend.agent.utils.db import db_transaction, get_connection
 from backend.agent.utils.queries import load_query
+from backend.agent.permissions import get_agent_parameters, get_agent_prompt
+from backend.agent.session_config import SessionChatConfig, default_chat_config
 
 from fastapi import APIRouter
+from fastapi.responses import JSONResponse
 
 # ---------------------------------------------------------------------------
 # Ensure the project root is in sys.path so absolute imports (backend.*)
@@ -263,8 +266,40 @@ async def get_session(session_id: str) -> dict:
             (int(m.get("total_tokens") or 0) for m in raw_messages),
             default=0,
         )
-        cw_str = session_manager.get_config("selected_model_context_window")
-        context_window = int(cw_str) if cw_str else None
+        metadata = session_manager.get_session_metadata(session_id)
+        raw_chat_config = metadata.get("chat_config")
+        try:
+            chat_config = SessionChatConfig.model_validate(
+                raw_chat_config if raw_chat_config is not None else default_chat_config()
+            )
+        except Exception as exc:
+            log_error(str(exc), source="sessions.py:get_session:chat_config")
+            return make_error_response(message="La configuración de la sesión es inválida.")
+
+        model = chat_config.model.model
+        provider = chat_config.model.provider
+        if chat_config.target.type == "agent" and chat_config.target.name:
+            params_result = get_agent_parameters(chat_config.target.name)
+            if params_result.get("status") == "success":
+                try:
+                    agent_parameters = json.loads(params_result.get("data", "{}"))
+                except (json.JSONDecodeError, TypeError) as exc:
+                    log_error(str(exc), source="sessions.py:get_session:agent_parameters")
+                    agent_parameters = {}
+                model = agent_parameters.get("model") or model
+                provider = agent_parameters.get("provider") or provider
+        try:
+            if provider.strip().upper() == "LOCAL":
+                from backend.agent.utils.model_resolver import get_ollama_context_window
+
+                context_window = get_ollama_context_window(model)
+            else:
+                from backend.agent.utils.model_catalog import get_context_window
+
+                context_window = get_context_window(provider, model)
+        except Exception as exc:
+            log_error(str(exc), source="sessions.py:get_session:context_window")
+            context_window = None
         percent = round((prompt_tokens / context_window) * 100, 2) if context_window else None
         # Fetch attachments for this session
         attachments = _fetch_attachments(session_id)
@@ -323,6 +358,7 @@ async def get_session(session_id: str) -> dict:
                 data={
                     "session_id": session_id,
                     "messages": mapped,
+                    "chat_config": chat_config.model_dump(mode="json"),
                     "context": {
                         "context_window": context_window,
                         "prompt_tokens": prompt_tokens,
@@ -337,6 +373,51 @@ async def get_session(session_id: str) -> dict:
         log_error(str(exc), source="sessions.py:get_session")
         logger.exception("Error loading session %s: %s", session_id, exc)
         return make_error_response(message="Error al obtener la sesión")
+
+
+@router.put("/sessions/{session_id}/config")
+async def update_session_config(session_id: str, chat_config: SessionChatConfig) -> dict:
+    """Persist the chat configuration owned by a session.
+
+    Args:
+        session_id: The session identifier.
+        chat_config: The validated session configuration.
+
+    Returns:
+        A contract response describing the update result.
+    """
+    if session_manager is None:
+        return make_error_response(message="Session manager no disponible")
+    if chat_config.target.type == "agent":
+        if not chat_config.target.name:
+            return JSONResponse(
+                status_code=422,
+                content=make_error_response(message="El agente seleccionado no es válido."),
+            )
+        prompt_result = get_agent_prompt(chat_config.target.name)
+        if prompt_result.get("status") != "success":
+            return JSONResponse(
+                status_code=422,
+                content=make_error_response(message="El agente seleccionado no existe."),
+            )
+
+    try:
+        result = session_manager.update_session_chat_config(
+            session_id,
+            chat_config.model_dump(mode="json"),
+        )
+        if result.get("status") == "success":
+            return result
+        if "not found" in str(result.get("message", "")).lower():
+            return JSONResponse(status_code=404, content=result)
+        return JSONResponse(status_code=500, content=result)
+    except Exception as exc:
+        log_error(str(exc), source="sessions.py:update_session_config")
+        logger.exception("Error updating session configuration %s: %s", session_id, exc)
+        return JSONResponse(
+            status_code=500,
+            content=make_error_response(message="Error al guardar la configuración de sesión."),
+        )
 
 
 @router.delete("/sessions/{session_id}")

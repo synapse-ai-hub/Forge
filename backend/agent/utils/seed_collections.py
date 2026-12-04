@@ -1,10 +1,10 @@
-"""Seed of the internal ``help`` collection.
+"""Seed and update the internal ``help`` collection.
 
 The documentation is shipped already vectorized in ``backend/agent/seeds/help.json``
 (one document per section, with its embedding), so loading it needs no API key
 and no embedding call. It runs from ``synapseForge init`` / ``update`` and at
-backend startup, and only fills the collection when it is empty: documents the
-user later changes with the collection methods are never overwritten.
+backend startup. A seed version tracks updates; only the shipped document IDs
+are upserted, so other documents in the collection are preserved.
 """
 
 from __future__ import annotations
@@ -26,15 +26,15 @@ _HELP_SEED = Path(__file__).resolve().parents[1] / "seeds" / "help.json"
 
 
 def seed_help_collection() -> int:
-    """Create the ``help`` collection from the shipped seed if it is empty.
+    """Create or update the ``help`` collection from the shipped seed.
 
     Mirrors ``VectorDB.get_or_create_collection`` (same metadata and
     embedding function class); the placeholder key is never used because the
-    vectors are precomputed.
+    vectors are precomputed. A matching seed version avoids repeated writes.
 
     Returns:
-        Number of documents added (0 when the collection already has content
-        or the seed is missing). Never raises.
+        Number of seeded documents added or updated (0 when the seed is already
+        current, missing, or incompatible). Never raises.
     """
     try:
         if not _HELP_SEED.is_file():
@@ -50,21 +50,40 @@ def seed_help_collection() -> int:
             embedding_function=GeminiEmbeddingFunction(api_key="seed-precomputed"),
             metadata={"embedding_model": _DEFAULT_MODEL, "hnsw:space": "cosine"},
         )
-        if collection.count() > 0:
-            return 0
         if seed.get("embedding_model") != _DEFAULT_MODEL:
             logger.warning(
                 "El seed de help usa '%s' y el RAG usa '%s': no se carga.",
                 seed.get("embedding_model"), _DEFAULT_MODEL,
             )
             return 0
-        collection.add(
+        seed_version = seed.get("seed_version")
+        if not isinstance(seed_version, int) or seed_version < 1:
+            logger.warning("El seed de help no tiene una versión válida.")
+            return 0
+        if not seed.get("ids") or len(seed["ids"]) != len(seed.get("metadatas", [])):
+            logger.warning("El seed de help no contiene documentos y metadatos compatibles.")
+            return 0
+        if collection.count() > 0:
+            existing = collection.get(ids=[seed["ids"][0]], include=["metadatas"])
+            existing_metadatas = existing.get("metadatas") or []
+            first_metadata = existing_metadatas[0] if existing_metadatas else None
+            if (
+                isinstance(first_metadata, dict)
+                and first_metadata.get("seed_version") == seed_version
+            ):
+                return 0
+        collection.upsert(
             ids=seed["ids"],
             documents=seed["documents"],
             metadatas=seed["metadatas"],
             embeddings=seed["embeddings"],
         )
-        logger.info("Colección '%s' cargada desde el seed: %d secciones.", HELP_COLLECTION, len(seed["ids"]))
+        logger.info(
+            "Colección '%s' sincronizada desde el seed versión %d: %d secciones.",
+            HELP_COLLECTION,
+            seed_version,
+            len(seed["ids"]),
+        )
         return len(seed["ids"])
     except Exception as exc:
         log_error(str(exc), source="seed_collections.py:seed_help_collection")

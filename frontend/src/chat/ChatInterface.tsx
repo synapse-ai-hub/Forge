@@ -30,6 +30,8 @@ import {
 import LogoImage from "../assets/logo_cliente.png";
 import chatService from "../services/chatService";
 import configService from "../services/configService";
+import type { AgentInfo } from "../services/configService";
+import type { SessionChatConfig } from "../services/sessionService";
 import approvalService from "../services/approvalService";
 import { MemoryApprovalModal, type PendingMemoryApproval } from "../components/MemoryApprovalModal";
 import type { AppNotification } from "../services/notificationService";
@@ -123,9 +125,16 @@ interface ChatInterfaceProps {
   setIsStreaming: React.Dispatch<React.SetStateAction<boolean>>;
   onShowHistory: () => void;
   sessionId: string | null;
-  onSessionStart: (id: string) => void;
+  chatConfig: SessionChatConfig;
+  onChatConfigChange: (config: SessionChatConfig) => void;
+  configSaveError: string | null;
+  onSessionStart: (id: string, fromTelegram?: boolean) => void;
   onNewChat: () => void;
-  onSessionEnd?: () => void;
+  onSessionEnd?: (
+    sessionId?: string,
+    usedCurrentConfig?: boolean,
+    requestAccepted?: boolean,
+  ) => void;
   onShowMetrics: () => void;
   onShowUsage?: () => void;
   onShowBilling?: () => void;
@@ -170,6 +179,9 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       setIsStreaming,
       onShowHistory,
       sessionId,
+      chatConfig,
+      onChatConfigChange,
+      configSaveError,
       onSessionStart,
       onNewChat,
       onSessionEnd,
@@ -203,6 +215,18 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   const [ollamaDefaultContext, setOllamaDefaultContext] = useState<number | null>(null);
   const [currentProvider, setCurrentProvider] = useState<string | null>(null);
   const [currentModel, setCurrentModel] = useState<string | null>(null);
+  const [availableAgents, setAvailableAgents] = useState<AgentInfo[]>([]);
+  const [agentLoadError, setAgentLoadError] = useState<string | null>(null);
+  const agentLoadSequence = useRef(0);
+  const selectedAgent = availableAgents.find(
+    (item) => item.name === chatConfig.target.name,
+  );
+  const agentColor =
+    selectedAgent?.color &&
+    typeof CSS !== "undefined" &&
+    CSS.supports("color", selectedAgent.color)
+      ? selectedAgent.color
+      : null;
   const { imageInputSupported, videoInputSupported, mediaSupportError } = useMediaInputSupport(
     currentModel,
     currentProvider,
@@ -356,30 +380,32 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   // immediately instead of waiting for the first token_counter event.
   // No polling: it is refreshed only by events (mount, model-changed,
   // session change, token_counter SSE).
-  const loadContextWindow = useCallback(() => {
-    configService
-      .getContextWindow()
-      .then((data) => {
-        if (cancelledRef.current) return;
-        if (data.context_window_tokens != null) {
-          setContextWindow(data.context_window_tokens);
-          // Recompute percent against the new window using the last known tokensUsed.
-          const used = tokensUsedRef.current;
-          if (used != null && data.context_window_tokens > 0) {
-            setContextPercent((used / data.context_window_tokens) * 100);
-          }
+  const loadContextWindow = useCallback(async () => {
+    try {
+      const [runtime, capabilities] = await Promise.all([
+        configService.getContextWindow(),
+        currentModel && currentProvider
+          ? configService.getModelCapabilities(currentModel, currentProvider).catch(() => null)
+          : Promise.resolve(null),
+      ]);
+      if (cancelledRef.current) return;
+      const contextWindow =
+        capabilities?.context_window ?? runtime.context_window_tokens;
+      if (contextWindow != null) {
+        setContextWindow(contextWindow);
+        const used = tokensUsedRef.current;
+        if (used != null && contextWindow > 0) {
+          setContextPercent((used / contextWindow) * 100);
         }
-        if (data.vram_gb != null) {
-          setVramGb(data.vram_gb);
-        }
-        if (data.ollama_default_context != null) {
-          setOllamaDefaultContext(data.ollama_default_context);
-        }
-      })
-      .catch(() => {
-        // Silent failure - context window info is optional
-      });
-  }, []);
+      }
+      if (runtime.vram_gb != null) setVramGb(runtime.vram_gb);
+      if (runtime.ollama_default_context != null) {
+        setOllamaDefaultContext(runtime.ollama_default_context);
+      }
+    } catch (err) {
+      console.error("Error cargando la ventana de contexto:", err);
+    }
+  }, [currentModel, currentProvider]);
 
   useEffect(() => {
     cancelledRef.current = false;
@@ -402,56 +428,43 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     return () => window.removeEventListener("model-changed", onModelChange);
   }, [loadContextWindow]);
 
-  // Load current provider
-  const loadCurrentProvider = useCallback(() => {
-    configService
-      .getModels()
-      .then((data) => {
-        if (cancelledRef.current) return;
-        setCurrentProvider(data.provider || null);
-        setCurrentModel(data.model || null);
-      })
-      .catch(() => {
-        if (!cancelledRef.current) {
-          setCurrentProvider(null);
-          setCurrentModel(null);
-        }
-      });
-  }, []);
-
-  useEffect(() => {
-    loadCurrentProvider();
-  }, [loadCurrentProvider]);
-
-  useEffect(() => {
-    const onModelChange = () => loadCurrentProvider();
-    window.addEventListener("model-changed", onModelChange);
-    return () => window.removeEventListener("model-changed", onModelChange);
-  }, [loadCurrentProvider]);
-
-  /* ---- blocked state: no provider/model selected yet ---- */
   const [modelSelected, setModelSelected] = useState<boolean | null>(null);
-  const loadModelSelected = useCallback(() => {
-    configService
-      .getModels()
-      .then((data) => {
-        if (cancelledRef.current) return;
-        setModelSelected(Boolean(data.model));
-      })
-      .catch(() => {
-        if (!cancelledRef.current) setModelSelected(null);
-      });
+  const reloadAvailableAgents = useCallback(async (): Promise<void> => {
+    const loadSequence = ++agentLoadSequence.current;
+    try {
+      const agents = await configService.getAgents();
+      if (loadSequence !== agentLoadSequence.current) return;
+      setAvailableAgents(agents);
+      setAgentLoadError(null);
+    } catch (err: unknown) {
+      if (loadSequence !== agentLoadSequence.current) return;
+      setAgentLoadError(
+        err instanceof Error ? err.message : "No se pudieron cargar los agentes.",
+      );
+    }
   }, []);
 
   useEffect(() => {
-    loadModelSelected();
-  }, [loadModelSelected]);
+    void reloadAvailableAgents();
+    window.addEventListener("focus", reloadAvailableAgents);
+    return () => {
+      agentLoadSequence.current += 1;
+      window.removeEventListener("focus", reloadAvailableAgents);
+    };
+  }, [reloadAvailableAgents]);
 
   useEffect(() => {
-    const onModelChange = () => loadModelSelected();
-    window.addEventListener("model-changed", onModelChange);
-    return () => window.removeEventListener("model-changed", onModelChange);
-  }, [loadModelSelected]);
+    const provider = selectedAgent?.provider || chatConfig.model.provider;
+    const model = selectedAgent?.model || chatConfig.model.model;
+    setCurrentProvider(provider || null);
+    setCurrentModel(model || null);
+    setModelSelected(Boolean(provider && model));
+  }, [
+    chatConfig.model.model,
+    chatConfig.model.provider,
+    selectedAgent?.model,
+    selectedAgent?.provider,
+  ]);
 
   const chatBlocked = modelSelected === false;
 
@@ -624,6 +637,31 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     onNewChat();
   }, [onNewChat, setIsStreaming, pendingMemoryApproval]);
 
+  const cycleChatTarget = useCallback((): void => {
+    const selectedIndex = availableAgents.findIndex(
+      (item) => item.name === chatConfig.target.name,
+    );
+    if (chatConfig.target.type === "router") {
+      const firstAgent = availableAgents[0];
+      if (firstAgent) {
+        onChatConfigChange({
+          ...chatConfig,
+          target: { type: "agent", name: firstAgent.name },
+          resources: firstAgent.resources,
+        });
+      }
+      return;
+    }
+    const nextAgent = availableAgents[selectedIndex + 1];
+    onChatConfigChange({
+      ...chatConfig,
+      target: nextAgent
+        ? { type: "agent", name: nextAgent.name }
+        : { type: "router", name: null },
+      ...(nextAgent ? { resources: nextAgent.resources } : {}),
+    });
+  }, [availableAgents, chatConfig, onChatConfigChange]);
+
   /* ---- send message ---- */
   const sendMessage = useCallback(
     async (
@@ -652,7 +690,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       } else if (telegramSessionId && telegramSessionId !== sessionId) {
         // A Telegram message arrived for a different (new) session: select it
         // exactly as the "new conversation" button does.
-        onSessionStart(telegramSessionId);
+        onSessionStart(telegramSessionId, true);
       }
 
       setInput("");
@@ -690,6 +728,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     let accumulatedContent = "";
     let accumulatedReasoning = "";
     let accumulatedBlocks: ContentBlock[] = [];
+    let requestAccepted = false;
 
     /** Helper: agrega/actualiza el último bloque reasoning con el contenido acumulado */
     function updateReasoningBlock(): void {
@@ -710,11 +749,16 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
         message: trimmed,
         files: currentFiles,
         sessionId: activeSessionId,
+        chatConfig:
+          telegramSessionId && telegramSessionId !== sessionId
+            ? undefined
+            : chatConfig,
         telegramChatId,
       });
 
       let retryActive = false;
       for await (const event of eventStream) {
+        requestAccepted = true;
         // console.log(`[DEBUG_TIEMPO_SSE] event received type=${event.type} — t=${performance.now()}, elapsed=${performance.now() - _t0}`);
         // El aviso de reintento es transitorio: desaparece con cualquier otro evento.
         if (retryActive && event.type !== "retry") {
@@ -841,6 +885,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
                   }
                 }
               }
+              requestAccepted = true;
               setMessages((prev) =>
                 prev.map((m) => {
                   if (m.id !== assistantId) return m;
@@ -1126,9 +1171,25 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
         // console.log(`[DEBUG_TIEMPO_SSE] finally setMessages — assistantId=${assistantId}, matchFound=${matched}, prevLen=${prev.length}, t=${performance.now()}`);
         return prev.map((m) => (m.id === assistantId ? { ...m, isStreaming: false, retryNotice: null } : m));
       });
-      onSessionEnd?.();
+      onSessionEnd?.(
+        activeSessionId || undefined,
+        !telegramSessionId || telegramSessionId === sessionId,
+        requestAccepted,
+      );
     }
-  }, [isStreaming, files, imageInputSupported, videoInputSupported, setMessages, setIsStreaming, sessionId, onSessionStart, verboseMode]);
+  }, [
+    isStreaming,
+    files,
+    imageInputSupported,
+    videoInputSupported,
+    setMessages,
+    setIsStreaming,
+    sessionId,
+    onSessionStart,
+    onSessionEnd,
+    verboseMode,
+    chatConfig,
+  ]);
 
   const sendMessageRef = useRef(sendMessage);
   sendMessageRef.current = sendMessage;
@@ -1354,12 +1415,17 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   /* ---- keyboard ---- */
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLTextAreaElement>) => {
+      if (e.key === "Tab") {
+        e.preventDefault();
+        cycleChatTarget();
+        return;
+      }
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         handleSend();
       }
     },
-    [handleSend],
+    [cycleChatTarget, handleSend],
   );
 
   /* ---- render ---- */
@@ -1698,6 +1764,16 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
               onDismiss={() => setFileWarning(null)}
             />
           )}
+          {agentLoadError && (
+            <p className="mb-2 text-xs text-red-500" role="alert">
+              No se pudieron cargar los agentes para el selector: {agentLoadError}
+            </p>
+          )}
+          {configSaveError && (
+            <p className="mb-2 text-xs text-red-500" role="alert">
+              No se pudo guardar la configuración de esta sesión: {configSaveError}
+            </p>
+          )}
 
           {/* File chips */}
           {files.length > 0 && (
@@ -1788,6 +1864,28 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
               title="Adjuntar archivos"
             >
               <Paperclip size={16} />
+            </button>
+
+            <button
+              type="button"
+              onClick={cycleChatTarget}
+              disabled={isStreaming || (availableAgents.length === 0 && chatConfig.target.type === "router")}
+              className="absolute bottom-3 left-12 max-w-[calc(100%-120px)] truncate rounded-full border bg-white px-2.5 py-1 text-[11px] font-semibold shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60"
+              style={
+                agentColor
+                  ? { color: agentColor, borderColor: agentColor }
+                  : undefined
+              }
+              aria-label={`Destino actual: ${
+                chatConfig.target.type === "agent"
+                  ? chatConfig.target.name || "Agente"
+                  : "Router"
+              }. Presioná TAB para cambiar.`}
+              title="Destino del chat. Presioná TAB para cambiar entre agentes y Router."
+            >
+              {chatConfig.target.type === "agent"
+                ? chatConfig.target.name || "Agente"
+                : "Router"}
             </button>
 
             {/* Audio recording button - next to send */}

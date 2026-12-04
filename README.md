@@ -84,9 +84,9 @@ The Forge turns those definitions into autonomous systems.
 - **Security** — rules against prompt injection, data leaks and dangerous commands or SQL; they go in the router prompt or, with the decision model enabled, the decision model enforces them as a guardrail on the user message
 - **Agent loop** — iterative reasoning → tool calling → execution → continuation, with streaming SSE
 - **Workflows** — deterministic DAG execution started with a play button: sequential steps, same-step nodes in parallel, background runs with retries, persisted results and notifications
-- **Memory** — persistent conversation indexing and cross-session retrieval, plus user preferences (`user_memory`): the router saves explicit preferences via `save_user_memory` (each save asks for confirmation in a modal), injects them into every turn, and they are managed (view/add/edit/delete) from Config
+- **Memory** — persistent conversation indexing and cross-session retrieval, plus user preferences (`user_memory`): `search_memory` and `save_user_memory` are always available to every agent and hidden from tool selectors; explicit preferences are injected into every turn and managed in Config
 - **Multi-provider LLM** — Ollama (local), curated cloud providers (OpenAI-compatible + Google)
-- **MCP integration** — connect external tool servers via the Model Context Protocol (stdio, HTTP or SSE), with an on/off switch per server
+- **MCP integration** — connect external tool servers via the Model Context Protocol (stdio, HTTP or SSE); server activation is global, while permissions limit tools per agent or session
 - **Scheduler** — workflows with a `schedule` block run on a schedule, notify via UI and Telegram
 
 ### You ship
@@ -160,6 +160,10 @@ An optional **decision model** (System One) can be enabled in **Config**, indepe
 ### Frontend
 
 React/Vite/TypeScript SPA with Tailwind v4 and shadcn/ui. Multi-page: chat, skill, tool, agent and workflow creation, RAG management, docs. SSE streaming, tool call visualization, context window gauge, scheduled tasks, usage and billing, metrics dashboard (sessions, messages, tools, models, costs, errors, workflows, creators and feedback, with time filters and CSV/JSON export), Telegram toggle. Deleting a conversation also deletes its long-term vector memory (`agent_conversations`).
+
+### Per-session chat and agents
+
+Each session stores and restores its own target (Router or an agent), provider, model, advanced parameters and resources. Press `TAB` in chat to change the target. Choosing a direct agent initially selects the tools, skills, RAG collections and sub-agents allowed by its YAML in **Resources**. A manual selection replaces those permissions for that chat; leaving it empty makes the direct agent use its YAML again. With no resource selection, Router uses its base read-and-delegate permissions; a selection limits those resources for that session only. When Router delegates with `task`, the sub-agent continues to follow its own YAML permissions. MCP servers are enabled globally, while Resources groups them according to the active target's permissions. The optional `color` frontmatter field goes below `description` and accepts a quoted hexadecimal value, for example `color: "#2F80ED"`; the agent creator also has a color picker.
 
 ### Providers
 

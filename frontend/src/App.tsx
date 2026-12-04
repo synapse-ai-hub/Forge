@@ -17,6 +17,8 @@ import { BillingTab } from "./components/BillingTab";
 import { SetupScreen } from "./components/SetupScreen";
 import { Sidebar } from "./components/Sidebar";
 import sessionService, {
+  DEFAULT_SESSION_CHAT_CONFIG,
+  type SessionChatConfig,
   type SessionMessage,
   type ContentBlock,
 } from "./services/sessionService";
@@ -139,6 +141,9 @@ function App() {
   const [showSidebarMenu, setShowSidebarMenu] = useState(false);
 
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
+  const [chatConfig, setChatConfig] = useState<SessionChatConfig>(DEFAULT_SESSION_CHAT_CONFIG);
+  const [configPersistedSessionId, setConfigPersistedSessionId] = useState<string | null>(null);
+  const [configSaveError, setConfigSaveError] = useState<string | null>(null);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [showMetrics, setShowMetrics] = useState(false);
   const [showUsage, setShowUsage] = useState(false);
@@ -228,6 +233,11 @@ function App() {
   const initialLoadRef = useRef(true);
   const chatRef = useRef<ChatInterfaceHandle>(null);
   const createWindowRef = useRef<Window | null>(null);
+  const configSaveChainRef = useRef(Promise.resolve());
+  const sessionLoadSequenceRef = useRef(0);
+  const currentSessionIdRef = useRef<string | null>(null);
+  const chatConfigRef = useRef(chatConfig);
+  chatConfigRef.current = chatConfig;
 
   // Load persisted verbose mode from backend on mount
   useEffect(() => {
@@ -301,7 +311,12 @@ const handleTelegramToggle = useCallback((val: boolean) => {
   }, [telegramCountdown]);
 
   const handleNewChat = useCallback(() => {
+    sessionLoadSequenceRef.current += 1;
+    currentSessionIdRef.current = null;
     setCurrentSessionId(null);
+    setChatConfig(DEFAULT_SESSION_CHAT_CONFIG);
+    setConfigPersistedSessionId(null);
+    setConfigSaveError(null);
     setMessages([WELCOME_MESSAGE]);
     setIsStreaming(false);
     setRefreshTrigger((t) => t + 1);
@@ -309,8 +324,25 @@ const handleTelegramToggle = useCallback((val: boolean) => {
     chatRef.current?.setContextInfo({ contextWindow: null, tokensUsed: 0, percent: 0 });
   }, []);
 
-  const handleSessionStart = useCallback((id: string) => {
+  const handleSessionStart = useCallback((id: string, fromTelegram: boolean = false) => {
+    sessionLoadSequenceRef.current += 1;
+    currentSessionIdRef.current = id;
     setCurrentSessionId(id);
+    setConfigPersistedSessionId(null);
+    setConfigSaveError(null);
+    if (fromTelegram) {
+      const requestSequence = sessionLoadSequenceRef.current;
+      void sessionService.getSession(id).then((data) => {
+        if (
+          requestSequence !== sessionLoadSequenceRef.current ||
+          currentSessionIdRef.current !== id
+        ) return;
+        setChatConfig(data.chat_config || DEFAULT_SESSION_CHAT_CONFIG);
+        setConfigPersistedSessionId(id);
+      }).catch((err: unknown) => {
+        console.error("Error cargando configuración de sesión de Telegram:", err);
+      });
+    }
     setRefreshTrigger((t) => t + 1);
     // Sync the new session as active so Telegram knows it (single source of truth)
     telegramService.setActiveSession(id).catch(() => {});
@@ -318,9 +350,15 @@ const handleTelegramToggle = useCallback((val: boolean) => {
 
   const handleSelectSession = useCallback(async (id: string) => {
     if (id === currentSessionId) return;
+    const requestSequence = ++sessionLoadSequenceRef.current;
     try {
       const data = await sessionService.getSession(id);
+      if (requestSequence !== sessionLoadSequenceRef.current) return;
+      currentSessionIdRef.current = id;
       setCurrentSessionId(id);
+      setChatConfig(data.chat_config || DEFAULT_SESSION_CHAT_CONFIG);
+      setConfigPersistedSessionId(id);
+      setConfigSaveError(null);
       setMessages([WELCOME_MESSAGE, ...mapSessionMessages(data.messages, id)]);
       setIsStreaming(false);
       // Restore the context-window gauge from the saved session data
@@ -339,9 +377,41 @@ const handleTelegramToggle = useCallback((val: boolean) => {
     }
   }, [currentSessionId]);
 
-  const handleSessionEnd = useCallback(() => {
-    setRefreshTrigger((t) => t + 1);
+  const persistSessionConfig = useCallback((sessionId: string, next: SessionChatConfig) => {
+    configSaveChainRef.current = configSaveChainRef.current.then(async () => {
+      try {
+        await sessionService.saveSessionConfig(sessionId, next);
+        if (currentSessionIdRef.current === sessionId) setConfigSaveError(null);
+      } catch (err: unknown) {
+        const message = err instanceof Error ? err.message : "No se pudo guardar la configuración.";
+        console.error("Error guardando configuración de sesión:", err);
+        if (currentSessionIdRef.current === sessionId) setConfigSaveError(message);
+      }
+    });
   }, []);
+
+  const handleChatConfigChange = useCallback((next: SessionChatConfig) => {
+    setChatConfig(next);
+    setConfigSaveError(null);
+    if (!currentSessionId || configPersistedSessionId !== currentSessionId) return;
+    persistSessionConfig(currentSessionId, next);
+  }, [currentSessionId, configPersistedSessionId, persistSessionConfig]);
+
+  const handleSessionEnd = useCallback((
+    endedSessionId?: string,
+    usedCurrentConfig: boolean = true,
+    requestAccepted: boolean = true,
+  ) => {
+    setRefreshTrigger((t) => t + 1);
+    if (
+      !usedCurrentConfig ||
+      !requestAccepted ||
+      !endedSessionId ||
+      endedSessionId !== currentSessionIdRef.current
+    ) return;
+    setConfigPersistedSessionId(endedSessionId);
+    persistSessionConfig(endedSessionId, chatConfigRef.current);
+  }, [persistSessionConfig]);
 
   const handleSessionTitleUpdate = useCallback((id: string, title: string) => {
     setRefreshTrigger((t) => t + 1);
@@ -491,6 +561,9 @@ const handleTelegramToggle = useCallback((val: boolean) => {
     <div className="h-screen bg-app-bg flex">
       <Sidebar
         activeSessionId={currentSessionId}
+        chatConfig={chatConfig}
+        onChatConfigChange={handleChatConfigChange}
+        configSaveError={configSaveError}
         onSelectSession={handleSelectSession}
         onNewChat={handleNewChat}
         refreshTrigger={refreshTrigger}
@@ -508,6 +581,9 @@ const handleTelegramToggle = useCallback((val: boolean) => {
           onShowHistory={() => setShowHistory(true)}
           onToggleSidebar={handleToggleSidebarMenu}
           sessionId={currentSessionId}
+          chatConfig={chatConfig}
+          onChatConfigChange={handleChatConfigChange}
+          configSaveError={configSaveError}
           onSessionStart={handleSessionStart}
           onNewChat={handleNewChat}
           onSessionEnd={handleSessionEnd}

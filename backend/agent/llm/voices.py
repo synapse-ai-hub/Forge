@@ -566,11 +566,16 @@ def read_stored_voice_settings() -> dict[str, Any]:
     return settings
 
 
-def build_openai_audio_kwargs(provider: str, model: str) -> dict[str, Any]:
+def build_openai_audio_kwargs(
+    provider: str,
+    model: str,
+    voice_settings: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Build OpenAI-style ``modalities``/``audio`` SDK kwargs.
 
-    Reads the persisted voice settings, validates them with
-    :func:`translate_voice` and returns the Chat Completions arguments
+    Reads the supplied voice settings, or the legacy persisted settings when
+    none are supplied, validates them with :func:`translate_voice` and returns
+    the Chat Completions arguments
     (``modalities=["text", "audio"]`` plus ``audio={"voice", "format"}``).
     The Chat Completions ``audio`` parameter only accepts ``voice`` and
     ``format`` (speed/instructions belong to other endpoints), so only
@@ -579,6 +584,7 @@ def build_openai_audio_kwargs(provider: str, model: str) -> dict[str, Any]:
     Args:
         provider: Provider id (must be OpenAI-speech compatible).
         model: Model id the settings apply to.
+        voice_settings: Optional per-session voice settings.
 
     Returns:
         SDK kwargs dict, or ``{}`` when the provider/model is not
@@ -590,7 +596,11 @@ def build_openai_audio_kwargs(provider: str, model: str) -> dict[str, Any]:
     try:
         if not _is_openai_speech_compatible(provider, model):
             return {}
-        stored = read_stored_voice_settings()
+        stored = (
+            read_stored_voice_settings()
+            if voice_settings is None
+            else voice_settings
+        )
         result = translate_voice(
             provider,
             model,

@@ -103,6 +103,9 @@ async def run_media_oneshot(
     stream_cancel_event: asyncio.Event | None = None,
     image_contents: list[tuple[str, str, bytes]] | None = None,
     video_contents: list[tuple[str, str, bytes]] | None = None,
+    model_override: str | None = None,
+    provider_override: str | None = None,
+    model_parameters: dict[str, Any] | None = None,
 ) -> AsyncGenerator[str, None]:
     """Run one media turn (TTS/image one-shot) without the agent loop.
 
@@ -120,6 +123,9 @@ async def run_media_oneshot(
         stream_cancel_event: Optional cancellation event.
         image_contents: Optional ``(filename, MIME type, bytes)`` images.
         video_contents: Optional ``(filename, MIME type, bytes)`` videos.
+        model_override: Optional model resolved for the active session.
+        provider_override: Optional provider resolved for the active session.
+        model_parameters: Optional session and agent model parameter overrides.
 
     Yields:
         SSE-formatted strings (``audio``/``image``, ``usage``,
@@ -134,8 +140,8 @@ async def run_media_oneshot(
         """Format a payload dict as an SSE line."""
         return f"data: {json.dumps(payload, ensure_ascii=False)}\n\n"
 
-    model = getattr(agent, "_resolved_model", None)
-    provider = getattr(agent, "provider", None)
+    model = model_override or getattr(agent, "_resolved_model", None)
+    provider = provider_override or getattr(agent, "provider", None)
     if isinstance(provider, str):
         provider = provider.strip() or None
 
@@ -146,6 +152,13 @@ async def run_media_oneshot(
         kind = "media"
     if kind not in ("audio", "image"):
         kind = "media"
+    parameters = model_parameters or {}
+    voice_settings = {
+        "voice": parameters.get("voice"),
+        "speed": parameters.get("voice_speed"),
+        "instructions": parameters.get("voice_instructions"),
+        "audio_format": parameters.get("voice_format"),
+    }
 
     # --- Save user message (clean: text only, no attachments, no history) ---
     # Idempotent: retried requests must not duplicate the user row.
@@ -214,12 +227,23 @@ async def run_media_oneshot(
             agent.llm_process(
                 model,
                 messages=[{"role": "user", "content": model_input}],
-                temperature=0.0,
-                top_p=0.5,
-                max_tokens=8192,
-                reasoning=False,
+                temperature=parameters.get("temperature")
+                if parameters.get("temperature") is not None
+                else 0.0,
+                top_p=parameters.get("top_p")
+                if parameters.get("top_p") is not None
+                else 0.5,
+                max_tokens=parameters.get("max_tokens")
+                if parameters.get("max_tokens") is not None
+                else 8192,
+                reasoning=parameters.get("reasoning")
+                if parameters.get("reasoning") is not None
+                else False,
+                budget_tokens=parameters.get("budget_tokens"),
+                response_format=parameters.get("response_format"),
                 provider=provider,
                 output=kind if kind in ("audio", "image") else None,
+                voice_settings=voice_settings,
             ),
             timeout=300,
         )
