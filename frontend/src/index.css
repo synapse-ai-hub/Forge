@@ -263,6 +263,12 @@ body {
   background-image: linear-gradient(to right, #4f46e5, #8b5cf6);
   color: #ffffff;
 }
+.action-btn:not(.action-btn--stop):disabled {
+  background-image: none;
+  background-color: #e5e7eb;
+  color: #9ca3af;
+  cursor: not-allowed;
+}
 .action-btn--stop,
 .action-btn--stop:hover:not(:disabled) {
   background-image: none;
