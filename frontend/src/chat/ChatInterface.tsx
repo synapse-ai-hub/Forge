@@ -87,6 +87,7 @@ const MAX_AUDIO_INPUT_SIZE = 25_000_000;
 const MAX_FILES = 3;
 const MAX_TOTAL_SIZE = 100 * 1024 * 1024; // 100 MB total
 const CHAT_DOCUMENT_ACCEPT = ".csv,.xlsx,.xls,.pdf,.docx,.doc,.txt,.md,.json,.xml";
+const CHAT_INPUT_MAX_HEIGHT = 180;
 
 /* ------------------------------------------------------------------ */
 /*  Helpers                                                           */
@@ -538,7 +539,9 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     const ta = textareaRef.current;
     if (ta) {
       ta.style.height = "auto";
-      ta.style.height = `${Math.min(ta.scrollHeight, 220)}px`;
+      const contentHeight = ta.scrollHeight;
+      ta.style.height = `${Math.min(contentHeight, CHAT_INPUT_MAX_HEIGHT)}px`;
+      ta.style.overflowY = contentHeight > CHAT_INPUT_MAX_HEIGHT ? "auto" : "hidden";
     }
   }, [input]);
 
@@ -1820,8 +1823,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
             onChange={handleFilesSelected}
           />
 
-          {/* Textarea wrapper with buttons inside */}
-          <div className="relative">
+          <div className="relative min-w-0 rounded-2xl border border-app-border bg-white transition-colors focus-within:border-app-primary focus-within:ring-2 focus-within:ring-app-primary/30">
             <textarea
               ref={textareaRef}
               value={input}
@@ -1839,131 +1841,129 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
                   : "Escribí tu consulta..."
               }
               rows={1}
-              className="w-full resize-none rounded-2xl border border-app-border
-                         bg-white disabled:bg-gray-50 disabled:text-gray-400
+              className="block w-full resize-none rounded-t-2xl border-0
+                         bg-transparent disabled:bg-gray-50 disabled:text-gray-400
                          text-app-text placeholder:text-app-text-secondary
-                         focus:outline-none focus:ring-2 focus:ring-app-primary/30 focus:border-app-primary
+                         focus:outline-none focus:ring-0
                          transition-colors
-                         pt-3 sm:pt-4 pb-[52px] sm:pb-[64px] pr-24 sm:pr-24 pl-12 sm:pl-12
-                         min-h-[80px] sm:min-h-[100px]"
+                         overflow-y-auto px-3 pt-3 pb-2 sm:pt-4
+                         min-h-[44px] sm:min-h-[52px]"
               style={{
-                maxHeight: "220px",
+                maxHeight: `${CHAT_INPUT_MAX_HEIGHT}px`,
               }}
             />
 
-{/* Attach button - bottom left */}
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={chatBlocked || isRecordingAudio || isTranscribingAudio}
-               className="absolute bottom-3 left-3 w-7 h-7 sm:w-8 sm:h-8 rounded-full
-                          flex items-center justify-center
-                          bg-app-primary/10 hover:bg-app-primary/20 disabled:opacity-40 disabled:cursor-not-allowed
-                          text-app-primary transition-all duration-150"
-              aria-label="Adjuntar archivos"
-              title="Adjuntar archivos"
-            >
-              <Paperclip size={16} />
-            </button>
+            <div className="flex min-w-0 items-center justify-between gap-2 px-3 pb-2">
+              <div className="flex min-w-0 flex-1 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={chatBlocked || isRecordingAudio || isTranscribingAudio}
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full
+                             bg-app-primary/10 text-app-primary transition-all duration-150
+                             hover:bg-app-primary/20 disabled:cursor-not-allowed disabled:opacity-40
+                             sm:h-8 sm:w-8"
+                  aria-label="Adjuntar archivos"
+                  title="Adjuntar archivos"
+                >
+                  <Paperclip size={16} />
+                </button>
 
-            <button
-              type="button"
-              onClick={cycleChatTarget}
-              disabled={isStreaming || (availableAgents.length === 0 && chatConfig.target.type === "router")}
-              className="absolute bottom-3 left-12 max-w-[calc(100%-120px)] truncate rounded-full border bg-white px-2.5 py-1 text-[11px] font-semibold shadow-sm transition-colors disabled:cursor-not-allowed disabled:opacity-60"
-              style={
-                agentColor
-                  ? { color: agentColor, borderColor: agentColor }
-                  : undefined
-              }
-              aria-label={`Destino actual: ${
-                chatConfig.target.type === "agent"
-                  ? chatConfig.target.name || "Agente"
-                  : "Router"
-              }. Presioná TAB para cambiar.`}
-              title="Destino del chat. Presioná TAB para cambiar entre agentes y Router."
-            >
-              {chatConfig.target.type === "agent"
-                ? chatConfig.target.name || "Agente"
-                : "Router"}
-            </button>
+                <button
+                  type="button"
+                  onClick={cycleChatTarget}
+                  disabled={isStreaming || (availableAgents.length === 0 && chatConfig.target.type === "router")}
+                  className="min-w-0 max-w-[calc(100%-40px)] truncate rounded-full border bg-white
+                             px-2.5 py-1 text-[11px] font-semibold shadow-sm transition-colors
+                             disabled:cursor-not-allowed disabled:opacity-60"
+                  style={
+                    agentColor
+                      ? { color: agentColor, borderColor: agentColor }
+                      : undefined
+                  }
+                  aria-label={`Destino actual: ${
+                    chatConfig.target.type === "agent"
+                      ? chatConfig.target.name || "Agente"
+                      : "Router"
+                  }. Presioná TAB para cambiar.`}
+                  title="Destino del chat. Presioná TAB para cambiar entre agentes y Router."
+                >
+                  {chatConfig.target.type === "agent"
+                    ? chatConfig.target.name || "Agente"
+                    : "Router"}
+                </button>
+              </div>
 
-            {/* Audio recording button - next to send */}
-            <button
-              type="button"
-              onClick={isRecordingAudio ? stopAudioRecording : () => void startAudioRecording()}
-              disabled={!isRecordingAudio && (chatBlocked || isStreaming || isTranscribingAudio)}
-              className={`absolute bottom-3 right-12 w-7 h-7 sm:w-8 sm:h-8 rounded-full
-                          flex items-center justify-center transition-all duration-150
-                          disabled:opacity-40 disabled:cursor-not-allowed
-                          ${isRecordingAudio
-                            ? "bg-red-100 hover:bg-red-200 text-red-600"
-                            : "bg-app-primary/10 hover:bg-app-primary/20 text-app-primary"}`}
-              aria-label={
-                isRecordingAudio
-                  ? "Detener grabación de audio"
-                  : isTranscribingAudio
-                    ? "Transcribiendo audio"
-                    : "Grabar audio"
-              }
-              title={
-                isRecordingAudio
-                  ? "Detener grabación"
-                  : isTranscribingAudio
-                    ? "Transcribiendo audio..."
-                    : "Grabar audio"
-              }
-              aria-pressed={isRecordingAudio}
-            >
-              {isRecordingAudio ? (
-                <Square size={13} />
-              ) : isTranscribingAudio ? (
-                <LoaderCircle size={16} className="animate-spin" />
-              ) : (
-                <Mic size={16} />
-              )}
-            </button>
+              <div className="flex shrink-0 items-center gap-2">
+                <button
+                  type="button"
+                  onClick={isRecordingAudio ? stopAudioRecording : () => void startAudioRecording()}
+                  disabled={!isRecordingAudio && (chatBlocked || isStreaming || isTranscribingAudio)}
+                  className={`flex h-7 w-7 items-center justify-center rounded-full transition-all duration-150
+                              disabled:cursor-not-allowed disabled:opacity-40 sm:h-8 sm:w-8
+                              ${isRecordingAudio
+                                ? "bg-red-100 text-red-600 hover:bg-red-200"
+                                : "bg-app-primary/10 text-app-primary hover:bg-app-primary/20"}`}
+                  aria-label={
+                    isRecordingAudio
+                      ? "Detener grabación de audio"
+                      : isTranscribingAudio
+                        ? "Transcribiendo audio"
+                        : "Grabar audio"
+                  }
+                  title={
+                    isRecordingAudio
+                      ? "Detener grabación"
+                      : isTranscribingAudio
+                        ? "Transcribiendo audio..."
+                        : "Grabar audio"
+                  }
+                  aria-pressed={isRecordingAudio}
+                >
+                  {isRecordingAudio ? (
+                    <Square size={13} />
+                  ) : isTranscribingAudio ? (
+                    <LoaderCircle size={16} className="animate-spin" />
+                  ) : (
+                    <Mic size={16} />
+                  )}
+                </button>
 
-            {/* Send / Stop button - bottom right */}
-            {isStreaming ? (
-              <button
-                type="button"
-                onClick={handleCancel}
-                className="absolute bottom-3 right-3 w-7 h-7 sm:w-8 sm:h-8 rounded-full
-                           flex items-center justify-center
-                           bg-app-primary/20 hover:bg-app-primary/30
-                           text-app-primary
-                           hover:opacity-90 active:scale-95
-                           transition-all duration-150 shadow-sm"
-                aria-label="Detener generación"
-              >
-                <Square size={14} />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={handleSend}
-                disabled={!input.trim() || chatBlocked || isRecordingAudio || isTranscribingAudio}
-                className="absolute bottom-3 right-3 w-7 h-7 sm:w-8 sm:h-8 rounded-full
-                           flex items-center justify-center
-                           bg-gradient-to-r from-app-primary to-app-gradient-secondary
-                           hover:opacity-90 active:scale-95
-                           transition-all duration-150 shadow-sm
-                           disabled:opacity-40 disabled:cursor-not-allowed"
-                 aria-label="Enviar mensaje"
-              >
-                 <Send size={14} className="text-app-primary-text" />
-              </button>
+                {isStreaming ? (
+                  <button
+                    type="button"
+                    onClick={handleCancel}
+                    className="flex h-7 w-7 items-center justify-center rounded-full
+                               bg-app-primary/20 text-app-primary shadow-sm transition-all duration-150
+                               hover:opacity-90 active:scale-95 sm:h-8 sm:w-8"
+                    aria-label="Detener generación"
+                  >
+                    <Square size={14} />
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={handleSend}
+                    disabled={!input.trim() || chatBlocked || isRecordingAudio || isTranscribingAudio}
+                    className="flex h-7 w-7 items-center justify-center rounded-full
+                               bg-gradient-to-r from-app-primary to-app-gradient-secondary
+                               shadow-sm transition-all duration-150 hover:opacity-90 active:scale-95
+                               disabled:cursor-not-allowed disabled:opacity-40 sm:h-8 sm:w-8"
+                    aria-label="Enviar mensaje"
+                  >
+                    <Send size={14} className="text-app-primary-text" />
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {isStreaming && (
+              <div
+                className="activity-bar absolute left-0 right-0 pointer-events-none"
+                style={{ bottom: "-4px" }}
+                aria-hidden="true"
+              />
             )}
-          {/* Línea de actividad — misma condición que el botón de detener: desde que se envía hasta que termina el turno.
-              Dentro del wrapper relativo del textarea, pegada al borde inferior. */}
-          {isStreaming && (
-            <div
-              className="activity-bar absolute left-0 right-0 pointer-events-none"
-              style={{ bottom: "-4px" }}
-              aria-hidden="true"
-            />
-          )}
           </div>
         </div>
       </div>

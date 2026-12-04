@@ -533,7 +533,10 @@ const handleTelegramToggle = useCallback((val: boolean) => {
             if (createWindowRef.current) {
               createWindowRef.current.close();
             }
-            createWindowRef.current = window.open(`${base}/${page}`, "_blank");
+            const url = new URL(`${base}/${page}`);
+            url.searchParams.set("session_model", chatConfigRef.current.model.model);
+            url.searchParams.set("session_provider", chatConfigRef.current.model.provider);
+            createWindowRef.current = window.open(url.toString(), "_blank");
           }
         } else if (action === "close") {
           if (createWindowRef.current) {

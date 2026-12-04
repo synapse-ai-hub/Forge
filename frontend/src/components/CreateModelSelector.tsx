@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Check } from "lucide-react";
 import { API_BASE_URL } from "../config/api";
+import { readCreatorSessionModel } from "../utils/creatorModel";
 
 const API = API_BASE_URL + "/api";
 
@@ -102,6 +103,7 @@ export function CreateModelSelector({
   }, [provider, model, onApply, onSelectionChange]);
 
   const dirty = !applied || applied.model !== model || applied.provider !== provider;
+  const inheritedSessionModel = readCreatorSessionModel();
 
   return (
     <div>
@@ -109,7 +111,15 @@ export function CreateModelSelector({
         Proveedor y modelo <span className="text-xs text-app-text-secondary">(opcional)</span>
       </label>
       <p className="text-xs text-app-text-secondary mb-2">
-        Elegí con qué modelo cloud se crea este elemento. Si no aplicás ninguno, se usa el modelo por defecto.
+        {inheritedSessionModel.model && inheritedSessionModel.provider ? (
+          <>
+            Modelo activo de la sesión:{" "}
+            <strong>{inheritedSessionModel.provider} / {inheritedSessionModel.model}</strong>.
+            Si no aplicás otra selección, se usará ese modelo.
+          </>
+        ) : (
+          "Elegí con qué modelo cloud se crea este elemento. Si no aplicás ninguno, se usa el modelo por defecto."
+        )}
       </p>
       {error && <p className="text-xs text-red-500 mb-2">{error}</p>}
       <div className="flex gap-2">

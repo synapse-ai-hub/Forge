@@ -1,12 +1,19 @@
 import { Wrench, Puzzle, Brain, Database, Workflow } from "lucide-react";
 import { useCallback } from "react";
+import type { SessionChatConfig } from "../services/sessionService";
 import { Button } from "./ui/button";
 
-export function CreateTab() {
-  const openPage = useCallback((page: string) => {
-    const base = window.location.origin;
-    window.open(`${base}/${page}`, "_blank", "noopener,noreferrer");
-  }, []);
+interface CreateTabProps {
+  sessionModel: Pick<SessionChatConfig["model"], "model" | "provider">;
+}
+
+export function CreateTab({ sessionModel }: CreateTabProps) {
+  const openPage = useCallback((page: string): void => {
+    const url = new URL(`${window.location.origin}/${page}`);
+    url.searchParams.set("session_model", sessionModel.model);
+    url.searchParams.set("session_provider", sessionModel.provider);
+    window.open(url.toString(), "_blank", "noopener,noreferrer");
+  }, [sessionModel.model, sessionModel.provider]);
 
   return (
     <div className="flex-1 overflow-y-auto p-4 space-y-4">

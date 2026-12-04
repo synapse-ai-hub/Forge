@@ -13,6 +13,7 @@ import { flushSync } from "react-dom";
 import { Send, Square, Plus, Trash2, Download, Play, ShieldCheck, Paperclip } from "lucide-react";
 import { FileChip, FileWarningBanner, MessageRow } from "../components/chatBlocks";
 import { CreateModelSelector } from "../components/CreateModelSelector";
+import { readCreatorSessionModel } from "../utils/creatorModel";
 import type { Message, ContentBlock } from "../App";
 import { saveFileWithPicker, fetchConversationMarkdown } from "../utils/conversationExport";
 import { API_BASE_URL, type ApiResponse } from "../config/api";
@@ -71,6 +72,7 @@ const TIPOS_CAMPO = ["string", "number", "boolean", "object", "array"] as const;
 
 export function ToolInterface() {
   /* ---- state ---- */
+  const inheritedSessionModel = readCreatorSessionModel();
   const [setupDone, setSetupDone] = useState(false);
   const [nombre, setNombre] = useState("");
   const [descripcion, setDescripcion] = useState("");
@@ -94,8 +96,10 @@ export function ToolInterface() {
     },
     [],
   );
-  const capabilityModel = createModelSelectionPending ? draftCreateModel : createModel;
-  const capabilityProvider = createModelSelectionPending ? draftCreateProvider : createProvider;
+  const effectiveModel = createModel ?? inheritedSessionModel.model;
+  const effectiveProvider = createProvider ?? inheritedSessionModel.provider;
+  const capabilityModel = createModelSelectionPending ? draftCreateModel : effectiveModel;
+  const capabilityProvider = createModelSelectionPending ? draftCreateProvider : effectiveProvider;
   const {
     imageInputSupported,
     videoInputSupported,
@@ -405,8 +409,8 @@ export function ToolInterface() {
         formData.append("creator_id", creatorIdRef.current);
         formData.append("parametros", JSON.stringify(parametros.filter((p) => p.name.trim())));
         formData.append("datos", JSON.stringify(datos.filter((d) => d.name.trim())));
-        if (createModel) formData.append("model", createModel);
-        if (createProvider) formData.append("provider", createProvider);
+        if (effectiveModel) formData.append("model", effectiveModel);
+        if (effectiveProvider) formData.append("provider", effectiveProvider);
         archivos.forEach((f) => formData.append("files", f));
 
         const resp = await fetch(`${API}/create/tool`, {
@@ -642,6 +646,8 @@ export function ToolInterface() {
       datos,
       createModel,
       createProvider,
+      effectiveModel,
+      effectiveProvider,
       createModelSelectionPending,
       imageInputSupported,
       videoInputSupported,

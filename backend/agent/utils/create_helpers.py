@@ -31,7 +31,7 @@ from backend.agent.permissions import get_tool_permissions
 from backend.agent.utils import provider_keys
 from backend.agent.utils.error_logger import log_error
 from backend.agent.utils.rate_limit_handler import classify_error_category, get_retry_delay
-from backend.instances import agent
+from backend.instances import agent, session_manager
 
 logger = logging.getLogger(__name__)
 
@@ -167,21 +167,32 @@ def resolve_create_model_provider(
 ) -> tuple[str, str]:
     """Resolve the (model, provider) honoring the user's per-task selection.
 
-    The creation interfaces let the user pick a cloud provider and model for
-    a single creation task (ephemeral, never persisted). Only cloud providers
-    with an instantiated client are accepted; anything else falls back to the
-    default resolution (``_resolve_create_model_provider``).
+    The creation interfaces inherit the active session model and may override
+    it for a single creation task (ephemeral, never persisted). Cloud
+    providers need an instantiated client, while local models must exist in
+    the startup provider cache. Invalid selections fall back to the default
+    resolution (``_resolve_create_model_provider``).
 
     Args:
         model: Model identifier chosen by the user.
-        provider: Curated cloud provider name chosen by the user (any
-            OpenAI-compatible provider or ``google``).
+        provider: Curated provider name, including ``LOCAL``.
 
     Returns:
         Tuple of ``(model, provider)``.
     """
     prov_u = (provider or "").strip()
     model_clean = (model or "").strip()
+    if model_clean and prov_u.upper() == "LOCAL" and session_manager is not None:
+        local_provider = next(
+            (
+                cached
+                for cached in session_manager.get_providers()
+                if cached["provider"].upper() == "LOCAL"
+            ),
+            None,
+        )
+        if local_provider is not None and model_clean in local_provider["models"]:
+            return model_clean, local_provider["provider"]
     if model_clean and _cloud_client_available(prov_u):
         return model_clean, prov_u
     return _resolve_create_model_provider()

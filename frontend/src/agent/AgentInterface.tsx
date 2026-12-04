@@ -37,6 +37,7 @@ import {
   isSupportedVideoFile,
   withOptionalMediaAccept,
 } from "../utils/fileAttachments";
+import { readCreatorSessionModel } from "../utils/creatorModel";
 
 const API = API_BASE_URL + "/api";
 
@@ -72,6 +73,7 @@ function generateId(): string {
  */
 export function AgentInterface(): ReactElement {
   /* ---- state ---- */
+  const inheritedSessionModel = readCreatorSessionModel();
   const [setupDone, setSetupDone] = useState(false);
   const [nombre, setNombre] = useState("");
   const [descripcion, setDescripcion] = useState("");
@@ -98,8 +100,10 @@ export function AgentInterface(): ReactElement {
     },
     [],
   );
-  const capabilityModel = createModelSelectionPending ? draftCreateModel : createModel;
-  const capabilityProvider = createModelSelectionPending ? draftCreateProvider : createProvider;
+  const effectiveModel = createModel ?? inheritedSessionModel.model;
+  const effectiveProvider = createProvider ?? inheritedSessionModel.provider;
+  const capabilityModel = createModelSelectionPending ? draftCreateModel : effectiveModel;
+  const capabilityProvider = createModelSelectionPending ? draftCreateProvider : effectiveProvider;
   const {
     imageInputSupported,
     videoInputSupported,
@@ -368,8 +372,8 @@ export function AgentInterface(): ReactElement {
         if (nombre) formData.append("name", nombre);
         if (color) formData.append("color", color);
         formData.append("creator_id", creatorIdRef.current);
-        if (createModel) formData.append("model", createModel);
-        if (createProvider) formData.append("provider", createProvider);
+        if (effectiveModel) formData.append("model", effectiveModel);
+        if (effectiveProvider) formData.append("provider", effectiveProvider);
         for (const [k, v] of Object.entries(sel)) {
           formData.append(k, typeof v === "string" ? v : JSON.stringify(v ?? []));
         }
@@ -601,6 +605,8 @@ export function AgentInterface(): ReactElement {
       color,
       createModel,
       createProvider,
+      effectiveModel,
+      effectiveProvider,
       createModelSelectionPending,
       seleccion,
       imageInputSupported,

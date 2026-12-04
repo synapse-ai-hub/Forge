@@ -12,6 +12,7 @@ import { flushSync } from "react-dom";
 import { Send, Square, Download, Play, ShieldCheck, Paperclip } from "lucide-react";
 import { FileChip, FileWarningBanner, MessageRow } from "../components/chatBlocks";
 import { CreateModelSelector } from "../components/CreateModelSelector";
+import { readCreatorSessionModel } from "../utils/creatorModel";
 import { ResourceCards } from "../components/ResourceCards";
 import { SchedulePicker, type ScheduleSlot } from "../components/SchedulePicker";
 import {
@@ -69,6 +70,7 @@ function generateId(): string {
 
 export function WorkflowInterface() {
   /* ---- state ---- */
+  const inheritedSessionModel = readCreatorSessionModel();
   const [setupDone, setSetupDone] = useState(false);
   const [nombre, setNombre] = useState("");
   const [descripcion, setDescripcion] = useState("");
@@ -92,8 +94,10 @@ export function WorkflowInterface() {
     },
     [],
   );
-  const capabilityModel = createModelSelectionPending ? draftCreateModel : createModel;
-  const capabilityProvider = createModelSelectionPending ? draftCreateProvider : createProvider;
+  const effectiveModel = createModel ?? inheritedSessionModel.model;
+  const effectiveProvider = createProvider ?? inheritedSessionModel.provider;
+  const capabilityModel = createModelSelectionPending ? draftCreateModel : effectiveModel;
+  const capabilityProvider = createModelSelectionPending ? draftCreateProvider : effectiveProvider;
   const {
     imageInputSupported,
     videoInputSupported,
@@ -419,8 +423,8 @@ export function WorkflowInterface() {
         formData.append("descripcion", texto);
         if (nombre) formData.append("name", nombre);
         formData.append("creator_id", creatorIdRef.current);
-        if (createModel) formData.append("model", createModel);
-        if (createProvider) formData.append("provider", createProvider);
+        if (effectiveModel) formData.append("model", effectiveModel);
+        if (effectiveProvider) formData.append("provider", effectiveProvider);
         for (const [k, v] of Object.entries(sel)) {
           formData.append(k, typeof v === "string" ? v : JSON.stringify(v ?? []));
         }
@@ -678,6 +682,8 @@ export function WorkflowInterface() {
       nombre,
       createModel,
       createProvider,
+      effectiveModel,
+      effectiveProvider,
       createModelSelectionPending,
       seleccion,
       scheduleEnabled,
