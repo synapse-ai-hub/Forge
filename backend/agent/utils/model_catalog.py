@@ -51,6 +51,18 @@ _TIMEOUT_SECONDS = 30
 # Stored per provider in ``config_kv`` (key: ``catalog_sync_v_{provider}``).
 _SYNC_CODE_VERSION = 2
 
+_MODELS_DEV_SOURCE: dict[str, str] = {
+    "xiaomi-token-cn": "xiaomi",
+    "xiaomi-token-sgp": "xiaomi",
+    "xiaomi-token-ams": "xiaomi",
+}
+"""Registry provider id → models.dev provider id when they differ.
+
+The Xiaomi Token Plan clusters are separate registry providers (their own
+base URL and key) but models.dev only knows the ``xiaomi`` entry, so their
+catalog rows are extracted from there and re-keyed under the cluster id.
+"""
+
 
 # ---------------------------------------------------------------------------
 # Database helpers
@@ -418,7 +430,9 @@ def sync_catalog(provider: str) -> dict:
                 if model_type is None:
                     return {"status": "error", "message": f"Could not fetch models.dev: {e}"}
                 continue
-            for row in _extract_provider_models(catalog, provider):
+            source = _MODELS_DEV_SOURCE.get(provider, provider)
+            for row in _extract_provider_models(catalog, source):
+                row["provider"] = provider
                 merged[row["model_id"]] = row
         # OpenRouter gap fill: models.dev catalogs no embedding/speech/
         # transcription entries for openrouter. Supplement only adds model

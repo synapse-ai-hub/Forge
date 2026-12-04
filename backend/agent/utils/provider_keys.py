@@ -74,10 +74,32 @@ PROVIDER_REGISTRY: dict[str, dict[str, str | None]] = {
         "base_url": "https://api.x.ai/v1",
         "key_url": "https://console.x.ai/",
     },
+    # Xiaomi MiMo: pay-as-you-go plus the three Token Plan clusters (the
+    # region cannot be derived from the key — the docs say the Base URL
+    # shown on the Token Plan page prevails, and the official plugins list
+    # each cluster as its own provider).
     "xiaomi": {
         "label": "Xiaomi MiMo",
         "api_type": "openai-compatible",
         "base_url": "https://api.xiaomimimo.com/v1",
+        "key_url": None,
+    },
+    "xiaomi-token-cn": {
+        "label": "Xiaomi MiMo Token Plan (China)",
+        "api_type": "openai-compatible",
+        "base_url": "https://token-plan-cn.xiaomimimo.com/v1",
+        "key_url": None,
+    },
+    "xiaomi-token-sgp": {
+        "label": "Xiaomi MiMo Token Plan (Singapore)",
+        "api_type": "openai-compatible",
+        "base_url": "https://token-plan-sgp.xiaomimimo.com/v1",
+        "key_url": None,
+    },
+    "xiaomi-token-ams": {
+        "label": "Xiaomi MiMo Token Plan (Europe)",
+        "api_type": "openai-compatible",
+        "base_url": "https://token-plan-ams.xiaomimimo.com/v1",
         "key_url": None,
     },
     "togetherai": {
