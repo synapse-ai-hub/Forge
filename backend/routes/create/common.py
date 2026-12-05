@@ -142,14 +142,7 @@ async def process_creator_attachments(
 
     from backend.agent.utils.db import db_transaction
     from backend.instances import agent
-    import httpx
 
-    from backend.agent.utils.audio_transcription import (
-        TranscriptionConfigurationError,
-        TranscriptionProviderError,
-        UnsupportedAudioFormatError,
-        transcribe_audio_with_groq,
-    )
     from backend.agent.utils.media_inputs import (
         get_audio_mime_type,
         get_image_mime_type,
@@ -268,6 +261,22 @@ async def process_creator_attachments(
                     mime_type,
                     len(content),
                 )
+                if supports_audio:
+                    file_contents.append(
+                        (filename, "[Audio adjunto; contenido de audio disponible para el modelo.]")
+                    )
+                    audio_contents.append((filename, mime_type, content))
+                    continue
+
+                import httpx
+
+                from backend.agent.utils.audio_transcription import (
+                    TranscriptionConfigurationError,
+                    TranscriptionProviderError,
+                    UnsupportedAudioFormatError,
+                    transcribe_audio_with_groq,
+                )
+
                 try:
                     transcript = await transcribe_audio_with_groq(
                         content,
@@ -289,17 +298,11 @@ async def process_creator_attachments(
                         f"No se pudo transcribir el audio {filename}."
                     ) from exc
                 raw_files[-1] = (filename, content, transcript)
-                if supports_audio:
-                    file_contents.append(
-                        (filename, "[Audio adjunto; contenido de audio disponible para el modelo.]")
+                if not transcript:
+                    raise ValueError(
+                        f"No se detectó voz en el audio {filename}."
                     )
-                    audio_contents.append((filename, mime_type, content))
-                else:
-                    if not transcript:
-                        raise ValueError(
-                            f"No se detectó voz en el audio {filename}."
-                        )
-                    file_contents.append((filename, transcript))
+                file_contents.append((filename, transcript))
                 continue
             try:
                 result = extract_text_from_bytes(filename, content)

@@ -627,61 +627,19 @@ async def chat_endpoint(
                             ),
                         },
                     )
-                transcript: str | None = None
-                from backend.agent.utils.audio_transcription import (
-                    TranscriptionConfigurationError,
-                    TranscriptionProviderError,
-                    UnsupportedAudioFormatError,
-                    transcribe_audio_with_groq,
-                )
-
-                try:
-                    transcript = await transcribe_audio_with_groq(
-                        content,
-                        filename=filename,
-                        content_type=mime_type,
-                        language=None,
-                    )
-                except TranscriptionConfigurationError as exc:
-                    logger.warning(
-                        "Could not transcribe %s for history; passing native audio: %s",
-                        filename,
-                        exc,
-                    )
-                    transcript = None
-                except UnsupportedAudioFormatError as exc:
-                    logger.warning(
-                        "Could not transcribe %s for history; passing native audio: %s",
-                        filename,
-                        exc,
-                    )
-                    transcript = None
-                except (TranscriptionProviderError, httpx.HTTPError) as exc:
-                    logger.warning(
-                        "Audio transcription failed for %s; passing native audio: %s",
-                        filename,
-                        exc,
-                    )
-                    transcript = None
-
-                transcript_text = transcript.strip() if transcript else ""
                 audio_contents.append((filename, mime_type, content))
                 guardrail_file_contents.append(
                     (
                         filename,
-                        transcript_text or "[Audio adjunto; transcripción no disponible.]",
+                        "[Audio adjunto; contenido de audio disponible para el modelo.]",
                     )
-                )
-                attachment_text = (
-                    transcript_text
-                    or "[Audio adjunto; transcripción no disponible.]"
                 )
                 files_data.append(
                     (
                         filename,
                         content,
-                        attachment_text,
-                        transcript_text or None,
+                        "[Audio adjunto; contenido de audio disponible para el modelo.]",
+                        None,
                         mime_type,
                     )
                 )
