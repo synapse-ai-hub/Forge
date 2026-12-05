@@ -225,7 +225,7 @@ class GeminiMixin:
 
             g_role = "user" if role == "user" else "model"
             content = m.get("content")
-            if role == "user" and isinstance(content, list):
+            if role in ("user", "assistant") and isinstance(content, list):
                 for item in content:
                     if not isinstance(item, dict):
                         raise ValueError("Invalid multimodal Gemini message part.")

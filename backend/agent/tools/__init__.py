@@ -78,6 +78,7 @@ from backend.agent.utils.error_logger import log_error
 
 from backend.agent.tools.check_email import CheckEmailMixin
 from backend.agent.tools.edit import EditMixin
+from backend.agent.tools.generate_audio import GenerateAudioMixin
 from backend.agent.tools.glob import GlobMixin
 from backend.agent.tools.grep import GrepMixin
 from backend.agent.tools.list_dir import ListDirMixin
@@ -724,6 +725,7 @@ class ToolsBase:
 class Tools(
     CheckEmailMixin,
     EditMixin,
+    GenerateAudioMixin,
     GlobMixin,
     GrepMixin,
     ListDirMixin,

@@ -193,22 +193,19 @@ def merge_audio_chunks(parts: list[tuple[str, str]]) -> tuple[str, str]:
     return _b64.b64encode(raw).decode("ascii"), mime
 
 
-def build_wav_data_url(pcm: bytes, sample_rate: int = 24000) -> str:
-    """Wrap headerless 16-bit mono PCM in a WAV container as a data URL.
+def build_wav_bytes(pcm: bytes, sample_rate: int = 24000) -> bytes:
+    """Wrap headerless 16-bit mono PCM in a WAV container.
 
     Gemini streaming TTS returns raw ``audio/l16`` chunks (no RIFF
-    header), which browsers cannot play inside ``<audio>``. This
-    helper prepends a minimal 44-byte WAV header so the persisted
-    message plays back directly.
+    header). This helper prepends a minimal 44-byte WAV header.
 
     Args:
         pcm: Raw little-endian signed 16-bit mono PCM samples.
         sample_rate: Sample rate in Hz (Gemini streams at 24000).
 
     Returns:
-        HTML ``<audio>`` tag with an ``audio/wav`` base64 data URL.
+        WAV file bytes containing the PCM samples.
     """
-    import base64
     import struct
 
     data_len = len(pcm or b"")
@@ -228,7 +225,22 @@ def build_wav_data_url(pcm: bytes, sample_rate: int = 24000) -> str:
         b"data",
         data_len,
     )
-    b64 = base64.b64encode(header + (pcm or b"")).decode("ascii")
+    return header + (pcm or b"")
+
+
+def build_wav_data_url(pcm: bytes, sample_rate: int = 24000) -> str:
+    """Wrap headerless 16-bit mono PCM in an HTML audio data URL.
+
+    Args:
+        pcm: Raw little-endian signed 16-bit mono PCM samples.
+        sample_rate: Sample rate in Hz (Gemini streams at 24000).
+
+    Returns:
+        HTML ``<audio>`` tag with an ``audio/wav`` base64 data URL.
+    """
+    import base64
+
+    b64 = base64.b64encode(build_wav_bytes(pcm, sample_rate)).decode("ascii")
     return (
         '\n<audio controls src="data:audio/wav;base64,'
         + b64

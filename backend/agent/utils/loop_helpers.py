@@ -439,8 +439,8 @@ def sanitize_media_content(content: Any) -> Any:
     Assistant turns persist generated media as ``data:<mime>;base64,...``
     URLs. Sending those payloads back to the LLM on every turn inflates
     the context (multi-MB histories) and breaks providers with input
-    size limits. This keeps the surrounding text and notes that media
-    was generated, without the bytes.
+    size limits. This is the fallback for media that is not restored as a
+    supported native input part by :func:`build_initial_messages`.
 
     Args:
         content: Message content that may embed base64 data URLs.
@@ -520,6 +520,7 @@ def build_initial_messages(
     )
     from backend.agent.utils.media_inputs import (
         build_multimodal_user_content,
+        decode_audio_data_url,
         model_supports_audio_input,
     )
 
@@ -588,6 +589,58 @@ def build_initial_messages(
                 content = "\n\n".join(
                     [content_text, *transcript_fallbacks]
                 ).strip()
+        elif role == "assistant" and isinstance(content, str):
+            provider_id = (provider or "").strip().lower()
+            if provider_id == "google":
+                from backend.agent.utils.media_content import extract_media_blocks
+
+                assistant_blocks = extract_media_blocks(content)
+                audio_parts: list[dict[str, Any]] = []
+                text_parts = [
+                    str(block.get("content") or "")
+                    for block in assistant_blocks
+                    if block.get("type") == "text"
+                ]
+                for media_block in assistant_blocks:
+                    if media_block.get("type") != "audio":
+                        continue
+                    encoded = media_block.get("b64")
+                    mime_type = str(media_block.get("mime") or "")
+                    if not isinstance(encoded, str) or not encoded:
+                        continue
+                    try:
+                        mime_type, audio_data = decode_audio_data_url(
+                            f"data:{mime_type};base64,{encoded}"
+                        )
+                    except ValueError as exc:
+                        log_error(
+                            str(exc),
+                            source="loop_helpers.py:build_initial_messages(assistant_audio)",
+                        )
+                        continue
+                    if model_supports_audio_input(
+                        provider,
+                        model,
+                        mime_type,
+                        len(audio_data),
+                    ):
+                        audio_parts.append({
+                            "type": "audio_url",
+                            "audio_url": {
+                                "url": (
+                                    f"data:{mime_type};base64,{encoded}"
+                                )
+                            },
+                        })
+                if audio_parts:
+                    assistant_text = "\n\n".join(
+                        part for part in text_parts if part.strip()
+                    ).strip()
+                    content = (
+                        [{"type": "text", "text": assistant_text}]
+                        if assistant_text
+                        else []
+                    ) + audio_parts
         if content is not None:
             # Remove media accidentally persisted as text; supported audio
             # attachments are restored as provider-specific content parts.

@@ -270,6 +270,7 @@ class AgentLoop:
         title_queue: asyncio.Queue | None = None
         title_task: asyncio.Task | None = None
         delegated_media_for_turn: list[dict[str, Any]] = []
+        generated_media_for_turn: list[dict[str, Any]] = []
 
         try:
             # Use the injected instances (creators pass CreatorSessionManager).
@@ -1652,6 +1653,7 @@ class AgentLoop:
                             The result of the call.
                         """
                         snap = {
+                            "agent": agent,
                             "parent_session_id": session_id,
                             "depth": depth,
                             "stream_cancel_event": stream_cancel_event,
@@ -1936,6 +1938,48 @@ class AgentLoop:
                     delegated_media_groups: list[tuple[str, list[dict[str, Any]]]] = []
                     for idx, tc, _cfg, _queue in sorted(pending, key=lambda item: item[0]):
                         result_data = block_results[idx]
+                        if (
+                            tc.get("name") == "generate_audio"
+                            and isinstance(result_data, dict)
+                            and result_data.get("status") == "success"
+                        ):
+                            tool_data = result_data.get("data")
+                            audio_block = (
+                                tool_data.get("_assistant_audio")
+                                if isinstance(tool_data, dict)
+                                else None
+                            )
+                            if (
+                                isinstance(audio_block, dict)
+                                and audio_block.get("type") == "audio"
+                                and isinstance(audio_block.get("b64"), str)
+                                and audio_block.get("b64")
+                                and str(audio_block.get("mime") or "").startswith("audio/")
+                            ):
+                                generated_media_for_turn.append(audio_block)
+                                result_data = {
+                                    **result_data,
+                                    "data": (
+                                        "Audio generated and will be included in "
+                                        "the assistant's final response."
+                                    ),
+                                }
+                                try:
+                                    from backend.agent.utils.spend_handler import (
+                                        record_multimodal_spend,
+                                    )
+
+                                    record_multimodal_spend(
+                                        str(audio_block.get("provider") or ""),
+                                        str(audio_block.get("model") or ""),
+                                        "audio",
+                                        1.0,
+                                    )
+                                except Exception as exc:
+                                    log_error(
+                                        str(exc),
+                                        source="loop.py:run(generate_audio_spend)",
+                                    )
                         yield f"data: {json.dumps({'type': 'tool_result', 'content': {'name': tc['name'], 'result': result_data}}, ensure_ascii=False)}\n\n"
 
                         # Build tool result message (provider-dependent format).
@@ -2082,7 +2126,11 @@ class AgentLoop:
                 # tool_calls) is treated as an invalid iteration and retried,
                 # up to MAX_EMPTY_RESPONSE_RETRIES times. The guard consumes
                 # normal iterations (no extra logic beyond its own counter).
-                if not collected_content.strip() and not delegated_media_for_turn:
+                if (
+                    not collected_content.strip()
+                    and not delegated_media_for_turn
+                    and not generated_media_for_turn
+                ):
                     if empty_response_retries < MAX_EMPTY_RESPONSE_RETRIES:
                         empty_response_retries += 1
                         logger.warning(
@@ -2157,10 +2205,14 @@ class AgentLoop:
 
                 cleaned = agent.clean(collected_content)
                 persisted_content = cleaned
-                if delegated_media_for_turn:
+                final_media_for_turn = [
+                    *delegated_media_for_turn,
+                    *generated_media_for_turn,
+                ]
+                if final_media_for_turn:
                     persisted_content += "\n\n" + "\n".join(
                         render_media_block(media_block)
-                        for media_block in delegated_media_for_turn
+                        for media_block in final_media_for_turn
                     )
                 session_manager.save_message(
                     session_id, "assistant", content=persisted_content,
@@ -2224,7 +2276,7 @@ class AgentLoop:
                         except asyncio.QueueEmpty:
                             break
 
-                for media_block in delegated_media_for_turn:
+                for media_block in final_media_for_turn:
                     media_payload = {
                         key: media_block.get(key)
                         for key in ("b64", "url", "file_name", "mime")
