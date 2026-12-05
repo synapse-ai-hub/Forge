@@ -8,6 +8,8 @@ CREATE TABLE IF NOT EXISTS attachments (
     file_name TEXT NOT NULL,  -- original file name
     size INTEGER,  -- size in bytes
     content BLOB,  -- bytes of the file
+    transcription TEXT,  -- optional transcription for audio attachments
+    mime_type TEXT,  -- original MIME type, needed to restore media previews
     created_at TEXT NOT NULL  -- local time, ISO format
 );
 

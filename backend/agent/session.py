@@ -32,6 +32,87 @@ from backend.agent.utils.spend_handler import calculate_cost
 logger = logging.getLogger(__name__)
 
 
+def query_audio_transcriptions(
+    conn: sqlite3.Connection,
+    session_id: str,
+) -> dict[int, list[tuple[str, str]]]:
+    """Query stored audio transcriptions for a conversation.
+
+    Args:
+        conn: Open database connection.
+        session_id: The session identifier.
+
+    Returns:
+        Audio filename and transcription pairs grouped by turn number.
+
+    Raises:
+        sqlite3.Error: If the database query fails.
+    """
+    rows = conn.execute(
+        """
+        SELECT turn_number, file_name, transcription
+        FROM attachments
+        WHERE session_id = ?
+          AND LOWER(COALESCE(mime_type, '')) LIKE 'audio/%'
+          AND transcription IS NOT NULL
+          AND TRIM(transcription) <> ''
+        ORDER BY turn_number, id
+        """,
+        (session_id,),
+    ).fetchall()
+    transcriptions: dict[int, list[tuple[str, str]]] = {}
+    for row in rows:
+        transcriptions.setdefault(int(row["turn_number"]), []).append(
+            (str(row["file_name"]), str(row["transcription"]).strip())
+        )
+    return transcriptions
+
+
+def query_audio_attachments(
+    conn: sqlite3.Connection,
+    session_id: str,
+    turn_numbers: set[int],
+) -> dict[int, list[tuple[str, bytes, str | None, str]]]:
+    """Query audio attachment bytes and transcriptions for selected turns.
+
+    Args:
+        conn: Open database connection.
+        session_id: The session identifier.
+        turn_numbers: User-message turns whose audio attachments are needed.
+
+    Returns:
+        Audio filename, bytes, optional transcription, and MIME type grouped
+        by turn number.
+
+    Raises:
+        sqlite3.Error: If the database query fails.
+    """
+    if not turn_numbers:
+        return {}
+
+    ordered_turns = sorted(turn_numbers)
+    attachments: dict[int, list[tuple[str, bytes, str | None, str]]] = {}
+    for offset in range(0, len(ordered_turns), 500):
+        turn_batch = ordered_turns[offset:offset + 500]
+        placeholders = ",".join("?" for _ in turn_batch)
+        query = load_query("attachments/list_audio_for_turns.sql").format(
+            turn_placeholders=placeholders,
+        )
+        rows = conn.execute(query, (session_id, *turn_batch)).fetchall()
+        for row in rows:
+            turn_number = int(row["turn_number"])
+            transcription = row["transcription"]
+            attachments.setdefault(turn_number, []).append(
+                (
+                    str(row["file_name"]),
+                    bytes(row["content"] or b""),
+                    str(transcription).strip() if transcription else None,
+                    str(row["mime_type"]),
+                )
+            )
+    return attachments
+
+
 class SessionManager:
     """Persists conversation sessions and messages in SQLite.
 
@@ -210,6 +291,65 @@ class SessionManager:
                 "Failed to load messages for session '%s'", session_id
             )
             return []
+        finally:
+            conn.close()
+
+    def load_audio_transcriptions(
+        self,
+        session_id: str,
+    ) -> dict[int, list[tuple[str, str]]]:
+        """Load stored audio transcriptions for a conversation.
+
+        Args:
+            session_id: The session identifier.
+
+        Returns:
+            Audio filename and transcription pairs grouped by turn number.
+
+        Raises:
+            sqlite3.Error: If the database query fails.
+        """
+        conn = self._get_connection()
+        try:
+            return query_audio_transcriptions(conn, session_id)
+        except sqlite3.Error as exc:
+            log_error(str(exc), source="backend/agent/session.py:load_audio_transcriptions")
+            logger.exception(
+                "Failed to load audio transcriptions for session '%s'",
+                session_id,
+            )
+            raise
+        finally:
+            conn.close()
+
+    def load_audio_attachments(
+        self,
+        session_id: str,
+        turn_numbers: set[int],
+    ) -> dict[int, list[tuple[str, bytes, str | None, str]]]:
+        """Load audio attachment bytes and transcriptions for selected turns.
+
+        Args:
+            session_id: The session identifier.
+            turn_numbers: User-message turns whose audio attachments are needed.
+
+        Returns:
+            Audio filename, bytes, optional transcription, and MIME type grouped
+            by turn number.
+
+        Raises:
+            sqlite3.Error: If the database query fails.
+        """
+        conn = self._get_connection()
+        try:
+            return query_audio_attachments(conn, session_id, turn_numbers)
+        except sqlite3.Error as exc:
+            log_error(str(exc), source="backend/agent/session.py:load_audio_attachments")
+            logger.exception(
+                "Failed to load audio attachments for session '%s'",
+                session_id,
+            )
+            raise
         finally:
             conn.close()
 

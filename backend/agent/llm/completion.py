@@ -23,7 +23,10 @@ from backend.agent.llm.responses import (
     to_responses_input,
     to_responses_tools,
 )
-from backend.agent.utils.media_inputs import to_ollama_messages
+from backend.agent.utils.media_inputs import (
+    to_ollama_messages,
+    to_openai_audio_messages,
+)
 
 class CompletionMixin:
     """Single-shot completion."""
@@ -134,6 +137,8 @@ class CompletionMixin:
                 msgs.append({'role': 'user', 'content': prompt or ''})
             if api_type == "ollama":
                 msgs = to_ollama_messages(msgs)
+            elif api_type == "openai-compatible" and not has_video_input(msgs):
+                msgs = to_openai_audio_messages(msgs)
 
             api_kwargs = {}
             if temperature is not None:

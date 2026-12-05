@@ -21,6 +21,7 @@ import {
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { renderMermaid } from "../utils/mermaid";
+import { recordingToWav } from "../utils/audioRecording";
 import type { Message, SubagentEvent, SubagentStep } from "../App";
 import type { FeedbackType } from "../services/feedbackService";
 import { API_BASE_URL } from "../config/api";
@@ -438,6 +439,12 @@ function ToolCallBlock({
                 fetchedSteps.push({ kind: "text", content: b.content });
               } else if (b.type === "reasoning" && b.content) {
                 fetchedSteps.push({ kind: "reasoning", content: b.content });
+              } else if (
+                b.type === "image" ||
+                b.type === "audio" ||
+                b.type === "video"
+              ) {
+                fetchedSteps.push({ kind: "media", block: b });
               }
             });
           }
@@ -559,6 +566,9 @@ function ToolCallBlock({
                   return <ReasoningBlock key={i} content={step.content} defaultOpen={isStreaming} isStreaming={isStreaming} />;
                 }
                 if (step.kind === "text") return null;
+                if (step.kind === "media") {
+                  return <SubagentMediaBlock key={i} block={step.block} />;
+                }
                 const childStatus = getChildStatus(step.result, !isStreaming);
                 return (
                   <div key={i} className="ml-3 pl-2 border-l-2 border-app-border space-y-1">
@@ -630,6 +640,131 @@ function mediaKey(block: { b64?: string | null; url?: string | null }, type: str
   return `${type}-${src.length}-${src.slice(0, 32)}-${index}`;
 }
 
+function AudioPlayer({
+  src,
+  normalizeToWav = false,
+  preload = "metadata",
+}: {
+  src: string;
+  normalizeToWav?: boolean;
+  preload?: "auto" | "metadata";
+}) {
+  const [wavSource, setWavSource] = useState<{ source: string; url: string } | null>(null);
+  const [conversionFailed, setConversionFailed] = useState(false);
+
+  useEffect(() => {
+    if (!normalizeToWav) {
+      setWavSource(null);
+      setConversionFailed(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    let objectUrl: string | null = null;
+    setWavSource(null);
+    setConversionFailed(false);
+
+    const convertAudio = async (): Promise<void> => {
+      try {
+        const response = await fetch(src, { signal: controller.signal });
+        if (!response.ok) {
+          throw new Error(`No se pudo cargar el audio (${response.status}).`);
+        }
+        const wav = await recordingToWav(await response.blob());
+        if (controller.signal.aborted) return;
+        objectUrl = URL.createObjectURL(wav);
+        setWavSource({ source: src, url: objectUrl });
+      } catch (error: unknown) {
+        if (controller.signal.aborted) return;
+        console.error("Could not normalize rendered audio to WAV:", error);
+        setConversionFailed(true);
+      }
+    };
+
+    void convertAudio();
+    return () => {
+      controller.abort();
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [normalizeToWav, src]);
+
+  const playableSrc = normalizeToWav
+    ? wavSource?.source === src
+      ? wavSource.url
+      : null
+    : src;
+
+  if (!playableSrc) {
+    return (
+      <div
+        className="flex min-h-[54px] w-full items-center text-xs text-app-text-secondary"
+        role={conversionFailed ? "alert" : "status"}
+      >
+        {conversionFailed ? "No se pudo preparar el audio WAV." : "Preparando audio WAV..."}
+      </div>
+    );
+  }
+
+  return (
+    <audio
+      controls
+      src={playableSrc}
+      style={{ width: "100%" }}
+      preload={preload}
+      onPlay={(event) => pauseOtherMedia(event.currentTarget)}
+    />
+  );
+}
+
+function needsWavConversion(mime: string | null | undefined, name?: string): boolean {
+  if (mime?.toLowerCase() === "audio/wav" || /\.wav$/i.test(name || "")) {
+    return false;
+  }
+  return mime?.toLowerCase().startsWith("audio/") === true ||
+    /\.(flac|m4a|mp3|mpga|mpeg|oga|ogg|webm)$/i.test(name || "");
+}
+
+function SubagentMediaBlock({
+  block,
+}: {
+  block: Extract<SubagentStep, { kind: "media" }>["block"];
+}) {
+  const src =
+    block.type === "video"
+      ? block.url || ""
+      : block.b64
+        ? `data:${block.mime || (block.type === "image" ? "image/png" : "audio/mpeg")};base64,${block.b64}`
+        : block.url || "";
+  if (!src) return null;
+  if (block.type === "image") {
+    return (
+      <img
+        src={src}
+        alt={block.file_name || "Sub-agent generated image"}
+        className="ml-3 max-w-full rounded-lg"
+      />
+    );
+  }
+  if (block.type === "audio") {
+    return (
+      <div className="ml-3 w-full">
+        <AudioPlayer
+          src={src}
+          normalizeToWav={needsWavConversion(block.mime || "audio/mpeg")}
+        />
+      </div>
+    );
+  }
+  return (
+    <video
+      controls
+      src={src}
+      className="ml-3 max-w-full rounded-lg"
+      onPlay={(event) => pauseOtherMedia(event.currentTarget)}
+    />
+  );
+}
+
 /** Pause every other media element on the page so audios/videos never overlap. */
 function pauseOtherMedia(current: HTMLMediaElement): void {
   document.querySelectorAll("audio, video").forEach((el) => {
@@ -660,6 +795,38 @@ function MessageRow({
   downloadForFile?: (file: any, message: Message) => string | undefined;
 }) {
   const isAssistant = message.type === "assistant";
+  const attachedFiles = message.files ?? [];
+  const audioBlocks = (message.blocks ?? []).filter((block) => block.type === "audio");
+  const audioBlockNames = new Set(
+    audioBlocks.flatMap((block) => block.file_name ? [block.file_name] : []),
+  );
+  const isAudioFile = (file: { name: string; mime_type?: string | null }): boolean =>
+    file.mime_type?.toLowerCase().startsWith("audio/") === true ||
+    /\.(flac|m4a|mp3|mpga|mpeg|oga|ogg|wav|webm)$/i.test(file.name);
+  const persistedAudioFiles = attachedFiles.filter(
+    (file) => isAudioFile(file) && !audioBlockNames.has(file.name),
+  );
+  const audioPlayers = [
+    ...audioBlocks.map((block, index) => ({
+      key: mediaKey(block, "audio", index),
+      name: block.file_name || "",
+      src: block.b64
+        ? `data:${block.mime || "audio/mpeg"};base64,${block.b64}`
+        : block.url || "",
+      normalizeToWav: needsWavConversion(block.mime || "audio/mpeg"),
+      file: undefined as (typeof attachedFiles)[number] | undefined,
+    })),
+    ...persistedAudioFiles.map((file) => ({
+      key: `attachment-${file.id ?? file.name}`,
+      name: file.name,
+      src: downloadForFile ? downloadForFile(file, message) || "" : "",
+      normalizeToWav: needsWavConversion(file.mime_type, file.name),
+      file,
+    })),
+  ].filter((player) => Boolean(player.src));
+  const audioPlayerNames = new Set(audioPlayers.map((player) => player.name).filter(Boolean));
+  const filesToShow = attachedFiles.filter((file) => !audioPlayerNames.has(file.name));
+  const audioOnly = !message.content.trim() && audioPlayers.length > 0;
 
   // Determine if the assistant is waiting for its first text chunk (affects spinner logic)
   const hasTextBlock = message.blocks?.some((b) => b.type === "text");
@@ -755,7 +922,10 @@ function MessageRow({
                   if (!src) return null;
                   return (
                     <div key={mediaKey(block, "audio", i)} style={{ width: "100%", minHeight: "54px" }}>
-                      <audio controls src={src} style={{ width: "100%" }} onPlay={(e) => pauseOtherMedia(e.currentTarget)} />
+                      <AudioPlayer
+                        src={src}
+                        normalizeToWav={needsWavConversion(block.mime || "audio/mpeg")}
+                      />
                     </div>
                   );
                 }
@@ -875,55 +1045,66 @@ function MessageRow({
 
   /* ---- User message ---- */
   return (
-    <div className="flex gap-3 items-start justify-end">
+    <div className={`flex gap-3 justify-end ${audioOnly ? "w-full items-center" : "items-start"}`}>
       {/* Bubble + attached files */}
-      <div className="flex flex-col items-end gap-2 max-w-[85%] sm:max-w-[75%]">
-      <div
-        className={`rounded-2xl border px-4 py-3 w-full shadow-sm ${
-          message.blocked
-            ? "border-[#403F3F] bg-[#403F3F] text-red-400"
-            : "border-app-border bg-white"
-        }`}
-      >
-        {message.blocked ? (
-          <p className="text-sm font-medium">{message.content}</p>
-        ) : (
-          <MarkdownRenderer content={message.content} />
-        )}
-      </div>
-      {Array.isArray((message as any).files) && (message as any).files.length > 0 && (
-        <div className="flex flex-wrap justify-end gap-2">
-          {(message as any).files.map((file: any, idx: number) => {
-            const label = typeof file === "string" ? file : (typeof file?.name === "string" && file.name ? file.name : "archivo");
-            const url = downloadForFile ? downloadForFile(file, message) : undefined;
-            const inner = (
-              <>
-                <Paperclip size={14} className="shrink-0" />
-                <span className="truncate font-medium">{label}</span>
-              </>
-            );
-            return url ? (
-              <a
-                key={idx}
-                href={url}
-                target="_blank"
-                rel="noopener noreferrer"
-                title={`Abrir ${label}`}
-                className="flex items-center gap-2 px-2 py-1 rounded-lg text-sm max-w-48 bg-app-bg-tertiary text-app-text hover:underline cursor-pointer"
-              >
-                {inner}
-              </a>
+      <div className={`flex min-w-0 flex-col items-end gap-2 ${audioOnly ? "w-full flex-1" : "max-w-[85%] sm:max-w-[75%]"}`}>
+        {(!audioOnly || message.content.trim() !== "") && (
+          <div
+            className={`rounded-2xl border px-4 py-3 w-full shadow-sm ${
+              message.blocked
+                ? "border-[#403F3F] bg-[#403F3F] text-red-400"
+                : "border-app-border bg-white"
+            }`}
+          >
+            {message.blocked ? (
+              <p className="text-sm font-medium">{message.content}</p>
             ) : (
-              <div
-                key={idx}
-                className="flex items-center gap-2 px-2 py-1 rounded-lg text-sm max-w-48 bg-app-bg-tertiary text-app-text"
-              >
-                {inner}
-              </div>
-            );
-          })}
-        </div>
-      )}
+              <MarkdownRenderer content={message.content} />
+            )}
+          </div>
+        )}
+        {audioPlayers.map((player) => (
+          <div key={player.key} style={{ width: "100%", minHeight: "54px" }}>
+            <AudioPlayer
+              src={player.src}
+              preload={player.src.startsWith("blob:") ? "auto" : "metadata"}
+              normalizeToWav={player.normalizeToWav}
+            />
+          </div>
+        ))}
+        {filesToShow.length > 0 && (
+          <div className="flex flex-wrap justify-end gap-2">
+            {filesToShow.map((file, idx) => {
+              const label = file.name || "archivo";
+              const url = downloadForFile ? downloadForFile(file, message) : undefined;
+              const inner = (
+                <>
+                  <Paperclip size={14} className="shrink-0" />
+                  <span className="truncate font-medium">{label}</span>
+                </>
+              );
+              return url ? (
+                <a
+                  key={file.id ?? `${label}-${idx}`}
+                  href={url}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  title={`Abrir ${label}`}
+                  className="flex items-center gap-2 px-2 py-1 rounded-lg text-sm max-w-48 bg-app-bg-tertiary text-app-text hover:underline cursor-pointer"
+                >
+                  {inner}
+                </a>
+              ) : (
+                <div
+                  key={file.id ?? `${label}-${idx}`}
+                  className="flex items-center gap-2 px-2 py-1 rounded-lg text-sm max-w-48 bg-app-bg-tertiary text-app-text"
+                >
+                  {inner}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Avatar gradient */}

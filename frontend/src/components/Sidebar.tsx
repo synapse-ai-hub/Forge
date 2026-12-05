@@ -237,6 +237,14 @@ export function Sidebar({
             onSessionModelChange={(model) =>
               onChatConfigChange({ ...chatConfig, model })
             }
+            sessionId={activeSessionId}
+            contextWindowTurns={chatConfig.context_window.max_turns}
+            onContextWindowTurnsChange={(maxTurns) =>
+              onChatConfigChange({
+                ...chatConfig,
+                context_window: { ...chatConfig.context_window, max_turns: maxTurns },
+              })
+            }
             configSaveError={configSaveError}
           />
         </div>

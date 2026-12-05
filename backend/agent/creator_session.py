@@ -2,10 +2,11 @@
 
 A ``CreatorSessionManager`` implements the same surface the agent loop needs
 from ``SessionManager`` (``create_session``, ``get_last_turn_number``,
-``save_message``, ``load_messages``, ``update_message_tool_results`` and
-``save_turn_latency``) but reads and writes ``creators`` instead of
-``sessions`` / ``messages``. Creator conversations (``creator_id``) are the
-group of rows that share it; there is no row in ``sessions`` for them.
+``save_message``, ``load_messages``, ``load_audio_transcriptions``,
+``update_message_tool_results`` and ``save_turn_latency``) but reads and
+writes ``creators`` instead of ``sessions`` / ``messages``. Creator
+conversations (``creator_id``) are the group of rows that share it; there is
+no row in ``sessions`` for them.
 
 Row layout mirrors ``messages``: ``user`` rows carry the raw message (the
 first one also carries the setup form as JSON), ``assistant`` rows carry the
@@ -28,6 +29,7 @@ from backend.agent.utils.db import DB_PATH
 from backend.agent.utils.error_logger import log_error
 from backend.agent.utils.queries import load_query
 from backend.agent.utils.spend_handler import calculate_cost
+from backend.agent.session import query_audio_attachments, query_audio_transcriptions
 
 logger = logging.getLogger(__name__)
 
@@ -253,6 +255,65 @@ class CreatorSessionManager:
             log_error(str(e), source="backend/agent/creator_session.py")
             logger.exception("Failed to load creator conversation '%s'", session_id)
             return []
+        finally:
+            conn.close()
+
+    def load_audio_transcriptions(
+        self,
+        session_id: str,
+    ) -> dict[int, list[tuple[str, str]]]:
+        """Load stored audio transcriptions for a creator conversation.
+
+        Args:
+            session_id: The creator conversation identifier.
+
+        Returns:
+            Audio filename and transcription pairs grouped by turn number.
+
+        Raises:
+            sqlite3.Error: If the database query fails.
+        """
+        conn = self._get_connection()
+        try:
+            return query_audio_transcriptions(conn, session_id)
+        except sqlite3.Error as exc:
+            log_error(str(exc), source="backend/agent/creator_session.py:load_audio_transcriptions")
+            logger.exception(
+                "Failed to load audio transcriptions for creator '%s'",
+                session_id,
+            )
+            raise
+        finally:
+            conn.close()
+
+    def load_audio_attachments(
+        self,
+        session_id: str,
+        turn_numbers: set[int],
+    ) -> dict[int, list[tuple[str, bytes, str | None, str]]]:
+        """Load audio attachment bytes and transcriptions for selected turns.
+
+        Args:
+            session_id: The creator conversation identifier.
+            turn_numbers: User-message turns whose audio attachments are needed.
+
+        Returns:
+            Audio filename, bytes, optional transcription, and MIME type grouped
+            by turn number.
+
+        Raises:
+            sqlite3.Error: If the database query fails.
+        """
+        conn = self._get_connection()
+        try:
+            return query_audio_attachments(conn, session_id, turn_numbers)
+        except sqlite3.Error as exc:
+            log_error(str(exc), source="backend/agent/creator_session.py:load_audio_attachments")
+            logger.exception(
+                "Failed to load audio attachments for creator '%s'",
+                session_id,
+            )
+            raise
         finally:
             conn.close()
 

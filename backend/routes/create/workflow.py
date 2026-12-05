@@ -162,7 +162,7 @@ async def post_create_workflow_stream(
         parameters = {"model": resolved_model, "provider": resolved_provider}
 
     try:
-        file_contents, raw_files, image_contents, video_contents = await process_creator_attachments(
+        file_contents, raw_files, image_contents, video_contents, audio_contents = await process_creator_attachments(
             files,
             cid,
             creator_sessions,
@@ -182,7 +182,7 @@ async def post_create_workflow_stream(
             "rag": rag_list,
             "tool_args": tool_args_dict,
             "schedule": schedule_norm,
-            "files": [{"name": n, "size": len(b)} for n, b in raw_files],
+            "files": [{"name": n, "size": len(b)} for n, b, _ in raw_files],
         }
     else:
         user_setup = None
@@ -236,6 +236,7 @@ async def post_create_workflow_stream(
             file_contents=file_contents or None,
             image_contents=image_contents or None,
             video_contents=video_contents or None,
+            audio_contents=audio_contents or None,
         ),
         media_type="text/event-stream",
     )

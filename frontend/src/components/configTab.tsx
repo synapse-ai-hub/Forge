@@ -14,6 +14,9 @@ interface ConfigTabProps {
   onVerboseModeChange: (val: boolean) => void;
   sessionModel: SessionChatConfig["model"];
   onSessionModelChange: (model: SessionChatConfig["model"]) => void;
+  sessionId: string | null;
+  contextWindowTurns: number;
+  onContextWindowTurnsChange: (maxTurns: number) => void;
   configSaveError: string | null;
 }
 
@@ -71,6 +74,9 @@ export function ConfigTab({
   onVerboseModeChange,
   sessionModel,
   onSessionModelChange,
+  sessionId,
+  contextWindowTurns,
+  onContextWindowTurnsChange,
   configSaveError,
 }: ConfigTabProps) {
   const [providers, setProviders] = useState<Array<{ provider: string; label: string }>>([]);
@@ -79,10 +85,9 @@ export function ConfigTab({
   const [currentProvider, setCurrentProvider] = useState<string>("");
   const [pendingModel, setPendingModel] = useState<string | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<string>("");
-  const [maxTurns, setMaxTurns] = useState<number>(-1);
+  const [maxTurns, setMaxTurns] = useState<number>(contextWindowTurns);
   const [loading, setLoading] = useState(true);
   const [savingModel, setSavingModel] = useState(false);
-  const [savingContext, setSavingContext] = useState(false);
 
   /* ---- advanced parameters (temperature / top_p / reasoning / response_format) ---- */
   const [pendingParams, setPendingParams] = useState<AdvancedParams>(DEFAULT_PARAMS);
@@ -361,15 +366,13 @@ export function ConfigTab({
         setLoading(true);
       }
       const effectiveProvider = prov || sessionModel.provider;
-      const [provResp, m, cw, dec] = await Promise.all([
+      const [provResp, m, dec] = await Promise.all([
         configService.getProviders(),
         configService.getModels(effectiveProvider),
-        configService.getContextWindow(),
         configService.getDecisionModels().catch(() => null),
       ]);
       setProviders(provResp.providers || []);
       setModels(m.models || []);
-      setMaxTurns(typeof cw.max_turns === "number" ? cw.max_turns : -1);
       setSelectedProvider(effectiveProvider);
       if (sessionModel.model && effectiveProvider) {
         fetchReasoningOptions(sessionModel.model, effectiveProvider);
@@ -404,6 +407,10 @@ export function ConfigTab({
     setPendingParams(params);
     setSavedParams(params);
   }, [sessionModel]);
+
+  useEffect(() => {
+    setMaxTurns(contextWindowTurns);
+  }, [contextWindowTurns, sessionId]);
 
   useEffect(() => {
     load();
@@ -712,15 +719,8 @@ export function ConfigTab({
     }
   };
 
-  const handleSaveContext = async () => {
-    try {
-      setSavingContext(true);
-      await configService.setContextWindow(maxTurns);
-    } catch (err) {
-      console.error("Error guardando contexto:", err);
-    } finally {
-      setSavingContext(false);
-    }
+  const handleSaveContext = () => {
+    onContextWindowTurnsChange(maxTurns);
   };
 
   /* ---- decision model handlers (independent from chat models) ---- */
@@ -1709,14 +1709,15 @@ export function ConfigTab({
           <Input
             type="number"
             min={-1}
+            step={1}
             value={maxTurns}
             onChange={(e) => {
               const v = Number(e.target.value);
-              setMaxTurns(Number.isNaN(v) ? -1 : v < -1 ? -1 : v);
+              setMaxTurns(Number.isInteger(v) && (v === -1 || v > 0) ? v : -1);
             }}
             className="flex-1"
           />
-          <Button onClick={handleSaveContext} disabled={savingContext} variant="gradient">
+          <Button onClick={handleSaveContext} variant="gradient">
             Guardar
           </Button>
         </div>

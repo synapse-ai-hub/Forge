@@ -597,7 +597,7 @@ async def get_model_capabilities(model: str, provider: str) -> JSONResponse:
                 caps["input_modalities"] = [
                     modality
                     for modality in caps["input_modalities"]
-                    if str(modality).strip().lower() != "video"
+                    if str(modality).strip().lower() not in ("audio", "video")
                 ]
 
         # Build response with only fields that have values

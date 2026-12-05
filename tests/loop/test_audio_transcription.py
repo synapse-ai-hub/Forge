@@ -87,6 +87,17 @@ def test_transcribe_audio_uses_groq_whisper_and_returns_trimmed_text(
         "file": ("recording.webm", b"webm-data", "audio/webm"),
     }
 
+    asyncio.run(
+        transcribe_audio_with_groq(
+            b"webm-data",
+            filename="voice.webm",
+            content_type="audio/webm",
+            language=None,
+            client=client,  # type: ignore[arg-type]
+        )
+    )
+    assert client.request["data"] == {"model": GROQ_TRANSCRIPTION_MODEL}
+
 
 def test_transcribe_audio_requires_groq_key(monkeypatch: pytest.MonkeyPatch) -> None:
     """Fail clearly when Groq is not configured."""
@@ -112,10 +123,23 @@ def test_chat_transcription_endpoint_returns_transcript(
         *,
         filename: str,
         content_type: str | None,
+        language: str | None,
     ) -> str:
+        """Return a fixed transcript after validating the endpoint arguments.
+
+        Args:
+            content: Uploaded audio bytes.
+            filename: Original upload filename.
+            content_type: MIME type reported by the upload.
+            language: Optional transcription language hint.
+
+        Returns:
+            The fake transcript.
+        """
         assert content == b"webm-data"
         assert filename == "voice.webm"
         assert content_type == "audio/webm"
+        assert language is None
         return "hola desde audio"
 
     monkeypatch.setattr(

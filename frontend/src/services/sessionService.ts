@@ -19,6 +19,7 @@ export interface SessionResources {
 export interface SessionChatConfig {
   version: 1;
   target: { type: "router" | "agent"; name: string | null };
+  context_window: { max_turns: number };
   model: {
     provider: string;
     model: string;
@@ -41,6 +42,7 @@ export interface SessionChatConfig {
 export const DEFAULT_SESSION_CHAT_CONFIG: SessionChatConfig = {
   version: 1,
   target: { type: "router", name: null },
+  context_window: { max_turns: -1 },
   model: {
     provider: "google",
     model: "gemini-3.5-flash-lite",
@@ -113,7 +115,7 @@ export interface SessionMessage {
   toolResults?: Array<{ tool_call_id?: string; tool_name: string; result: any }> | null;
   blocks?: ContentBlock[] | null;
   /** Attached files for user messages (shown as chips) */
-  files?: Array<{ id?: number; name: string; size?: number }> | null;
+  files?: Array<{ id?: number; name: string; size?: number; mime_type?: string | null }> | null;
   /** User message the guardrail blocked (its content is the fixed blocked text). */
   blocked?: boolean;
 }

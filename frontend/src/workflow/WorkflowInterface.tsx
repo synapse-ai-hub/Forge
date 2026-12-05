@@ -35,10 +35,12 @@ import {
 } from "../hooks/useMediaInputSupport";
 import {
   getPastedImageFiles,
+  isSupportedAudioFile,
   isSupportedImageFile,
   isSupportedVideoFile,
   withOptionalMediaAccept,
 } from "../utils/fileAttachments";
+import { useAudioPreviewBlocks } from "../hooks/useAudioPreviewBlocks";
 import workflowService from "../services/workflowService";
 
 const API = API_BASE_URL + "/api";
@@ -123,6 +125,7 @@ export function WorkflowInterface() {
   const [scheduleSlots, setScheduleSlots] = useState<ScheduleSlot[]>([]);
 
   const [messages, setMessages] = useState<Message[]>([]);
+  const createAudioPreviewBlocks = useAudioPreviewBlocks(messages);
   /* Conversation of the creator: the history sidebar reopens it later. */
   const creatorIdRef = useRef<string>(newCreatorId());
   const [historyKey, setHistoryKey] = useState(0);
@@ -266,6 +269,7 @@ export function WorkflowInterface() {
       for (const f of selected) {
         const isImage = isSupportedImageFile(f);
         const isVideo = isSupportedVideoFile(f);
+        const isAudio = isSupportedAudioFile(f);
         if (isImage && !imageInputSupported) {
           warning = `El modelo seleccionado no admite imágenes: ${f.name}.`;
           continue;
@@ -277,6 +281,7 @@ export function WorkflowInterface() {
         if (
           !ALLOWED_FILE_TYPES.includes(f.type) &&
           !f.name.match(/\.(csv|xlsx|xls|md|txt|json|xml|yaml|yml|pdf|docx|doc)$/i) &&
+          !isAudio &&
           !(imageInputSupported && isImage) &&
           !(videoInputSupported && isVideo)
         ) {
@@ -369,11 +374,13 @@ export function WorkflowInterface() {
       setFiles([]);
       setChatError(null);
 
+      const audioBlocks = createAudioPreviewBlocks(archivos);
       const userMessage: Message = {
         id: generateId(),
         type: "user",
         content: texto,
         files: archivos.map((f) => ({ name: f.name, size: f.size })),
+        blocks: audioBlocks.length ? audioBlocks : undefined,
       };
       const assistantId = generateId();
       const assistantMessage: Message = {
@@ -683,6 +690,7 @@ export function WorkflowInterface() {
       scheduleSlots,
       imageInputSupported,
       videoInputSupported,
+      createAudioPreviewBlocks,
       textOutputStatus,
       textOutputBlockMessage,
     ],
@@ -691,7 +699,7 @@ export function WorkflowInterface() {
   /* ---- enviar desde el chat ---- */
   const handleSend = useCallback(() => {
     const text = input.trim();
-    if (!text || isStreaming) return;
+    if ((!text && files.length === 0) || isStreaming) return;
     enviar(text, files);
   }, [input, files, isStreaming, enviar]);
 
@@ -1254,7 +1262,7 @@ export function WorkflowInterface() {
                     isStreaming={isStreaming}
                     onCancel={handleCancel}
                     onSend={handleSend}
-                    sendDisabled={!input.trim() || createModelSelectionPending}
+                    sendDisabled={(!input.trim() && files.length === 0) || createModelSelectionPending}
                     model={effectiveModel}
                     provider={effectiveProvider}
                     onModelApply={(model, provider) => {

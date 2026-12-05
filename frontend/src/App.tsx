@@ -35,7 +35,11 @@ export type { ContentBlock };
 export type SubagentStep =
   | { kind: "reasoning"; content: string }
   | { kind: "text"; content: string }
-  | { kind: "tool"; name: string; args: Record<string, any>; result?: any };
+  | { kind: "tool"; name: string; args: Record<string, any>; result?: any }
+  | {
+      kind: "media";
+      block: Extract<ContentBlock, { type: "image" | "audio" | "video" }>;
+    };
 
 export interface SubagentEvent {
   child_session_id: string;
@@ -56,7 +60,7 @@ export interface Message {
   reasoning?: string;
   blocks?: ContentBlock[];
   /** Attached files for user messages (shown as chips) */
-  files?: Array<{ id?: number; name: string; size?: number }>;
+  files?: Array<{ id?: number; name: string; size?: number; mime_type?: string | null }>;
   /** Legacy – kept for backward compat during streaming */
   toolCalls?: Array<{ tool: string; parameters: Record<string, any> }>;
   toolResults?: Array<{ tool: string; result: any }>;
@@ -322,6 +326,7 @@ const handleTelegramToggle = useCallback((val: boolean) => {
     setRefreshTrigger((t) => t + 1);
     // Reset the context-window gauge and tokens text to 0 for the new session
     chatRef.current?.setContextInfo({ contextWindow: null, tokensUsed: 0, percent: 0 });
+    chatRef.current?.setContextLoading(false);
   }, []);
 
   const handleSessionStart = useCallback((id: string, fromTelegram: boolean = false) => {
@@ -351,6 +356,7 @@ const handleTelegramToggle = useCallback((val: boolean) => {
   const handleSelectSession = useCallback(async (id: string) => {
     if (id === currentSessionId) return;
     const requestSequence = ++sessionLoadSequenceRef.current;
+    chatRef.current?.setContextLoading(true);
     try {
       const data = await sessionService.getSession(id);
       if (requestSequence !== sessionLoadSequenceRef.current) return;
@@ -374,6 +380,10 @@ const handleTelegramToggle = useCallback((val: boolean) => {
       telegramService.setActiveSession(id).catch(() => {});
     } catch (err) {
       console.error("Error cargando la sesión:", err);
+    } finally {
+      if (requestSequence === sessionLoadSequenceRef.current) {
+        chatRef.current?.setContextLoading(false);
+      }
     }
   }, [currentSessionId]);
 

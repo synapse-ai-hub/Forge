@@ -106,13 +106,16 @@ async def run_media_oneshot(
     model_override: str | None = None,
     provider_override: str | None = None,
     model_parameters: dict[str, Any] | None = None,
+    audio_contents: list[tuple[str, str, bytes]] | None = None,
+    file_contents: list[tuple[str, str]] | None = None,
+    title_context: list[tuple[str, str]] | None = None,
 ) -> AsyncGenerator[str, None]:
     """Run one media turn (TTS/image one-shot) without the agent loop.
 
     Single direct SDK call with the user's text and optional media attachments.
-    Persists the user and assistant rows, the turn title (fallback,
-    media models cannot produce text titles) and multimodal embeddings
-    of the pair.
+    Persists the user and assistant rows, a title fallback after successful
+    media processing (media-only models cannot produce text titles), and
+    multimodal embeddings of the pair.
 
     Args:
         session_id: Unique session identifier.
@@ -123,9 +126,13 @@ async def run_media_oneshot(
         stream_cancel_event: Optional cancellation event.
         image_contents: Optional ``(filename, MIME type, bytes)`` images.
         video_contents: Optional ``(filename, MIME type, bytes)`` videos.
+        audio_contents: Optional ``(filename, MIME type, bytes)`` audio files.
+        file_contents: Optional ``(filename, text)`` extracted attachments.
         model_override: Optional model resolved for the active session.
         provider_override: Optional provider resolved for the active session.
         model_parameters: Optional session and agent model parameter overrides.
+        title_context: Optional attachment text used only for the session title,
+            without adding it to the model's one-shot input.
 
     Yields:
         SSE-formatted strings (``audio``/``image``, ``usage``,
@@ -177,29 +184,6 @@ async def run_media_oneshot(
     except Exception as exc:
         logger.warning("No se pudo guardar el mensaje del usuario: %s", exc)
 
-    # --- Title on first turn: fallback (media models output no text) ---
-    title: str | None = None
-    if turn_number == 1:
-        title = (user_message or "").strip()[:80]
-        if title:
-            try:
-                session_manager.update_session_title(session_id, title)
-            except Exception as exc:
-                logger.warning("No se pudo guardar el título: %s", exc)
-            try:
-                session_manager.save_message(
-                    session_id, "title",
-                    content=f"Título generado: {title}",
-                    model=model,
-                    provider=provider,
-                    turn_number=turn_number,
-                    step=0,
-                    status="success", message="title",
-                    usage=zero_usage(),
-                )
-            except Exception:
-                pass
-
     if stream_cancel_event is not None and stream_cancel_event.is_set():
         yield _sse({"type": "chunk", "content": "*Transmisión cancelada.*"})
         yield "data: [DONE]\n\n"
@@ -215,13 +199,19 @@ async def run_media_oneshot(
     _t0 = time.time()
     try:
         from backend.agent.utils.media_inputs import build_multimodal_user_content
+        from backend.agent.utils.loop_helpers import build_user_message
 
-        model_input: str | list[dict[str, Any]] = user_message
-        if image_contents or video_contents:
+        user_content = build_user_message(
+            user_message,
+            file_contents=file_contents,
+        )
+        model_input: str | list[dict[str, Any]] = user_content
+        if image_contents or video_contents or audio_contents:
             model_input = build_multimodal_user_content(
-                user_message,
+                user_content,
                 image_contents or [],
                 video_contents,
+                audio_contents,
             )
         result = await asyncio.wait_for(
             agent.llm_process(
@@ -331,6 +321,39 @@ async def run_media_oneshot(
 
     media_kind, mime, raw = found
     b64 = base64.b64encode(bytes(raw)).decode("ascii")
+
+    # Media-only models cannot return a textual title; defer the fallback
+    # until the attachment has been processed and prefer extracted content.
+    title: str | None = None
+    if turn_number == 1:
+        title = (user_message or "").strip()[:80]
+        title_sources = title_context if title_context is not None else file_contents or []
+        if not title:
+            for _filename, attachment_text in title_sources:
+                candidate = attachment_text.strip()
+                if candidate and not candidate.startswith("["):
+                    title = candidate[:80]
+                    break
+        if not title and title_sources:
+            title = title_sources[0][0].strip()[:80]
+        if title:
+            try:
+                session_manager.update_session_title(session_id, title)
+            except Exception as exc:
+                logger.warning("No se pudo guardar el título: %s", exc)
+            try:
+                session_manager.save_message(
+                    session_id, "title",
+                    content=f"Título generado: {title}",
+                    model=model,
+                    provider=provider,
+                    turn_number=turn_number,
+                    step=0,
+                    status="success", message="title",
+                    usage=zero_usage(),
+                )
+            except Exception:
+                pass
 
     # --- Persist assistant message (same shape as the loop) ---
     try:

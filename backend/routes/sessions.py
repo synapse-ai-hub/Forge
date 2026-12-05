@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import json
 import logging
+import mimetypes
 import os
+import re
 import sqlite3
 import sys
 
@@ -18,9 +20,10 @@ from backend.agent.utils.db import db_transaction, get_connection
 from backend.agent.utils.queries import load_query
 from backend.agent.permissions import get_agent_parameters, get_agent_prompt
 from backend.agent.session_config import SessionChatConfig, default_chat_config
+from backend.agent.utils.media_content import extract_media_blocks
 
-from fastapi import APIRouter
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse, Response
 
 # ---------------------------------------------------------------------------
 # Ensure the project root is in sys.path so absolute imports (backend.*)
@@ -44,10 +47,77 @@ from backend.agent.utils.contract import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["sessions"])
+_BYTE_RANGE_RE = re.compile(r"bytes=(\d*)-(\d*)")
+
+
+def _attachment_response(request: Request, row: sqlite3.Row) -> Response:
+    """Return an attachment response with byte-range support for media seeking.
+
+    Args:
+        request: Incoming request, including an optional ``Range`` header.
+        row: Attachment row containing name, content, and MIME type.
+
+    Returns:
+        A full ``200`` response, partial ``206`` response, or ``416`` response
+        when the requested range is invalid.
+    """
+    data = bytes(row["content"])
+    name = (row["file_name"] or "archivo").replace('"', "").replace("\r", "").replace("\n", "")
+    media_type = row["mime_type"] or mimetypes.guess_type(name)[0]
+    headers = {
+        "Accept-Ranges": "bytes",
+        "Content-Disposition": f'inline; filename="{name}"',
+    }
+    range_header = request.headers.get("range")
+    if range_header is None:
+        return Response(
+            content=data,
+            media_type=media_type or "application/octet-stream",
+            headers=headers,
+        )
+
+    match = _BYTE_RANGE_RE.fullmatch(range_header.strip())
+    total_size = len(data)
+    if match is None or total_size == 0:
+        return Response(
+            status_code=416,
+            headers={**headers, "Content-Range": f"bytes */{total_size}"},
+        )
+
+    start_text, end_text = match.groups()
+    if not start_text:
+        suffix_size = int(end_text or "0")
+        if suffix_size <= 0:
+            return Response(
+                status_code=416,
+                headers={**headers, "Content-Range": f"bytes */{total_size}"},
+            )
+        start = max(total_size - suffix_size, 0)
+        end = total_size - 1
+    else:
+        start = int(start_text)
+        end = int(end_text) if end_text else total_size - 1
+
+    if start >= total_size or end < start:
+        return Response(
+            status_code=416,
+            headers={**headers, "Content-Range": f"bytes */{total_size}"},
+        )
+
+    end = min(end, total_size - 1)
+    return Response(
+        content=data[start : end + 1],
+        status_code=206,
+        media_type=media_type or "application/octet-stream",
+        headers={
+            **headers,
+            "Content-Range": f"bytes {start}-{end}/{total_size}",
+        },
+    )
 
 
 def _fetch_attachments(session_id: str) -> dict[int, list[dict]]:
-    """Fetch attachment ids, file names, and sizes grouped by turn_number.
+    """Fetch attachment metadata needed to restore media previews.
 
     Args:
         session_id: Session identifier.
@@ -65,8 +135,22 @@ def _fetch_attachments(session_id: str) -> dict[int, list[dict]]:
         attachments: dict[int, list[dict]] = {}
         for row in rows:
             tn = row["turn_number"]
+            mime_type = row["mime_type"]
+            if (
+                not mime_type
+                and row["transcription"] is not None
+                and str(row["file_name"]).lower().endswith(".mp4")
+            ):
+                mime_type = "audio/mp4"
+            if not mime_type:
+                mime_type = mimetypes.guess_type(row["file_name"])[0]
             attachments.setdefault(tn, []).append(
-                {"id": row["id"], "name": row["file_name"], "size": row["size"]}
+                {
+                    "id": row["id"],
+                    "name": row["file_name"],
+                    "size": row["size"],
+                    "mime_type": mime_type,
+                }
             )
         return attachments
     except Exception as exc:
@@ -149,7 +233,7 @@ def _build_blocks(messages: list[dict]) -> list[dict] | None:
                 blocks.append({"type": "reasoning", "content": reasoning})
             content = msg.get("content") or ""
             if content:
-                blocks.append({"type": "text", "content": content})
+                blocks.extend(extract_media_blocks(content))
             tool_calls = msg.get("tool_calls")
             if tool_calls:
                 for tc in tool_calls:
@@ -324,10 +408,19 @@ async def get_session(session_id: str) -> dict:
             )
 
             for um in user_msgs:
+                content = BLOCKED_USER_TEXT if blocked else (um.get("content") or "")
+                if not blocked:
+                    for attachment in attachments.get(tn, []):
+                        if not str(attachment.get("mime_type") or "").lower().startswith("audio/"):
+                            continue
+                        marker = f"Transcripción de audio ({attachment.get('name', '')}):"
+                        marker_index = content.find(marker)
+                        if marker_index >= 0:
+                            content = content[:marker_index].rstrip()
                 mapped.append({
                     "id": f"msg-{um.get('id')}",
                     "type": "user",
-                    "content": BLOCKED_USER_TEXT if blocked else (um.get("content") or ""),
+                    "content": content,
                     "blocked": blocked,
                     "turn_number": tn,
                     "files": attachments.get(tn, []),
@@ -442,7 +535,11 @@ async def delete_session(session_id: str) -> dict:
 
 
 @router.get("/sessions/{session_id}/attachments/by-name/{file_name}")
-async def open_attachment_by_name(session_id: str, file_name: str):
+async def open_attachment_by_name(
+    session_id: str,
+    file_name: str,
+    request: Request,
+):
     """Open the latest binary with this name, without requiring turn.
 
     Lets just-sent messages (optimistic UI without turn yet) open the file.
@@ -450,18 +547,15 @@ async def open_attachment_by_name(session_id: str, file_name: str):
     Args:
         session_id: Session (or creator_id) that owns the file.
         file_name: Original file name.
+        request: Incoming request with an optional byte range.
 
     Returns:
         The file bytes inline, or 404 when missing.
     """
-    import mimetypes
-
-    from fastapi.responses import JSONResponse, Response
-
     try:
         with get_connection() as conn:
             row = conn.execute(
-                "SELECT file_name, content FROM attachments WHERE session_id = ? AND file_name = ? ORDER BY id DESC LIMIT 1",
+                "SELECT file_name, content, mime_type FROM attachments WHERE session_id = ? AND file_name = ? ORDER BY id DESC LIMIT 1",
                 (session_id, file_name),
             ).fetchone()
         if row is None or row["content"] is None:
@@ -469,14 +563,7 @@ async def open_attachment_by_name(session_id: str, file_name: str):
                 status_code=404,
                 content=validate_response(make_error_response(message="Archivo no encontrado", usage=zero_usage())),
             )
-        data = bytes(row["content"])
-        name = (row["file_name"] or "archivo").replace('"', "").replace("\r", "").replace("\n", "")
-        media, _ = mimetypes.guess_type(name)
-        return Response(
-            content=data,
-            media_type=media or "application/octet-stream",
-            headers={"Content-Disposition": f'inline; filename="{name}"'},
-        )
+        return _attachment_response(request, row)
     except Exception as exc:
         log_error(str(exc), source="sessions.py:open_attachment_by_name")
         logger.exception("Error opening attachment %s: %s", file_name, exc)
@@ -487,24 +574,25 @@ async def open_attachment_by_name(session_id: str, file_name: str):
 
 
 @router.get("/sessions/{session_id}/attachments/by-id/{attachment_id}")
-async def open_attachment_by_id(session_id: str, attachment_id: int):
+async def open_attachment_by_id(
+    session_id: str,
+    attachment_id: int,
+    request: Request,
+):
     """Open an attachment by its unique database id.
 
     Args:
         session_id: Session that owns the file.
         attachment_id: Attachment row identifier.
+        request: Incoming request with an optional byte range.
 
     Returns:
         The file bytes inline, or 404 when missing.
     """
-    import mimetypes
-
-    from fastapi.responses import JSONResponse, Response
-
     try:
         with get_connection() as conn:
             row = conn.execute(
-                "SELECT file_name, content FROM attachments WHERE session_id = ? AND id = ?",
+                "SELECT file_name, content, mime_type FROM attachments WHERE session_id = ? AND id = ?",
                 (session_id, attachment_id),
             ).fetchone()
         if row is None or row["content"] is None:
@@ -512,14 +600,7 @@ async def open_attachment_by_id(session_id: str, attachment_id: int):
                 status_code=404,
                 content=validate_response(make_error_response(message="Archivo no encontrado", usage=zero_usage())),
             )
-        data = bytes(row["content"])
-        name = (row["file_name"] or "archivo").replace('"', "").replace("\r", "").replace("\n", "")
-        media, _ = mimetypes.guess_type(name)
-        return Response(
-            content=data,
-            media_type=media or "application/octet-stream",
-            headers={"Content-Disposition": f'inline; filename="{name}"'},
-        )
+        return _attachment_response(request, row)
     except Exception as exc:
         log_error(str(exc), source="sessions.py:open_attachment_by_id")
         logger.exception("Error opening attachment with id %s.", attachment_id)
@@ -530,25 +611,27 @@ async def open_attachment_by_id(session_id: str, attachment_id: int):
 
 
 @router.get("/sessions/{session_id}/attachments/{turn_number}/{file_name}")
-async def download_attachment(session_id: str, turn_number: int, file_name: str):
+async def download_attachment(
+    session_id: str,
+    turn_number: int,
+    file_name: str,
+    request: Request,
+):
     """Open the binary of a file attached to a chat turn inline.
 
     Args:
         session_id: Session (or creator_id) that owns the file.
         turn_number: Turn the file was attached to.
         file_name: Original file name.
+        request: Incoming request with an optional byte range.
 
     Returns:
         The file bytes inline, or 404 when missing.
     """
-    import mimetypes
-
-    from fastapi.responses import JSONResponse, Response
-
     try:
         with get_connection() as conn:
             row = conn.execute(
-                "SELECT file_name, content FROM attachments WHERE session_id = ? AND turn_number = ? AND file_name = ? ORDER BY id DESC LIMIT 1",
+                "SELECT file_name, content, mime_type FROM attachments WHERE session_id = ? AND turn_number = ? AND file_name = ? ORDER BY id DESC LIMIT 1",
                 (session_id, int(turn_number), file_name),
             ).fetchone()
         if row is None or row["content"] is None:
@@ -556,14 +639,7 @@ async def download_attachment(session_id: str, turn_number: int, file_name: str)
                 status_code=404,
                 content=validate_response(make_error_response(message="Archivo no encontrado", usage=zero_usage())),
             )
-        data = bytes(row["content"])
-        name = (row["file_name"] or "archivo").replace('"', "").replace("\r", "").replace("\n", "")
-        media, _ = mimetypes.guess_type(name)
-        return Response(
-            content=data,
-            media_type=media or "application/octet-stream",
-            headers={"Content-Disposition": f'inline; filename="{name}"'},
-        )
+        return _attachment_response(request, row)
     except Exception as exc:
         log_error(str(exc), source="sessions.py:download_attachment")
         logger.exception("Error downloading attachment %s: %s", file_name, exc)

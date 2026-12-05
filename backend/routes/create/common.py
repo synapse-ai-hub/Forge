@@ -102,17 +102,18 @@ async def process_creator_attachments(
     provider: str | None = None,
 ) -> tuple[
     list[tuple[str, str]],
-    list[tuple[str, bytes]],
+    list[tuple[str, bytes, str | None]],
+    list[tuple[str, str, bytes]],
     list[tuple[str, str, bytes]],
     list[tuple[str, str, bytes]],
 ]:
-    """Extract text from creator attachments and persist binaries.
+    """Extract text, transcribe audio, and persist creator attachment binaries.
 
     Shared by the four creators so setup and iteration turns behave like
     the main chat: files travel as extracted text in ``file_contents``
-    while supported images and videos are passed as multimodal input. All binaries
-    persist in ``attachments`` with ``session_id = creator_id`` for later
-    download.
+    while supported images, videos, and audio are passed as multimodal input.
+    Audio transcripts are persisted alongside original binaries in
+    ``attachments`` with ``session_id = creator_id``.
 
     Args:
         files: Optional list of ``UploadFile`` from the request.
@@ -122,27 +123,41 @@ async def process_creator_attachments(
         provider: Optional effective provider override for this creator turn.
 
     Returns:
-        Tuple ``(file_contents, raw_files, image_contents, video_contents)`` where
+        Tuple ``(file_contents, raw_files, image_contents, video_contents,
+        audio_contents)`` where
         ``file_contents`` is ``[(filename, text)]`` for the loop,
-        ``raw_files`` is ``[(filename, bytes)]`` for setup metadata, and
+        ``raw_files`` is ``[(filename, bytes, transcription)]`` for setup
+        metadata and attachment persistence, and
         ``image_contents`` is ``[(filename, mime_type, bytes)]`` for the LLM.
-        ``video_contents`` has the same shape for videos.
+        ``video_contents`` and ``audio_contents`` have the same shape for
+        their respective media.
 
     Raises:
-        ValueError: If images or videos are unsupported by the effective model or
-            attachment metadata/content is invalid, or attachments exceed their
-            size limits.
+        ValueError: If media is unsupported by the effective model, audio
+            transcription fails, attachment metadata/content is invalid, or
+            attachments exceed their size limits.
         RuntimeError: If an attachment cannot be read.
     """
     from datetime import datetime
 
     from backend.agent.utils.db import db_transaction
     from backend.instances import agent
+    import httpx
+
+    from backend.agent.utils.audio_transcription import (
+        TranscriptionConfigurationError,
+        TranscriptionProviderError,
+        UnsupportedAudioFormatError,
+        transcribe_audio_with_groq,
+    )
     from backend.agent.utils.media_inputs import (
+        get_audio_mime_type,
         get_image_mime_type,
         get_video_mime_type,
+        is_audio_upload,
         is_image_upload,
         is_video_upload,
+        model_supports_audio_input,
         model_supports_image_input,
         model_supports_video_input,
     )
@@ -150,11 +165,12 @@ async def process_creator_attachments(
     from backend.routes.file_text_extractor import extract_text_from_bytes
 
     file_contents: list[tuple[str, str]] = []
-    raw_files: list[tuple[str, bytes]] = []
+    raw_files: list[tuple[str, bytes, str | None]] = []
     image_contents: list[tuple[str, str, bytes]] = []
     video_contents: list[tuple[str, str, bytes]] = []
+    audio_contents: list[tuple[str, str, bytes]] = []
     if not files:
-        return file_contents, raw_files, image_contents, video_contents
+        return file_contents, raw_files, image_contents, video_contents, audio_contents
 
     if len(files) > _CREATOR_MAX_FILES:
         raise ValueError(f"Se permiten hasta {_CREATOR_MAX_FILES} archivos por turno.")
@@ -206,7 +222,7 @@ async def process_creator_attachments(
             total_bytes += len(content)
             if total_bytes > _CREATOR_MAX_TOTAL_BYTES:
                 raise ValueError("Los adjuntos superan 25 MB en total.")
-            raw_files.append((filename, content))
+            raw_files.append((filename, content, None))
             content_type = getattr(file, "content_type", None)
             if is_image_upload(filename, content_type):
                 if not content:
@@ -235,6 +251,56 @@ async def process_creator_attachments(
                 )
                 video_contents.append((filename, mime_type, content))
                 continue
+            if is_audio_upload(filename, content_type):
+                if not content:
+                    raise ValueError(f"El audio {filename} está vacío.")
+                mime_type = get_audio_mime_type(filename, content_type, content)
+                if mime_type is None:
+                    raise ValueError(
+                        f"Formato de audio no compatible o ambiguo: {filename}."
+                    )
+                effective_model = model or getattr(agent, "_resolved_model", None)
+                effective_provider = provider or getattr(agent, "provider", None)
+                supports_audio = await asyncio.to_thread(
+                    model_supports_audio_input,
+                    effective_provider,
+                    effective_model,
+                    mime_type,
+                    len(content),
+                )
+                try:
+                    transcript = await transcribe_audio_with_groq(
+                        content,
+                        filename=filename,
+                        content_type=mime_type,
+                        language=None,
+                    )
+                except TranscriptionConfigurationError as exc:
+                    raise ValueError(str(exc)) from exc
+                except TranscriptionProviderError as exc:
+                    raise ValueError(
+                        f"No se pudo transcribir el audio {filename}."
+                    ) from exc
+                except UnsupportedAudioFormatError as exc:
+                    raise ValueError(str(exc)) from exc
+                except httpx.HTTPError as exc:
+                    logger.warning("Fallo HTTP transcribiendo %s: %s", filename, exc)
+                    raise ValueError(
+                        f"No se pudo transcribir el audio {filename}."
+                    ) from exc
+                raw_files[-1] = (filename, content, transcript)
+                if supports_audio:
+                    file_contents.append(
+                        (filename, "[Audio adjunto; contenido de audio disponible para el modelo.]")
+                    )
+                    audio_contents.append((filename, mime_type, content))
+                else:
+                    if not transcript:
+                        raise ValueError(
+                            f"No se detectó voz en el audio {filename}."
+                        )
+                    file_contents.append((filename, transcript))
+                continue
             try:
                 result = extract_text_from_bytes(filename, content)
                 file_contents.append((filename, result.text or f"[Error al procesar {filename}]"))
@@ -245,17 +311,26 @@ async def process_creator_attachments(
             turn_number = session_manager.get_last_turn_number(creator_id) + 1
             now = datetime.now().isoformat()
             with db_transaction() as conn:
-                for filename, blob in raw_files:
+                for filename, blob, transcription in raw_files:
                     conn.execute(
-                        load_query("attachments/insert.sql"),
-                        (creator_id, turn_number, filename, len(blob), blob, now),
+                        load_query("attachments/insert_with_transcription.sql"),
+                        (
+                            creator_id,
+                            turn_number,
+                            filename,
+                            len(blob),
+                            blob,
+                            transcription,
+                            None,
+                            now,
+                        ),
                     )
     except ValueError:
         raise
     except Exception:
         logger.exception("Error procesando adjuntos del creador.")
         raise
-    return file_contents, raw_files, image_contents, video_contents
+    return file_contents, raw_files, image_contents, video_contents, audio_contents
 
 
 _TOOLS_DIR = get_tools_dir()
@@ -533,6 +608,7 @@ async def stream_creator_turn(
     file_contents: list[tuple[str, str]] | None = None,
     image_contents: list[tuple[str, str, bytes]] | None = None,
     video_contents: list[tuple[str, str, bytes]] | None = None,
+    audio_contents: list[tuple[str, str, bytes]] | None = None,
 ) -> AsyncGenerator[str, None]:
     """Run one creator turn on the agent loop and stream it as SSE.
 
@@ -556,6 +632,7 @@ async def stream_creator_turn(
         file_contents: Optional ``(filename, text)`` attachments.
         image_contents: Optional ``(filename, MIME type, bytes)`` images.
         video_contents: Optional ``(filename, MIME type, bytes)`` videos.
+        audio_contents: Optional ``(filename, MIME type, bytes)`` audio files.
 
     Yields:
         Serialized SSE lines (``data: {...}\\n\\n``) plus ``data: [DONE]``.
@@ -603,6 +680,7 @@ async def stream_creator_turn(
             file_contents=file_contents,
             image_contents=image_contents,
             video_contents=video_contents,
+            audio_contents=audio_contents,
             system_prompt=system_prompt,
             tool_permissions=tool_permissions,
             parameters=parameters,

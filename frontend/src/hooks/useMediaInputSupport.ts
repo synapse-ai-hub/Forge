@@ -16,11 +16,25 @@ export function getTextOutputBlockMessage(status: TextOutputStatus): string | nu
   }
 }
 
+/**
+ * Load input modality and text-output capabilities for the effective model.
+ *
+ * @param model - Explicitly selected model, or null to use the current model.
+ * @param provider - Explicitly selected provider, or null to use the current provider.
+ * @param useCurrentModelFallback - Whether to load the configured current model when selection is empty.
+ * @returns The input modality flags, text capability status, and any lookup error.
+ */
 export function useMediaInputSupport(
   model: string | null,
   provider: string | null,
   useCurrentModelFallback = false,
-) {
+): {
+  imageInputSupported: boolean;
+  videoInputSupported: boolean;
+  audioInputSupported: boolean;
+  textOutputStatus: TextOutputStatus;
+  mediaSupportError: string | null;
+} {
   const [textOutputCapability, setTextOutputCapability] = useState<{
     model: string | null;
     provider: string | null;
@@ -34,6 +48,7 @@ export function useMediaInputSupport(
   });
   const [imageInputSupported, setImageInputSupported] = useState(false);
   const [videoInputSupported, setVideoInputSupported] = useState(false);
+  const [audioInputSupported, setAudioInputSupported] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [modelChangeRevision, setModelChangeRevision] = useState(0);
   const capabilityRequestRef = useRef(0);
@@ -62,6 +77,7 @@ export function useMediaInputSupport(
     setTextOutputCapability((current) => ({ ...current, status: "checking" }));
     setImageInputSupported(false);
     setVideoInputSupported(false);
+    setAudioInputSupported(false);
     setError(null);
 
     const loadCapability = async () => {
@@ -95,6 +111,7 @@ export function useMediaInputSupport(
         );
         setImageInputSupported(modalities.includes("image"));
         setVideoInputSupported(modalities.includes("video"));
+        setAudioInputSupported(modalities.includes("audio"));
         const outputModalities = capabilities.output_modalities;
         if (
           capabilities.found === false
@@ -125,6 +142,7 @@ export function useMediaInputSupport(
         if (cancelled || requestId !== capabilityRequestRef.current) return;
         setImageInputSupported(false);
         setVideoInputSupported(false);
+        setAudioInputSupported(false);
         setTextOutputCapability({
           model: effectiveModel,
           provider: effectiveProvider,
@@ -155,6 +173,7 @@ export function useMediaInputSupport(
   return {
     imageInputSupported,
     videoInputSupported,
+    audioInputSupported,
     textOutputStatus,
     mediaSupportError: error,
   };

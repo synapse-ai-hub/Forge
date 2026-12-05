@@ -20,7 +20,10 @@ from backend.agent.llm.responses import (
     to_responses_input,
     to_responses_tools,
 )
-from backend.agent.utils.media_inputs import to_ollama_messages
+from backend.agent.utils.media_inputs import (
+    to_ollama_messages,
+    to_openai_audio_messages,
+)
 
 from typing import TYPE_CHECKING
 
@@ -128,6 +131,8 @@ class StreamingMixin:
             msgs.append({'role': 'user', 'content': prompt or ''})
         if api_type == "ollama":
             msgs = to_ollama_messages(msgs)
+        elif api_type == "openai-compatible" and not use_responses_api:
+            msgs = to_openai_audio_messages(msgs)
 
         if api_type == 'anthropic':
             client = self.anthropic_client

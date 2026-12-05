@@ -10,6 +10,7 @@ from google.genai import types
 
 from backend.agent.utils.error_logger import log_error
 from backend.agent.utils.media_inputs import (
+    decode_audio_data_url,
     decode_image_data_url,
     decode_video_data_url,
 )
@@ -252,6 +253,18 @@ class GeminiMixin:
                         _append(
                             g_role,
                             types.Part.from_bytes(data=video_data, mime_type=mime_type),
+                        )
+                    elif item.get("type") == "audio_url":
+                        audio_url = item.get("audio_url")
+                        url = audio_url.get("url") if isinstance(audio_url, dict) else None
+                        if not isinstance(url, str):
+                            raise ValueError("Gemini audio part is missing its data URL.")
+                        mime_type, audio_data = decode_audio_data_url(url)
+                        if mime_type == "audio/mp4":
+                            mime_type = "audio/m4a"
+                        _append(
+                            g_role,
+                            types.Part.from_bytes(data=audio_data, mime_type=mime_type),
                         )
                     else:
                         raise ValueError(

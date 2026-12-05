@@ -72,11 +72,18 @@ from backend.agent.utils.loop_helpers import (
     build_system_prompt,
     build_user_message,
     execute_tool,
-    fetch_context_window_turns,
+
     get_temp_dir,
     load_context_text,
 )
-from backend.agent.utils.media_inputs import build_multimodal_user_content
+from backend.agent.utils.media_content import (
+    extract_assistant_media,
+    render_media_block,
+)
+from backend.agent.utils.media_inputs import (
+    build_delegated_media_user_content,
+    build_multimodal_user_content,
+)
 from backend.agent.utils.model_resolver import (
     ensure_context_window,
     get_vram_gb,
@@ -171,6 +178,9 @@ class AgentLoop:
         image_contents: list[tuple[str, str, bytes]] | None = None,
         video_contents: list[tuple[str, str, bytes]] | None = None,
         session_config: dict[str, Any] | None = None,
+        audio_contents: list[tuple[str, str, bytes]] | None = None,
+        guardrail_file_contents: list[tuple[str, str]] | None = None,
+        title_context: list[tuple[str, str]] | None = None,
     ) -> AsyncGenerator[dict[str, Any], None]:
         """Run the agent loop for a single user message.
 
@@ -211,9 +221,16 @@ class AgentLoop:
                 embedded in conversation-history text.
             video_contents: Optional video attachments sent to the model but
                 not embedded in conversation-history text.
+            audio_contents: Optional audio attachments sent to the model but
+                not embedded in conversation-history text.
             session_config: Optional chat configuration for a root session.
                 When present, its model, parameters, and resources are used
-                instead of application-global chat selections.
+                instead of application-global chat selections. Its context
+                window controls the number of history turns loaded.
+            guardrail_file_contents: Optional attachment text used only by the
+                input and continuity guardrails. Defaults to ``file_contents``.
+            title_context: Optional attachment text used to generate the title
+                after the turn's content has been reviewed.
 
         Yields:
             SSE events (raw ``"data: {...}\\n\\n"`` strings):
@@ -252,6 +269,7 @@ class AgentLoop:
         # exits (depth guard, session error, blocked message) skip step 5b.
         title_queue: asyncio.Queue | None = None
         title_task: asyncio.Task | None = None
+        delegated_media_for_turn: list[dict[str, Any]] = []
 
         try:
             # Use the injected instances (creators pass CreatorSessionManager).
@@ -512,13 +530,10 @@ class AgentLoop:
                 if session_config is None:
                     router_perms = _load_router_permissions()
                 else:
-                    resources = session_config.get("resources", {})
-                    has_resource_selection = isinstance(resources, dict) and any(
-                        resources.get(key) for key in ("agentes", "tools", "skills", "rag")
-                    )
+                    resources = session_config.get("resources")
                     router_perms = (
                         selection_to_router_perms(resources)
-                        if has_resource_selection
+                        if isinstance(resources, dict)
                         else None
                     )
             else:
@@ -620,7 +635,12 @@ class AgentLoop:
             # Solo mensaje + adjuntos: el contexto estable ya esta en el system,
             # el frontier se agrega despues al contenido del usuario.
             gate_message = build_user_message(
-                user_message, file_contents=file_contents
+                user_message,
+                file_contents=(
+                    guardrail_file_contents
+                    if guardrail_file_contents is not None
+                    else file_contents
+                ),
             )
 
             # --- 5. Input guardrail (router only) ---
@@ -687,21 +707,40 @@ class AgentLoop:
                 file_contents=file_contents,
                 frontier=resume_text or "",
             )
-            # Creators always load the full history: unlike the normal
-            # chat, the user cannot configure a turn window for them.
-            turns = -1 if is_creator else await asyncio.to_thread(fetch_context_window_turns)
+            session_context = (
+                session_config.get("context_window", {})
+                if isinstance(session_config, dict)
+                else {}
+            )
+            if not isinstance(session_context, dict):
+                raise ValueError("Session context_window configuration must be an object.")
+            max_turns = session_context.get("max_turns", -1)
+            if (
+                not isinstance(max_turns, int)
+                or isinstance(max_turns, bool)
+                or max_turns == 0
+                or max_turns < -1
+            ):
+                raise ValueError(
+                    "Session context_window.max_turns must be -1 or a positive integer."
+                )
+            # Creators always load the full history; normal chat uses its own setting.
+            turns = -1 if is_creator else max_turns
             messages = build_initial_messages(
                 session_manager,
                 session_id,
                 system_prompt,
                 user_content,
                 max_turns=turns,
+                provider=effective_provider,
+                model=model,
             )
-            if image_contents or video_contents:
+            if image_contents or video_contents or audio_contents:
                 messages[-1]["content"] = build_multimodal_user_content(
                     str(messages[-1].get("content") or ""),
                     image_contents or [],
                     video_contents,
+                    audio_contents,
                 )
 
             # --- 5-c. Save user message to DB (after building messages so history is clean) ---
@@ -742,6 +781,9 @@ class AgentLoop:
             # to a queue that the loop drains to emit the session_title event.
             if turn_number == 1 and depth == 0 and not is_creator:
                 try:
+                    defer_title_until_answer = bool(
+                        file_contents or image_contents or video_contents or audio_contents
+                    )
                     existing_titles = session_manager.get_all_titles()
                     if existing_titles:
                         titles_formatted = "\n".join(
@@ -749,15 +791,49 @@ class AgentLoop:
                         )
                     else:
                         titles_formatted = "Sin restricciones (primera conversación)"
-                    title_prompt = agent.prompt(
-                        "title",
-                        message=user_message,
-                        titles=titles_formatted,
-                    )
+                    title_fallback = user_message[:80].strip()
+                    if not title_fallback:
+                        title_sources = title_context or file_contents or []
+                        if title_sources:
+                            title_fallback = title_sources[0][1][:80].strip()
+                        if not title_fallback and file_contents:
+                            title_fallback = file_contents[0][0][:80].strip()
+                    title_prompt = agent.prompt("title", message=user_message, titles=titles_formatted)
                     title_queue = asyncio.Queue()
 
+                    def _build_title_message(assistant_response: str | None = None) -> str:
+                        """Build title context after the first-turn attachments are analyzed.
+
+                        Args:
+                            assistant_response: Final assistant response, when available.
+
+                        Returns:
+                            Bounded text context for the title prompt.
+                        """
+                        context_parts = [user_message.strip()] if user_message.strip() else []
+                        for filename, attachment_text in title_context or []:
+                            excerpt = attachment_text.strip()[:3000]
+                            if excerpt and not excerpt.startswith("["):
+                                context_parts.append(
+                                    f"Adjunto {filename}:\n{excerpt}"
+                                )
+                        for filename, attachment_text in file_contents or []:
+                            excerpt = attachment_text.strip()[:3000]
+                            if excerpt:
+                                context_parts.append(f"Adjunto {filename}:\n{excerpt}")
+                        if assistant_response:
+                            context_parts.append(
+                                "Respuesta tras analizar el mensaje:\n"
+                                + assistant_response.strip()[:4000]
+                            )
+                        return "\n\n".join(context_parts)[:12000]
+
                     async def _generate_title() -> None:
-                        """Generate the title of the session from the first message and store it."""
+                        """Generate and persist the session title.
+
+                        Returns:
+                            ``None``.
+                        """
                         try:
                             # Audio-only models cannot produce a text title:
                             # skip the LLM call and use the fallback directly
@@ -775,7 +851,7 @@ class AgentLoop:
                             except Exception:
                                 _is_audio_only = False
                             if _is_audio_only:
-                                title = user_message[:80].strip()
+                                title = title_fallback
                                 if title:
                                     try:
                                         session_manager.update_session_title(session_id, title)
@@ -809,9 +885,7 @@ class AgentLoop:
                             raw_title = title_result.get("data", "") if isinstance(title_result, dict) else ""
                             title = (raw_title or "").strip().replace('"', "").replace("'", "")
                             if not title or "<audio" in title or "<img" in title or "<video" in title:
-                                # Fallback: usar el primer mensaje del usuario truncado
-                                # (los modelos de solo-audio/imagen no devuelven texto titulable)
-                                title = user_message[:80].strip()
+                                title = title_fallback
                             if title:
                                 try:
                                     session_manager.update_session_title(session_id, title)
@@ -855,7 +929,8 @@ class AgentLoop:
                             except Exception:
                                 pass
 
-                    title_task = asyncio.create_task(_generate_title())
+                    if not defer_title_until_answer:
+                        title_task = asyncio.create_task(_generate_title())
                 except Exception as exc:
                     logger.warning("No se pudo preparar el título: %s", exc)
                     log_error(str(exc), source="loop.py:run")
@@ -1858,6 +1933,7 @@ class AgentLoop:
 
                     # ---- Ordered commit: same persistence/SSE/spend shape ----
                     # as sequential execution, in original call order.
+                    delegated_media_groups: list[tuple[str, list[dict[str, Any]]]] = []
                     for idx, tc, _cfg, _queue in sorted(pending, key=lambda item: item[0]):
                         result_data = block_results[idx]
                         yield f"data: {json.dumps({'type': 'tool_result', 'content': {'name': tc['name'], 'result': result_data}}, ensure_ascii=False)}\n\n"
@@ -1954,6 +2030,24 @@ class AgentLoop:
                                 set_task_child(
                                     session_id, turn_number, step, idx, child_id
                                 )
+                                child_media = extract_assistant_media(
+                                    session_manager.load_messages(
+                                        child_id,
+                                        max_turns=0,
+                                    )
+                                )
+                                if child_media:
+                                    delegated_media_for_turn.extend(child_media)
+                                    delegated_media_groups.append(
+                                        (
+                                            str(
+                                                (tc.get("args") or {}).get(
+                                                    "agent_name", "sub-agent"
+                                                )
+                                            ),
+                                            child_media,
+                                        )
+                                    )
 
                         # Collect result for assistant message's tool_results field
                         tool_results.append({
@@ -1972,6 +2066,15 @@ class AgentLoop:
                         yield "data: [DONE]\n\n"
                         return
 
+                    for child_agent_name, child_media in delegated_media_groups:
+                        media_message = await build_delegated_media_user_content(
+                            child_media,
+                            child_agent_name,
+                            effective_provider,
+                            model,
+                        )
+                        messages.append({"role": "user", "content": media_message})
+
                     continue  # back to while loop
 
                 # ---- 6c. No tool_calls → final response ----
@@ -1979,7 +2082,7 @@ class AgentLoop:
                 # tool_calls) is treated as an invalid iteration and retried,
                 # up to MAX_EMPTY_RESPONSE_RETRIES times. The guard consumes
                 # normal iterations (no extra logic beyond its own counter).
-                if not collected_content.strip():
+                if not collected_content.strip() and not delegated_media_for_turn:
                     if empty_response_retries < MAX_EMPTY_RESPONSE_RETRIES:
                         empty_response_retries += 1
                         logger.warning(
@@ -2053,8 +2156,14 @@ class AgentLoop:
                     return
 
                 cleaned = agent.clean(collected_content)
+                persisted_content = cleaned
+                if delegated_media_for_turn:
+                    persisted_content += "\n\n" + "\n".join(
+                        render_media_block(media_block)
+                        for media_block in delegated_media_for_turn
+                    )
                 session_manager.save_message(
-                    session_id, "assistant", content=cleaned,
+                    session_id, "assistant", content=persisted_content,
                     reasoning=collected_reasoning or None,
                     model=model,
                     provider=effective_provider,
@@ -2082,6 +2191,24 @@ class AgentLoop:
                 if not is_creator and await should_close_step(session_id, turn_number, cleaned, step=step):
                     clear_session(session_id)
 
+                if (
+                    title_queue is not None
+                    and title_task is None
+                    and turn_number == 1
+                    and depth == 0
+                    and not is_creator
+                ):
+                    try:
+                        title_prompt = agent.prompt(
+                            "title",
+                            message=_build_title_message(cleaned),
+                            titles=titles_formatted,
+                        )
+                        title_task = asyncio.create_task(_generate_title())
+                    except Exception as exc:
+                        logger.warning("No se pudo preparar el título tras analizar adjuntos: %s", exc)
+                        log_error(str(exc), source="loop.py:run")
+
                 # Emit the session title before [DONE] so the sidebar refreshes
                 # with the generated title even if it finished after the loop.
                 if title_queue is not None:
@@ -2096,6 +2223,16 @@ class AgentLoop:
                             yield f"data: {json.dumps({'type': 'session_title', 'content': t}, ensure_ascii=False)}\n\n"
                         except asyncio.QueueEmpty:
                             break
+
+                for media_block in delegated_media_for_turn:
+                    media_payload = {
+                        key: media_block.get(key)
+                        for key in ("b64", "url", "file_name", "mime")
+                        if media_block.get(key) is not None
+                    }
+                    yield (
+                        f"data: {json.dumps({'type': media_block['type'], 'content': media_payload}, ensure_ascii=False)}\n\n"
+                    )
 
                 # --- 6c-bis. Index the completed turn into long-term memory ---
                 # Fire-and-forget: runs in the background, never blocks or

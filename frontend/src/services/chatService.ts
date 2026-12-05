@@ -9,6 +9,7 @@ export interface StreamEvent {
 export interface ChatParams {
   message: string;
   files?: File[];
+  nativeAudioFilename?: string | null;
   sessionId?: string | null;
   chatConfig?: SessionChatConfig;
   /** When set, the backend delivers the final answer to this Telegram chat. */
@@ -26,7 +27,14 @@ const chatService = {
   async *sendMessage(params: ChatParams): AsyncGenerator<StreamEvent> {
     const _t0 = performance.now();
     // console.log(`[DEBUG_TIEMPO_SSE] sendMessage started — t=${_t0}`);
-    const { message, files, sessionId, chatConfig, telegramChatId } = params;
+    const {
+      message,
+      files,
+      nativeAudioFilename,
+      sessionId,
+      chatConfig,
+      telegramChatId,
+    } = params;
     const controller = new AbortController();
     activeController = controller;
 
@@ -35,6 +43,9 @@ const chatService = {
     if (sessionId) formData.append("session_id", sessionId);
     if (chatConfig) formData.append("chat_config", JSON.stringify(chatConfig));
     if (telegramChatId) formData.append("telegram_chat_id", telegramChatId);
+    if (nativeAudioFilename) {
+      formData.append("native_audio_filename", nativeAudioFilename);
+    }
     if (files && files.length > 0) {
       files.forEach((f) => formData.append("files", f));
     }

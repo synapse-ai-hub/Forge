@@ -15,7 +15,6 @@ import re
 import sqlite3
 import sys
 import time
-import urllib.request
 from datetime import datetime
 from typing import Any, Iterable
 
@@ -66,9 +65,6 @@ alike) can never overwrite each other's context. Callers outside the
 agent loop simply leave it unset and the legacy shared attributes
 are used, exactly as before.
 """
-
-_CONFIG_BASE_URL = os.getenv("CONFIG_BASE_URL", "http://127.0.0.1:8080/api/config")
-
 
 def _mandatory_block(tools: Iterable[str]) -> str:
     """Load the MANDATORY rules block from ``prompts/mandatory.jinja``.
@@ -165,25 +161,6 @@ def load_context_text() -> str:
     except Exception as exc:
         logger.warning("No se pudieron cargar archivos de contexto: %s", exc)
         return ""
-
-
-def fetch_context_window_turns() -> int:
-    """Query the config endpoint for the current context-window setting.
-
-    Falls back to ``-1`` (all turns) if the endpoint is unreachable.
-
-    Returns:
-        The ``max_turns`` value reported by ``GET /api/config/context-window``.
-    """
-    try:
-        url = f"{_CONFIG_BASE_URL}/context-window"
-        with urllib.request.urlopen(url, timeout=5) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        return int(data.get("max_turns", -1))
-    except Exception as exc:
-        logger.warning("Failed to fetch context window from endpoint: %s", exc)
-        log_error(str(exc), source="loop_helpers.py:fetch_context_window_turns")
-        return -1
 
 
 def router_agents(tools: Iterable[str], task_perms: dict | None = None) -> list[dict[str, str]]:
@@ -499,6 +476,8 @@ def build_initial_messages(
     system_prompt: str,
     user_message: str,
     max_turns: int = -1,
+    provider: str | None = None,
+    model: str | None = None,
 ) -> list[dict[str, Any]]:
     """Build the initial messages array.
 
@@ -514,9 +493,15 @@ def build_initial_messages(
         system_prompt: Built system prompt.
         user_message: Current user message.
         max_turns: Number of recent turns to load (``-1`` = all).
+        provider: Provider for the current model.
+        model: Current model identifier.
 
     Returns:
         Messages array ready for the API.
+
+    Raises:
+        ValueError: If an unsupported historical audio attachment has no
+            transcription available for the current model.
     """
     messages: list[dict[str, Any]] = [
         {"role": "system", "content": system_prompt},
@@ -524,6 +509,20 @@ def build_initial_messages(
 
 
     history = session_manager.load_messages(session_id, max_turns=max_turns)
+    history_turn_numbers = {
+        int(msg["turn_number"])
+        for msg in history
+        if msg.get("role") == "user" and msg.get("turn_number") is not None
+    }
+    audio_attachments = session_manager.load_audio_attachments(
+        session_id,
+        history_turn_numbers,
+    )
+    from backend.agent.utils.media_inputs import (
+        build_multimodal_user_content,
+        model_supports_audio_input,
+    )
+
     for msg in history:
         role = msg.get("role", "")
         if role == "system":
@@ -536,9 +535,62 @@ def build_initial_messages(
         entry: dict[str, Any] = {"role": role}
 
         content = msg.get("content")
+        if role == "user":
+            turn_number = msg.get("turn_number")
+            content_text = content if isinstance(content, str) else ""
+            turn_audio = (
+                audio_attachments.get(int(turn_number), [])
+                if turn_number is not None
+                else []
+            )
+            native_audio: list[tuple[str, str, bytes]] = []
+            transcript_fallbacks: list[str] = []
+            for filename, audio_data, transcript, mime_type in turn_audio:
+                if not audio_data:
+                    raise ValueError(f"Stored audio attachment '{filename}' has no audio data.")
+
+                supports_audio_format = model_supports_audio_input(
+                    provider,
+                    model,
+                    mime_type,
+                )
+                if supports_audio_format and not model_supports_audio_input(
+                    provider,
+                    model,
+                    mime_type,
+                    len(audio_data),
+                ):
+                    raise ValueError(
+                        f"Stored audio attachment '{filename}' exceeds the "
+                        "selected provider's inline audio limit."
+                    )
+                if supports_audio_format:
+                    native_audio.append((filename, mime_type, audio_data))
+                elif transcript:
+                    transcript_fallbacks.append(transcript)
+                else:
+                    raise ValueError(
+                        f"Stored audio attachment '{filename}' cannot be sent to "
+                        "the selected model and has no saved transcription."
+                    )
+
+            if native_audio:
+                if transcript_fallbacks:
+                    content_text = "\n\n".join(
+                        [content_text, *transcript_fallbacks]
+                    ).strip()
+                content = build_multimodal_user_content(
+                    content_text,
+                    [],
+                    audios=native_audio,
+                )
+            else:
+                content = "\n\n".join(
+                    [content_text, *transcript_fallbacks]
+                ).strip()
         if content is not None:
-            # Strip inline base64 media: history must stay small enough
-            # for provider input limits (multi-MB data URLs break calls).
+            # Remove media accidentally persisted as text; supported audio
+            # attachments are restored as provider-specific content parts.
             entry["content"] = (
                 sanitize_media_content(content)
                 if isinstance(content, str)

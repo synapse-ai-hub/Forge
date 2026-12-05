@@ -3,6 +3,7 @@
 import json
 import logging
 import uuid
+from typing import Any
 
 from backend.agent.permissions import (
     get_agent_parameters,
@@ -12,6 +13,7 @@ from backend.agent.permissions import (
 )
 from backend.agent.utils.contract import make_error_response, make_success_response, zero_usage
 from backend.agent.utils.error_logger import log_error
+from backend.agent.utils.media_content import extract_assistant_media
 
 logger = logging.getLogger(__name__)
 
@@ -218,6 +220,7 @@ class TaskMixin:
                 session_manager=session_manager,
             )
             final_text = ""
+            child_media: list[dict[str, Any]] = []
             state = "completed"
             if event_queue is not None:
                 logger.info("task() has event_queue for child=%s", child_id[:8])
@@ -252,8 +255,10 @@ class TaskMixin:
                             log_error(str(e), source="tools.py:task(sse_parse)")
                             continue
 
-                        # Forward sub-agent event to parent's SSE stream in real-time
-                        if event_queue is not None:
+                        is_media_event = payload.get("type") in ("image", "audio", "video")
+                        # Media is forwarded once in its completed, persisted form
+                        # after the child finishes; audio stream events may be PCM chunks.
+                        if event_queue is not None and not is_media_event:
                             sub_event = {
                                 "type": "subagent_event",
                                 "content": {
@@ -278,6 +283,28 @@ class TaskMixin:
                     message=f"Error en sub-agente '{agent_name}': {exc}",
                     usage=zero_usage(),
                 )
+
+            child_media = extract_assistant_media(
+                session_manager.load_messages(child_id, max_turns=0)
+            )
+
+            if event_queue is not None:
+                for media_block in child_media:
+                    await event_queue.put({
+                        "type": "subagent_event",
+                        "content": {
+                            "child_session_id": child_id,
+                            "agent_name": agent_name,
+                            "event": {
+                                "type": media_block["type"],
+                                "content": media_block,
+                            },
+                        },
+                    })
+
+            if not final_text.strip() and child_media:
+                media_kinds = list(dict.fromkeys(block["type"] for block in child_media))
+                final_text = "El subagente generó: " + ", ".join(media_kinds) + "."
 
             # 4. Return the result wrapped in XML (consumed by the parent as tool result)
 

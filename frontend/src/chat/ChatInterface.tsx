@@ -31,14 +31,21 @@ import LogoImage from "../assets/logo_cliente.png";
 import chatService from "../services/chatService";
 import configService from "../services/configService";
 import type { AgentInfo } from "../services/configService";
-import type { SessionChatConfig } from "../services/sessionService";
+import sessionService, {
+  type SessionChatConfig,
+  type SessionMessage,
+} from "../services/sessionService";
 import approvalService from "../services/approvalService";
 import { MemoryApprovalModal, type PendingMemoryApproval } from "../components/MemoryApprovalModal";
 import type { AppNotification } from "../services/notificationService";
 import { Button } from "../components/ui/button";
 import { useMediaInputSupport } from "../hooks/useMediaInputSupport";
+import { useAudioPreviewBlocks } from "../hooks/useAudioPreviewBlocks";
+import { recordingToWav } from "../utils/audioRecording";
 import {
+  getSupportedAudioMimeType,
   getPastedImageFiles,
+  isSupportedAudioFile,
   isSupportedImageFile,
   isSupportedVideoFile,
   withOptionalMediaAccept,
@@ -169,6 +176,8 @@ export interface ChatInterfaceHandle {
     tokensUsed: number | null;
     percent: number | null;
   }) => void;
+  /** Show or hide the context-window loading indicator. */
+  setContextLoading: (loading: boolean) => void;
 }
 
 export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>(
@@ -212,6 +221,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   const [contextPercent, setContextPercent] = useState(0);
   const [contextWindow, setContextWindow] = useState<number | null>(null);
   const [tokensUsed, setTokensUsed] = useState<number | null>(null);
+  const [contextLoading, setContextLoading] = useState(false);
   const [vramGb, setVramGb] = useState<number | null>(null);
   const [ollamaDefaultContext, setOllamaDefaultContext] = useState<number | null>(null);
   const [currentProvider, setCurrentProvider] = useState<string | null>(null);
@@ -222,13 +232,19 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   const selectedAgent = availableAgents.find(
     (item) => item.name === chatConfig.target.name,
   );
+  const createAudioPreviewBlocks = useAudioPreviewBlocks(messages);
   const agentColor =
     selectedAgent?.color &&
     typeof CSS !== "undefined" &&
     CSS.supports("color", selectedAgent.color)
       ? selectedAgent.color
       : null;
-  const { imageInputSupported, videoInputSupported, mediaSupportError } = useMediaInputSupport(
+  const {
+    imageInputSupported,
+    videoInputSupported,
+    audioInputSupported,
+    mediaSupportError,
+  } = useMediaInputSupport(
     currentModel,
     currentProvider,
     true,
@@ -271,6 +287,8 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   const audioComponentMountedRef = useRef(true);
   const inputRef = useRef(input);
   inputRef.current = input;
+  const filesRef = useRef(files);
+  filesRef.current = files;
   const isStreamingRef = useRef(isStreaming);
   isStreamingRef.current = isStreaming;
 
@@ -555,6 +573,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       for (const f of selected) {
         const isImage = isSupportedImageFile(f);
         const isVideo = isSupportedVideoFile(f);
+        const isAudio = isSupportedAudioFile(f);
         if (isImage && !imageInputSupported) {
           warning = `El modelo seleccionado no admite imágenes: ${f.name}.`;
           continue;
@@ -563,16 +582,25 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
           warning = `El modelo seleccionado no admite videos: ${f.name}.`;
           continue;
         }
+        if (isAudio && !audioInputSupported) {
+          warning = `El modelo seleccionado no admite adjuntos de audio: ${f.name}.`;
+          continue;
+        }
         if (
           !ALLOWED_FILE_TYPES.includes(f.type) &&
           !f.name.match(/\.(csv|xlsx|xls)$/i) &&
+          !isAudio &&
           !(imageInputSupported && isImage) &&
           !(videoInputSupported && isVideo)
         ) {
           warning = `Tipo de archivo no soportado: ${f.name}.`;
           continue;
         }
-        const maxFileSize = isVideo ? MAX_VIDEO_FILE_SIZE : MAX_FILE_SIZE;
+        const maxFileSize = isVideo
+          ? MAX_VIDEO_FILE_SIZE
+          : isAudio
+            ? MAX_AUDIO_INPUT_SIZE
+            : MAX_FILE_SIZE;
         if (f.size > maxFileSize) {
           warning = `Archivo demasiado grande: ${f.name} (máx ${maxFileSize / (1024 * 1024)} MB).`;
           continue;
@@ -591,7 +619,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       if (warning) setFileWarning(warning);
       setFiles((prev) => [...prev, ...valid]);
     },
-    [files, imageInputSupported, videoInputSupported],
+    [files, imageInputSupported, videoInputSupported, audioInputSupported],
   );
 
   const handleFilesSelected = useCallback(
@@ -671,17 +699,34 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       text: string,
       telegramChatId?: string | null,
       telegramSessionId?: string | null,
+      filesOverride?: File[],
+      nativeAudioFilename?: string | null,
     ) => {
       const _t0 = performance.now();
       // console.log(`[DEBUG_TIEMPO_SSE] sendMessage called — t=${_t0}`);
       const trimmed = text.trim();
-      if (!trimmed || isStreaming) return;
-      if (!imageInputSupported && files.some(isSupportedImageFile)) {
+      const outgoingFiles = filesOverride ?? files;
+      if ((!trimmed && outgoingFiles.length === 0) || isStreaming) return;
+      if (outgoingFiles.length > MAX_FILES) {
+        setFileWarning(`Máximo ${MAX_FILES} archivos permitidos.`);
+        return;
+      }
+      if (
+        outgoingFiles.reduce((sum, file) => sum + file.size, 0) > MAX_TOTAL_SIZE
+      ) {
+        setFileWarning("Los archivos superan el límite total de 100 MB.");
+        return;
+      }
+      if (!imageInputSupported && outgoingFiles.some(isSupportedImageFile)) {
         setFileWarning("El modelo seleccionado no admite imágenes; quitá las imágenes adjuntas antes de enviar.");
         return;
       }
-      if (!videoInputSupported && files.some(isSupportedVideoFile)) {
+      if (!videoInputSupported && outgoingFiles.some(isSupportedVideoFile)) {
         setFileWarning("El modelo seleccionado no admite videos; quitá los videos adjuntos antes de enviar.");
+        return;
+      }
+      if (!audioInputSupported && outgoingFiles.some(isSupportedAudioFile)) {
+        setFileWarning("El modelo seleccionado no admite adjuntos de audio; quitá los audios adjuntos antes de enviar.");
         return;
       }
 
@@ -697,7 +742,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       }
 
       setInput("");
-      const currentFiles = [...files];
+      const currentFiles = [...outgoingFiles];
       setFiles([]);
 
       // Add user message with attached files
@@ -706,6 +751,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
         type: "user",
         content: trimmed,
         files: currentFiles.map((f) => ({ name: f.name, size: f.size })),
+        blocks: createAudioPreviewBlocks(currentFiles),
       };
       setMessages((prev) => [...prev, userMessage]);
 
@@ -732,6 +778,8 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     let accumulatedReasoning = "";
     let accumulatedBlocks: ContentBlock[] = [];
     let requestAccepted = false;
+    let hadRetries = false;
+    let streamedTurn: number | null = null;
 
     /** Helper: agrega/actualiza el último bloque reasoning con el contenido acumulado */
     function updateReasoningBlock(): void {
@@ -751,6 +799,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       const eventStream = chatService.sendMessage({
         message: trimmed,
         files: currentFiles,
+        nativeAudioFilename,
         sessionId: activeSessionId,
         chatConfig:
           telegramSessionId && telegramSessionId !== sessionId
@@ -772,6 +821,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
         }
         switch (event.type) {
           case "retry":
+            hadRetries = true;
             retryActive = true;
             setMessages((prev) =>
               prev.map((m) =>
@@ -1015,6 +1065,35 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
                       updatedChild.steps = steps;
                     }
                     break;
+                  case "image":
+                  case "audio":
+                  case "video": {
+                    const media = innerEvent.content || {};
+                    const block: ContentBlock =
+                      innerEvent.type === "video"
+                        ? {
+                            type: "video",
+                            url:
+                              media.url ||
+                              (media.b64
+                                ? `data:${media.mime || "video/mp4"};base64,${media.b64}`
+                                : null),
+                            file_name: media.file_name || null,
+                            mime: media.mime || null,
+                          }
+                        : {
+                            type: innerEvent.type,
+                            b64: media.b64 || null,
+                            url: media.url || null,
+                            file_name: media.file_name || null,
+                            mime: media.mime || null,
+                          };
+                    updatedChild.steps = [
+                      ...(child.steps || []),
+                      { kind: "media", block },
+                    ];
+                    break;
+                  }
                 }
 
                 return { ...current, subagentEvents: { ...events, [childId]: updatedChild } };
@@ -1026,6 +1105,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
           case "turn":
             if (typeof event.content === "number") {
               const turn = event.content;
+              streamedTurn = turn;
               setMessages((prev) =>
                 prev.map((m) => (m.id === assistantId ? { ...m, turn } : m)),
               );
@@ -1154,6 +1234,57 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
             break;
         }
       }
+
+      if (hadRetries && activeSessionId && streamedTurn !== null) {
+        try {
+          const session = await sessionService.getSession(activeSessionId);
+          const finalTurn = [...session.messages]
+            .reverse()
+            .find(
+              (message) =>
+                message.type === "assistant" &&
+                message.turn_number === streamedTurn,
+            );
+          if (!finalTurn) {
+            throw new Error(
+              `Session history has no assistant response for turn ${streamedTurn}.`,
+            );
+          }
+          setMessages((previous) =>
+            previous.map((message) =>
+              message.id === assistantId
+                ? {
+                    ...message,
+                    content: finalTurn.content,
+                    blocks:
+                      finalTurn.blocks ??
+                      (finalTurn.content
+                        ? [{ type: "text", content: finalTurn.content }]
+                        : []),
+                    reasoning: finalTurn.reasoning ?? undefined,
+                    toolCalls: finalTurn.toolCalls?.map((toolCall) => ({
+                      tool: toolCall.name ?? "unknown",
+                      parameters: toolCall.args ?? {},
+                    })),
+                    toolResults: finalTurn.toolResults?.map((toolResult) => ({
+                      tool: toolResult.tool_name ?? "unknown",
+                      result: toolResult.result ?? {},
+                    })),
+                    subagentEvents: undefined,
+                    turn: finalTurn.turn_number ?? streamedTurn ?? undefined,
+                    isStreaming: false,
+                    retryNotice: null,
+                  }
+                : message,
+            ),
+          );
+        } catch (error) {
+          console.error(
+            "Could not reconcile the assistant response after an LLM retry.",
+            error,
+          );
+        }
+      }
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === "AbortError") return;
       const errorMsg =
@@ -1185,6 +1316,8 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     files,
     imageInputSupported,
     videoInputSupported,
+    audioInputSupported,
+    createAudioPreviewBlocks,
     setMessages,
     setIsStreaming,
     sessionId,
@@ -1209,10 +1342,18 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     },
     [],
   );
+  const applyContextLoading = useCallback((loading: boolean) => {
+    setContextLoading(loading);
+  }, []);
   useImperativeHandle(
     ref,
-    () => ({ sendMessage, setContextPercent: applyContextPercent, setContextInfo: applyContextInfo }),
-    [sendMessage, applyContextPercent, applyContextInfo],
+    () => ({
+      sendMessage,
+      setContextPercent: applyContextPercent,
+      setContextInfo: applyContextInfo,
+      setContextLoading: applyContextLoading,
+    }),
+    [sendMessage, applyContextPercent, applyContextInfo, applyContextLoading],
   );
 
   /* ---- send button / Enter ---- */
@@ -1315,16 +1456,80 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
         return;
       }
 
-      const audioBlob = new Blob(chunks, {
+      const recordedBlob = new Blob(chunks, {
         type: recorder.mimeType || "audio/webm",
       });
-      if (!audioBlob.size) {
+      if (!recordedBlob.size) {
         setFileWarning("La grabación de audio está vacía.");
         return;
       }
 
-      setIsTranscribingAudio(true);
       void (async () => {
+        let audioBlob: Blob;
+        try {
+          audioBlob = await recordingToWav(recordedBlob);
+        } catch (error: unknown) {
+          console.error("Could not normalize the audio recording to WAV:", error);
+          if (audioComponentMountedRef.current) {
+            setFileWarning(
+              error instanceof Error
+                ? error.message
+                : "No se pudo preparar la grabación de audio.",
+            );
+          }
+          return;
+        }
+        if (!audioComponentMountedRef.current) return;
+        if (audioBlob.size > MAX_AUDIO_INPUT_SIZE) {
+          setFileWarning("La grabación convertida supera el límite de 25 MB.");
+          return;
+        }
+
+        if (audioInputSupported) {
+          const audioFile = new File(
+            [audioBlob],
+            `recording_${Date.now()}.wav`,
+            { type: "audio/wav" },
+          );
+          if (!getSupportedAudioMimeType(audioFile)) {
+            setFileWarning("El formato WAV de la grabación no es compatible.");
+            return;
+          }
+          const outgoingFiles = [...filesRef.current, audioFile];
+          if (outgoingFiles.length > MAX_FILES) {
+            setFileWarning(`Máximo ${MAX_FILES} archivos permitidos.`);
+            return;
+          }
+          if (
+            outgoingFiles.reduce((sum, file) => sum + file.size, 0) > MAX_TOTAL_SIZE
+          ) {
+            setFileWarning("Los archivos superan el límite total de 100 MB.");
+            return;
+          }
+          if (isStreamingRef.current) {
+            setFiles(outgoingFiles);
+            setFileWarning(
+              "El chat está ocupado; el audio quedó adjunto para enviarlo cuando termine.",
+            );
+            return;
+          }
+          void sendMessageRef.current(
+            inputRef.current,
+            undefined,
+            undefined,
+            outgoingFiles,
+            audioFile.name,
+          ).catch((error: unknown) => {
+            if (audioComponentMountedRef.current) {
+              setFileWarning(
+                error instanceof Error ? error.message : "No se pudo enviar el audio.",
+              );
+            }
+          });
+          return;
+        }
+
+        setIsTranscribingAudio(true);
         let transcript = "";
         try {
           transcript = (await chatService.transcribeAudio(audioBlob)).trim();
@@ -1381,6 +1586,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     isStreaming,
     isRecordingAudio,
     isTranscribingAudio,
+    audioInputSupported,
     startAudioLevelMeter,
     stopAudioLevelMeter,
   ]);
@@ -1449,7 +1655,17 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
             <span className="text-sm text-app-text-secondary">
               Ventana de Contexto
             </span>
-            <ContextGauge percent={contextPercent} />
+            {contextLoading ? (
+              <div
+                className="flex h-[68px] w-[120px] items-center justify-center"
+                role="status"
+                aria-label="Cargando ventana de contexto"
+              >
+                <LoaderCircle className="h-6 w-6 animate-spin text-app-primary" />
+              </div>
+            ) : (
+              <ContextGauge percent={contextPercent} />
+            )}
           </div>
           <div className="flex flex-col text-xs text-app-text-secondary leading-tight">
             <span>
@@ -1818,7 +2034,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
             ref={fileInputRef}
             type="file"
             multiple
-            accept={withOptionalMediaAccept(CHAT_DOCUMENT_ACCEPT, imageInputSupported, videoInputSupported)}
+            accept={withOptionalMediaAccept(CHAT_DOCUMENT_ACCEPT, imageInputSupported, videoInputSupported, audioInputSupported)}
             className="hidden"
             onChange={handleFilesSelected}
           />
@@ -1944,7 +2160,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
                   <button
                     type="button"
                     onClick={handleSend}
-                    disabled={!input.trim() || chatBlocked || isRecordingAudio || isTranscribingAudio}
+                    disabled={(!input.trim() && files.length === 0) || chatBlocked || isRecordingAudio || isTranscribingAudio}
                     className="flex h-7 w-7 items-center justify-center rounded-full
                                bg-gradient-to-r from-app-primary to-app-gradient-secondary
                                shadow-sm transition-all duration-150 hover:opacity-90 active:scale-95

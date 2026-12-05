@@ -41,10 +41,13 @@ from backend.agent.session_config import SessionChatConfig, default_chat_config
 from backend.agent.utils.db import db_transaction, get_connection
 from backend.agent.utils.error_logger import log_error, reset_error_context, set_error_context
 from backend.agent.utils.media_inputs import (
+    get_audio_mime_type,
     get_image_mime_type,
     get_video_mime_type,
+    is_audio_upload,
     is_image_upload,
     is_video_upload,
+    model_supports_audio_input,
     model_supports_image_input,
     model_supports_video_input,
 )
@@ -66,6 +69,7 @@ MAX_TOTAL_SIZE_MB = 100
 MAX_TOTAL_SIZE_BYTES = MAX_TOTAL_SIZE_MB * 1024 * 1024
 MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024
 MAX_VIDEO_FILE_SIZE_BYTES = 100 * 1024 * 1024
+MAX_AUDIO_FILE_SIZE_BYTES = 25_000_000
 
 
 def _read_chat_config(
@@ -203,6 +207,7 @@ async def transcribe_chat_audio(audio: UploadFile = File(...)) -> JSONResponse:
             content,
             filename=audio.filename or "recording",
             content_type=audio.content_type,
+            language=None,
         )
     except TranscriptionConfigurationError as exc:
         return JSONResponse(
@@ -232,13 +237,18 @@ async def transcribe_chat_audio(audio: UploadFile = File(...)) -> JSONResponse:
     )
 
 
-def _save_attachments(session_id: str, turn_number: int, files_data: list[tuple[str, bytes, str]]) -> None:
+def _save_attachments(
+    session_id: str,
+    turn_number: int,
+    files_data: list[tuple[str, bytes, str, str | None, str | None]],
+) -> None:
     """Save file attachments to the database.
 
     Args:
         session_id: The session identifier.
         turn_number: The turn number for this conversation turn.
-        files_data: List of (filename, binary_content, extracted_text) tuples.
+        files_data: List of (filename, binary_content, extracted_text,
+            transcription, MIME type) tuples.
 
     Raises:
         Exception: If the attachment data cannot be saved.
@@ -248,10 +258,25 @@ def _save_attachments(session_id: str, turn_number: int, files_data: list[tuple[
     try:
         with db_transaction() as conn:
             now = datetime.now().isoformat()
-            for filename, binary_content, _extracted_text in files_data:
+            for (
+                filename,
+                binary_content,
+                _extracted_text,
+                transcription,
+                mime_type,
+            ) in files_data:
                 conn.execute(
-                    load_query("attachments/insert.sql"),
-                    (session_id, turn_number, filename, len(binary_content), binary_content, now),
+                    load_query("attachments/insert_with_transcription.sql"),
+                    (
+                        session_id,
+                        turn_number,
+                        filename,
+                        len(binary_content),
+                        binary_content,
+                        transcription,
+                        mime_type,
+                        now,
+                    ),
                 )
     except Exception as exc:
         log_error(str(exc), source="backend/routes/chat.py:_save_attachments")
@@ -287,34 +312,48 @@ def _get_last_assistant_text(session_id: str, turn_number: int) -> str:
 @router.post("/chat", response_model=None)
 async def chat_endpoint(
     request: Request,
-    message: str = Form(...),
+    message: str = Form(""),
     session_id: str | None = Form(None),
     chat_config: str | None = Form(None),
     stream_id: str | None = Form(None),
     telegram_chat_id: str | None = Form(None),
+    native_audio_filename: str | None = Form(None),
     files: Optional[list[UploadFile]] = File(None),
 ) -> StreamingResponse | JSONResponse:
     """Stream a conversation turn via Server-Sent Events.
 
     Accepts the user's message as ``FormData``, optionally with attached
-    files. Supported images and videos are passed to the model as multimodal
-    input after the selected model's capabilities are checked. The endpoint
-    returns a ``StreamingResponse`` with ``text/event-stream`` content type.
+    files. Supported images, videos, and audio are passed to the model as
+    multimodal input after the selected model's capabilities are checked.
+    Audio attachments are rejected when the selected model cannot accept
+    their format. The separate microphone input path transcribes audio for
+    models without native audio input.
+    The endpoint returns a ``StreamingResponse`` with ``text/event-stream``.
 
     Args:
         request: The request, used to detect when the client disconnects.
-        message: Text the user wrote.
+        message: Text the user wrote. May be empty when files are attached.
         session_id: Session of the conversation, or None to start a new one.
         chat_config: Optional JSON configuration for this session and turn.
         stream_id: Identifier the client uses to cancel the stream.
         telegram_chat_id: Telegram chat the turn comes from, when it does.
-        files: Files attached to the message, including supported images and
-            videos.
+        native_audio_filename: The browser recording to send natively when the
+            selected model and its provider adapter support that audio format.
+        files: Files attached to the message, including supported images,
+            videos, and audio.
 
     Returns:
         A ``StreamingResponse`` with SSE events, or a ``JSONResponse`` when
-        attachment validation fails.
+        message or attachment validation fails.
     """
+    if not message.strip() and not files:
+        return JSONResponse(
+            status_code=422,
+            content=make_error_response(
+                message="Escribí un mensaje o adjuntá al menos un archivo."
+            ),
+        )
+
     # Ensure session_id exists (generate one if not provided)
     if session_id is None or not session_id.strip():
         session_id = uuid.uuid4().hex
@@ -375,11 +414,13 @@ async def chat_endpoint(
         }
     )
 
-    # Process up to 3 attachments, with 100 MB total and video-specific sizing.
+    # Process up to 3 attachments, with 100 MB total and media-specific sizing.
     file_contents: list[tuple[str, str]] = []  # (filename, extracted_text) for the loop
-    files_data: list[tuple[str, bytes, str]] = []  # (filename, binary_content, extracted_text) for DB
+    guardrail_file_contents: list[tuple[str, str]] = []
+    files_data: list[tuple[str, bytes, str, str | None, str | None]] = []
     image_contents: list[tuple[str, str, bytes]] = []
     video_contents: list[tuple[str, str, bytes]] = []
+    audio_contents: list[tuple[str, str, bytes]] = []
     total_size = 0
     if files:
         if len(files) > MAX_ATTACHMENTS:
@@ -393,6 +434,7 @@ async def chat_endpoint(
 
         image_mimes: dict[int, str] = {}
         video_mimes: dict[int, str] = {}
+        audio_mimes: dict[int, str] = {}
         for i, file in enumerate(files):
             filename = file.filename or f"archivo_{i + 1}"
             if is_image_upload(filename, file.content_type):
@@ -417,6 +459,17 @@ async def chat_endpoint(
                         },
                     )
                 video_mimes[i] = mime_type
+            elif is_audio_upload(filename, file.content_type):
+                mime_type = get_audio_mime_type(filename, file.content_type)
+                if mime_type is None:
+                    return JSONResponse(
+                        status_code=415,
+                        content={
+                            "status": "error",
+                            "message": f"Formato de audio no compatible o ambiguo: {filename}.",
+                        },
+                    )
+                audio_mimes[i] = mime_type
 
         if image_mimes:
             supports_images = await asyncio.to_thread(
@@ -445,6 +498,22 @@ async def chat_endpoint(
                     content={
                         "status": "error",
                         "message": "El modelo seleccionado no admite videos de entrada.",
+                    },
+                )
+
+        if video_mimes and audio_mimes:
+            from backend.agent.llm.api_type import _resolve_api_type
+
+            _, api_type = _resolve_api_type(runtime_provider)
+            if api_type == "openai-compatible":
+                return JSONResponse(
+                    status_code=400,
+                    content={
+                        "status": "error",
+                        "message": (
+                            "El endpoint de OpenAI usado para video no admite "
+                            "entrada de audio en la misma solicitud."
+                        ),
                     },
                 )
 
@@ -488,7 +557,8 @@ async def chat_endpoint(
                 image_contents.append((filename, image_mimes[i], content))
                 placeholder = "[Imagen adjunta; contenido visual disponible para el modelo.]"
                 file_contents.append((filename, placeholder))
-                files_data.append((filename, content, placeholder))
+                guardrail_file_contents.append((filename, placeholder))
+                files_data.append((filename, content, placeholder, None, image_mimes[i]))
                 continue
 
             if i in video_mimes:
@@ -508,7 +578,113 @@ async def chat_endpoint(
                 video_contents.append((filename, video_mimes[i], content))
                 placeholder = "[Video adjunto; contenido audiovisual disponible para el modelo.]"
                 file_contents.append((filename, placeholder))
-                files_data.append((filename, content, placeholder))
+                guardrail_file_contents.append((filename, placeholder))
+                files_data.append((filename, content, placeholder, None, video_mimes[i]))
+                continue
+
+            if i in audio_mimes:
+                if not content:
+                    return JSONResponse(
+                        status_code=400,
+                        content={"status": "error", "message": f"El audio {filename} está vacío."},
+                    )
+                if len(content) > MAX_AUDIO_FILE_SIZE_BYTES:
+                    return JSONResponse(
+                        status_code=413,
+                        content={
+                            "status": "error",
+                            "message": f"El audio {filename} supera el límite de 25 MB.",
+                        },
+                    )
+                mime_type = get_audio_mime_type(
+                    filename,
+                    file.content_type,
+                    content,
+                )
+                if mime_type is None:
+                    return JSONResponse(
+                        status_code=415,
+                        content={
+                            "status": "error",
+                            "message": f"Formato de audio no compatible o ambiguo: {filename}.",
+                        },
+                    )
+                supports_audio = await asyncio.to_thread(
+                    model_supports_audio_input,
+                    runtime_provider,
+                    runtime_model,
+                    mime_type,
+                    len(content),
+                )
+                if not supports_audio:
+                    return JSONResponse(
+                        status_code=400,
+                        content={
+                            "status": "error",
+                            "message": (
+                                f"El modelo seleccionado no admite el adjunto "
+                                f"de audio {filename}."
+                            ),
+                        },
+                    )
+                transcript: str | None = None
+                from backend.agent.utils.audio_transcription import (
+                    TranscriptionConfigurationError,
+                    TranscriptionProviderError,
+                    UnsupportedAudioFormatError,
+                    transcribe_audio_with_groq,
+                )
+
+                try:
+                    transcript = await transcribe_audio_with_groq(
+                        content,
+                        filename=filename,
+                        content_type=mime_type,
+                        language=None,
+                    )
+                except TranscriptionConfigurationError as exc:
+                    logger.warning(
+                        "Could not transcribe %s for history; passing native audio: %s",
+                        filename,
+                        exc,
+                    )
+                    transcript = None
+                except UnsupportedAudioFormatError as exc:
+                    logger.warning(
+                        "Could not transcribe %s for history; passing native audio: %s",
+                        filename,
+                        exc,
+                    )
+                    transcript = None
+                except (TranscriptionProviderError, httpx.HTTPError) as exc:
+                    logger.warning(
+                        "Audio transcription failed for %s; passing native audio: %s",
+                        filename,
+                        exc,
+                    )
+                    transcript = None
+
+                transcript_text = transcript.strip() if transcript else ""
+                audio_contents.append((filename, mime_type, content))
+                guardrail_file_contents.append(
+                    (
+                        filename,
+                        transcript_text or "[Audio adjunto; transcripción no disponible.]",
+                    )
+                )
+                attachment_text = (
+                    transcript_text
+                    or "[Audio adjunto; transcripción no disponible.]"
+                )
+                files_data.append(
+                    (
+                        filename,
+                        content,
+                        attachment_text,
+                        transcript_text or None,
+                        mime_type,
+                    )
+                )
                 continue
 
             result: ExtractionResult = extract_text_from_bytes(filename, content)
@@ -522,18 +698,23 @@ async def chat_endpoint(
                     )
                     total_size -= len(content)  # don't count skipped files
                     continue
-                file_contents.append((filename, result.text or f"[Error al procesar {filename}]"))
-                files_data.append((filename, content, result.text or f"[Error al procesar {filename}]"))
+                extracted_text = result.text or f"[Error al procesar {filename}]"
+                file_contents.append((filename, extracted_text))
+                guardrail_file_contents.append((filename, extracted_text))
+                files_data.append((filename, content, extracted_text, None, None))
                 continue
             text = (result.text or "").strip()
             if not text:
+                extracted_text = f"[Error al procesar {filename}: no se encontró texto legible en el archivo.]"
                 file_contents.append(
-                    (filename, f"[Error al procesar {filename}: no se encontró texto legible en el archivo.]")
+                    (filename, extracted_text)
                 )
-                files_data.append((filename, content, f"[Error al procesar {filename}: no se encontró texto legible en el archivo.]"))
+                guardrail_file_contents.append((filename, extracted_text))
+                files_data.append((filename, content, extracted_text, None, None))
                 continue
             file_contents.append((filename, text))
-            files_data.append((filename, content, text))
+            guardrail_file_contents.append((filename, text))
+            files_data.append((filename, content, text, None, None))
 
     session_result = session_manager.create_session(
         session_id,
@@ -614,9 +795,15 @@ async def chat_endpoint(
                     stream_cancel_event=stream_cancel_event,
                     image_contents=image_contents or None,
                     video_contents=video_contents or None,
+                    audio_contents=audio_contents or None,
+                    file_contents=file_contents or None,
                     model_override=runtime_model,
                     provider_override=runtime_provider,
                     model_parameters=media_parameters,
+                    title_context=[
+                        (filename, transcription or extracted_text)
+                        for filename, _content, extracted_text, transcription, _mime_type in files_data
+                    ],
                 )
             else:
                 agent_loop = AgentLoop(
@@ -630,6 +817,12 @@ async def chat_endpoint(
                     stream_cancel_event=stream_cancel_event,
                     image_contents=image_contents or None,
                     video_contents=video_contents or None,
+                    audio_contents=audio_contents or None,
+                    guardrail_file_contents=guardrail_file_contents or None,
+                    title_context=[
+                        (filename, transcription or extracted_text)
+                        for filename, _content, extracted_text, transcription, _mime_type in files_data
+                    ],
                     agent_name=direct_agent_name,
                     tool_permissions=direct_tool_permissions,
                     skill_permissions=direct_skill_permissions,

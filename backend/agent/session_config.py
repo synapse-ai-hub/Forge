@@ -61,6 +61,30 @@ class SessionModel(BaseModel):
     parameters: SessionModelParameters = Field(default_factory=SessionModelParameters)
 
 
+class SessionContextWindow(BaseModel):
+    """Conversation history limit selected for one session."""
+
+    max_turns: int = -1
+
+    @field_validator("max_turns")
+    @classmethod
+    def validate_max_turns(cls, max_turns: int) -> int:
+        """Validate the number of conversation turns to include.
+
+        Args:
+            max_turns: Turn limit, where ``-1`` includes all history.
+
+        Returns:
+            The validated turn limit.
+
+        Raises:
+            ValueError: If the value is zero or less than ``-1``.
+        """
+        if max_turns == 0 or max_turns < -1:
+            raise ValueError("max_turns must be -1 (all turns) or a positive integer.")
+        return max_turns
+
+
 class SessionChatConfig(BaseModel):
     """Complete chat configuration persisted under a session."""
 
@@ -68,6 +92,7 @@ class SessionChatConfig(BaseModel):
     target: SessionTarget = Field(default_factory=SessionTarget)
     model: SessionModel = Field(default_factory=SessionModel)
     resources: SessionResources = Field(default_factory=SessionResources)
+    context_window: SessionContextWindow = Field(default_factory=SessionContextWindow)
 
 
 def default_chat_config() -> dict[str, Any]:
@@ -75,6 +100,6 @@ def default_chat_config() -> dict[str, Any]:
 
     Returns:
         A JSON-compatible configuration with the default Google model,
-        Router target, and no selected resources.
+        Router target, no selected resources, and all conversation history.
     """
     return SessionChatConfig().model_dump(mode="json")

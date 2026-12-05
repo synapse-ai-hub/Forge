@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import sys
+from collections.abc import AsyncIterator, Generator
 from contextlib import contextmanager
 from types import ModuleType, SimpleNamespace
-from typing import Any, AsyncIterator, Generator
+from typing import Any
 from unittest.mock import Mock
 
 import pytest
-
 from backend.agent.utils import db as db_module
 from backend.agent.utils import media_inputs
 from backend.agent.utils import queries as queries_module
@@ -25,6 +26,9 @@ def isolate_application_instances(monkeypatch: pytest.MonkeyPatch) -> None:
 
     Args:
         monkeypatch: Pytest monkeypatch fixture.
+
+    Returns:
+        ``None``.
     """
     instances = ModuleType("backend.instances")
     instances.agent = SimpleNamespace(
@@ -49,6 +53,9 @@ def test_model_image_input_uses_declared_catalog_modalities(
 
     Args:
         monkeypatch: Pytest monkeypatch fixture.
+
+    Returns:
+        ``None``.
     """
     monkeypatch.setattr(
         "backend.agent.utils.model_catalog.get_reasoning_options",
@@ -84,6 +91,137 @@ def test_video_mime_type_and_capability_are_validated(
         lambda provider, model: {"input_modalities": ["text", "image"]},
     )
     assert not media_inputs.model_supports_video_input("google", "image-model")
+
+
+def test_audio_mime_type_handles_ambiguous_mp4_and_provider_formats(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Resolve audio formats safely and gate them by model and adapter.
+
+    Args:
+        monkeypatch: Pytest monkeypatch fixture.
+
+    Returns:
+        ``None``.
+    """
+    assert media_inputs.get_audio_mime_type("voice.webm", "audio/webm") == "audio/webm"
+    assert media_inputs.get_audio_mime_type("voice.mp4", "application/octet-stream") is None
+    assert media_inputs.get_audio_mime_type("voice.mp4", "audio/mp4") == "audio/mp4"
+    assert media_inputs.get_audio_mime_type("voice.mp3", "audio/wav") is None
+    assert media_inputs.is_audio_upload("voice.mp4", "audio/mp4")
+    assert not media_inputs.is_video_upload("voice.mp4", "audio/mp4")
+
+    monkeypatch.setattr(
+        "backend.agent.utils.model_catalog.get_reasoning_options",
+        lambda _provider, _model: {"input_modalities": ["text", "audio"]},
+    )
+    monkeypatch.setattr(
+        "backend.agent.llm.api_type._resolve_api_type",
+        lambda _provider: ("GOOGLE", "google"),
+    )
+    assert media_inputs.model_supports_audio_input("google", "audio-model", "audio/webm")
+    assert media_inputs.model_supports_audio_input(
+        "google", "audio-model", "audio/webm", 12 * 1024 * 1024
+    )
+    assert not media_inputs.model_supports_audio_input(
+        "google", "audio-model", "audio/webm", 13 * 1024 * 1024
+    )
+
+    monkeypatch.setattr(
+        "backend.agent.llm.api_type._resolve_api_type",
+        lambda _provider: ("OPENAI", "openai-compatible"),
+    )
+    assert media_inputs.model_supports_audio_input("openai", "audio-model", "audio/mpeg")
+    assert not media_inputs.model_supports_audio_input("openai", "audio-model", "audio/webm")
+
+    monkeypatch.setattr(
+        "backend.agent.llm.api_type._resolve_api_type",
+        lambda _provider: ("LOCAL", "ollama"),
+    )
+    assert not media_inputs.model_supports_audio_input("LOCAL", "audio-model", "audio/wav")
+
+
+def test_audio_content_converts_to_openai_and_gemini_formats() -> None:
+    """Convert audio data URLs to the documented native provider formats.
+
+    Returns:
+        ``None``.
+    """
+    audio = b"speech-bytes"
+    content = media_inputs.build_multimodal_user_content(
+        "Listen to this.",
+        [],
+        audios=[("voice.mp3", "audio/mpeg", audio)],
+    )
+    encoded = base64.b64encode(audio).decode("ascii")
+    assert content[1] == {
+        "type": "audio_url",
+        "audio_url": {"url": f"data:audio/mpeg;base64,{encoded}"},
+    }
+
+    converted = media_inputs.to_openai_audio_messages([
+        {"role": "user", "content": content},
+    ])
+    assert converted[0]["content"] == [
+        {"type": "text", "text": "Listen to this."},
+        {
+            "type": "input_audio",
+            "input_audio": {"data": encoded, "format": "mp3"},
+        },
+    ]
+
+    from backend.agent.llm.gemini import GeminiMixin
+
+    class TestGemini(GeminiMixin):
+        """Expose the Gemini message converter for this focused test."""
+
+    m4a_content = media_inputs.build_multimodal_user_content(
+        "Listen to this.",
+        [],
+        audios=[("voice.m4a", "audio/mp4", audio)],
+    )
+    gemini_contents, _ = TestGemini()._to_gemini_contents([
+        {"role": "user", "content": m4a_content},
+    ])
+    inline_data = gemini_contents[0].parts[1].inline_data
+    assert inline_data.mime_type == "audio/m4a"
+    assert bytes(inline_data.data) == audio
+
+
+def test_agent_loop_exposes_multimodal_builder_for_attached_audio() -> None:
+    """Keep the loop's attached-audio builder available at runtime.
+
+    Returns:
+        ``None``.
+    """
+    from backend.agent.loop.agent_loop import build_multimodal_user_content
+
+    content = build_multimodal_user_content(
+        "Listen to this.",
+        [],
+        audios=[("voice.wav", "audio/wav", b"speech")],
+    )
+
+    assert content[0] == {"type": "text", "text": "Listen to this."}
+    assert content[1]["type"] == "audio_url"
+
+
+def test_responses_api_rejects_audio_input() -> None:
+    """Reject audio payloads from Responses API requests.
+
+    Returns:
+        ``None``.
+    """
+    from backend.agent.llm.responses import to_responses_input
+
+    with pytest.raises(ValueError, match="does not support audio input"):
+        to_responses_input([{
+            "role": "user",
+            "content": [{
+                "type": "audio_url",
+                "audio_url": {"url": "data:audio/wav;base64,YQ=="},
+            }],
+        }])
 
 
 def test_video_content_uses_a_data_url_and_gemini_inline_data() -> None:
@@ -189,6 +327,9 @@ def test_ollama_stream_sends_base64_images_on_the_user_message(
 
     Args:
         monkeypatch: Pytest monkeypatch fixture.
+
+    Returns:
+        ``None``.
     """
     from backend.agent.llm import streaming as streaming_module
 
@@ -266,6 +407,9 @@ def test_openai_compatible_stream_sends_image_url_content(
 
     Args:
         monkeypatch: Pytest monkeypatch fixture.
+
+    Returns:
+        ``None``.
     """
     from backend.agent.llm import streaming as streaming_module
 
@@ -420,7 +564,7 @@ def test_creator_attachment_persists_image_bytes_and_returns_multimodal_input(
     monkeypatch.setattr(queries_module, "load_query", lambda path: path)
     session_manager = SimpleNamespace(get_last_turn_number=lambda _creator_id: 0)
 
-    file_contents, raw_files, image_contents, video_contents = asyncio.run(
+    file_contents, raw_files, image_contents, video_contents, audio_contents = asyncio.run(
         process_creator_attachments(
             [upload],
             "creator-session",
@@ -433,10 +577,120 @@ def test_creator_attachment_persists_image_bytes_and_returns_multimodal_input(
     assert file_contents == [
         ("flow.png", "[Imagen adjunta; contenido visual disponible para el modelo.]")
     ]
-    assert raw_files == [("flow.png", image)]
+    assert raw_files == [("flow.png", image, None)]
     assert image_contents == [("flow.png", "image/png", image)]
     assert video_contents == []
+    assert audio_contents == []
     assert connection.execute.call_args.args[1][4] == image
+
+
+def test_creator_audio_attachment_saves_transcript_and_uses_native_audio_when_supported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Persist audio bytes and transcript, sending native audio only if supported.
+
+    Args:
+        monkeypatch: Pytest monkeypatch fixture.
+    """
+    audio = b"voice-data"
+    transcript = "I pronounced the word clearly."
+    upload = SimpleNamespace(
+        filename="pronunciation.wav",
+        content_type="audio/wav",
+    )
+
+    async def read_upload() -> bytes:
+        """Return the uploaded audio bytes.
+
+        Returns:
+            The audio content.
+        """
+        return audio
+
+    async def fake_transcription(
+        content: bytes,
+        *,
+        filename: str,
+        content_type: str | None,
+        language: str | None,
+    ) -> str:
+        """Return a fixed transcript after validating the transcription request.
+
+        Args:
+            content: Uploaded audio bytes.
+            filename: Original upload filename.
+            content_type: MIME type reported by the upload.
+            language: Optional transcription language hint.
+
+        Returns:
+            The fake transcript.
+        """
+        assert content == audio
+        assert filename == upload.filename
+        assert content_type == "audio/wav"
+        assert language is None
+        return transcript
+
+    upload.read = read_upload
+    monkeypatch.setattr(media_inputs, "model_supports_audio_input", lambda *_args: True)
+    monkeypatch.setattr(
+        "backend.agent.utils.audio_transcription.transcribe_audio_with_groq",
+        fake_transcription,
+    )
+    monkeypatch.setattr(
+        file_text_extractor,
+        "extract_text_from_bytes",
+        lambda *_: pytest.fail("audio bytes must bypass text extraction"),
+    )
+    connection = Mock()
+
+    @contextmanager
+    def fake_transaction() -> Generator[Mock, None, None]:
+        """Yield the mocked database connection.
+
+        Yields:
+            The mocked connection.
+        """
+        yield connection
+
+    monkeypatch.setattr(db_module, "db_transaction", fake_transaction)
+    monkeypatch.setattr(queries_module, "load_query", lambda path: path)
+    session_manager = SimpleNamespace(get_last_turn_number=lambda _creator_id: 0)
+
+    file_contents, raw_files, image_contents, video_contents, audio_contents = asyncio.run(
+        process_creator_attachments(
+            [upload],
+            "creator-session",
+            session_manager,
+            model="audio-model",
+            provider="google",
+        )
+    )
+
+    assert file_contents == [(
+        "pronunciation.wav",
+        "[Audio adjunto; contenido de audio disponible para el modelo.]",
+    )]
+    assert raw_files == [("pronunciation.wav", audio, transcript)]
+    assert image_contents == []
+    assert video_contents == []
+    assert audio_contents == [("pronunciation.wav", "audio/wav", audio)]
+    assert connection.execute.call_args.args[0] == "attachments/insert_with_transcription.sql"
+    assert connection.execute.call_args.args[1][4] == audio
+    assert connection.execute.call_args.args[1][5] == transcript
+
+    monkeypatch.setattr(media_inputs, "model_supports_audio_input", lambda *_args: False)
+    file_contents, _, _, _, audio_contents = asyncio.run(
+        process_creator_attachments(
+            [upload],
+            "creator-session",
+            session_manager,
+            model="text-model",
+            provider="google",
+        )
+    )
+    assert file_contents == [("pronunciation.wav", transcript)]
+    assert audio_contents == []
 
 
 def test_creator_accepts_videos_only_when_the_model_declares_support(
@@ -466,7 +720,7 @@ def test_creator_accepts_videos_only_when_the_model_declares_support(
     monkeypatch.setattr(queries_module, "load_query", lambda path: path)
     session_manager = SimpleNamespace(get_last_turn_number=lambda _creator_id: 0)
 
-    file_contents, raw_files, image_contents, video_contents = asyncio.run(
+    file_contents, raw_files, image_contents, video_contents, audio_contents = asyncio.run(
         process_creator_attachments(
             [upload],
             "creator-session",
@@ -480,9 +734,10 @@ def test_creator_accepts_videos_only_when_the_model_declares_support(
         "clip.mp4",
         "[Video adjunto; contenido audiovisual disponible para el modelo.]",
     )]
-    assert raw_files == [("clip.mp4", video_bytes)]
+    assert raw_files == [("clip.mp4", video_bytes, None)]
     assert image_contents == []
     assert video_contents == [("clip.mp4", "video/mp4", video_bytes)]
+    assert audio_contents == []
 
     unsupported_upload = SimpleNamespace(
         filename="clip.mp4",
@@ -585,30 +840,57 @@ def test_creator_passes_selected_model_and_images_to_agent_loop(
     assert captured["video_contents"] == video_contents
 
 
-def test_main_chat_uploads_image_bytes_and_passes_image_input(
+@pytest.mark.parametrize(
+    ("supports_audio", "native_recording", "provider", "transcript"),
+    [
+        (True, False, "google", "Audio transcript."),
+        (False, False, "google", "Audio transcript."),
+        (True, True, "google", "Audio transcript."),
+        (True, True, "google", ""),
+        (True, True, "openai", "Audio transcript."),
+    ],
+)
+def test_main_chat_uploads_multimodal_bytes_and_passes_media_input(
     monkeypatch: pytest.MonkeyPatch,
+    supports_audio: bool,
+    native_recording: bool,
+    provider: str,
+    transcript: str,
 ) -> None:
-    """Persist a main-chat image attachment and pass its bytes to the loop.
+    """Persist attachment-only multimodal turns and pass supported media.
 
     Args:
         monkeypatch: Pytest monkeypatch fixture.
+        supports_audio: Whether the selected model accepts native audio input.
+        native_recording: Whether the audio was captured by the chat microphone.
+        provider: Provider selected for the chat request.
+        transcript: Transcription result persisted with the uploaded audio.
+
+    Returns:
+        ``None``.
     """
     session_events: list[tuple[str, str]] = []
 
-    def create_session(session_id: str) -> dict[str, str]:
+    def create_session(
+        session_id: str,
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, str]:
         """Record creation of the new chat session.
 
         Args:
             session_id: Session identifier supplied to the chat route.
+            metadata: Optional session metadata supplied by the route.
 
         Returns:
             A successful session-creation response.
         """
+        del metadata
         session_events.append(("create", session_id))
         return {"status": "success"}
 
     test_session_manager = SimpleNamespace(
         create_session=create_session,
+        get_session_metadata=lambda _session_id: {},
         get_last_turn_number=lambda _session_id: 0,
     )
     monkeypatch.setattr(
@@ -623,6 +905,9 @@ def test_main_chat_uploads_image_bytes_and_passes_image_input(
     upload = SimpleNamespace(filename="flow.png", content_type="image/png")
     video = b"x" * (26 * 1024 * 1024)
     video_upload = SimpleNamespace(filename="clip.mp4", content_type="video/mp4")
+    audio = b"main-chat-audio"
+    audio_upload = SimpleNamespace(filename="voice.wav", content_type="audio/wav")
+    transcription_calls = 0
 
     async def read_upload() -> bytes:
         """Return the uploaded test image.
@@ -639,18 +924,64 @@ def test_main_chat_uploads_image_bytes_and_passes_image_input(
         return video
 
     video_upload.read = read_video_upload
+
+    async def read_audio_upload() -> bytes:
+        """Return the uploaded audio bytes.
+
+        Returns:
+            The audio content.
+        """
+        return audio
+
+    audio_upload.read = read_audio_upload
+
+    async def fake_transcription(
+        content: bytes,
+        *,
+        filename: str,
+        content_type: str | None,
+        language: str | None,
+    ) -> str:
+        """Return a fixed transcript after validating the transcription request.
+
+        Args:
+            content: Uploaded audio bytes.
+            filename: Original upload filename.
+            content_type: MIME type reported by the upload.
+            language: Optional transcription language hint.
+
+        Returns:
+            The fake transcript.
+        """
+        assert content == audio
+        assert filename == audio_upload.filename
+        assert content_type == "audio/wav"
+        assert language is None
+        nonlocal transcription_calls
+        transcription_calls += 1
+        return transcript
+
     captured: dict[str, Any] = {}
-    saved_attachments: list[tuple[str, bytes, str]] = []
-    test_agent = SimpleNamespace(provider="openai", _resolved_model="vision-model")
+    saved_attachments: list[tuple[str, bytes, str, str | None, str | None]] = []
+    test_agent = SimpleNamespace(provider=provider, _resolved_model="vision-model")
     monkeypatch.setattr(chat_module, "agent", test_agent)
     monkeypatch.setattr(chat_module, "session_manager", test_session_manager)
     monkeypatch.setattr(chat_module, "model_supports_image_input", lambda *_args: True)
     monkeypatch.setattr(chat_module, "model_supports_video_input", lambda *_args: True)
+    monkeypatch.setattr(
+        chat_module,
+        "model_supports_audio_input",
+        lambda *_args: supports_audio,
+    )
+    monkeypatch.setattr(
+        "backend.agent.utils.audio_transcription.transcribe_audio_with_groq",
+        fake_transcription,
+    )
 
     def save_attachments(
         session_id: str,
         _turn_number: int,
-        attachments: list[tuple[str, bytes, str]],
+        attachments: list[tuple[str, bytes, str, str | None, str | None]],
     ) -> None:
         """Record attachment persistence after the session is created.
 
@@ -711,18 +1042,34 @@ def test_main_chat_uploads_image_bytes_and_passes_image_input(
     monkeypatch.setattr(chat_module, "AgentLoop", StubAgentLoop)
 
     async def invoke_chat() -> Any:
-        """Invoke the main-chat route with one image attachment.
+        """Invoke the main-chat route with multimodal attachments only.
 
         Returns:
             The route's streaming response.
         """
         return await chat_module.chat_endpoint(
             request=SimpleNamespace(is_disconnected=is_disconnected),
-            message="Inspect this flow.",
+            message="",
             session_id="main-chat-session",
+            chat_config=json.dumps({
+                "version": 1,
+                "target": {"type": "router", "name": None},
+                "model": {
+                    "provider": provider,
+                    "model": "vision-model",
+                    "parameters": {},
+                },
+                "resources": {
+                    "agentes": [],
+                    "tools": [],
+                    "skills": [],
+                    "rag": [],
+                },
+            }),
             stream_id=None,
             telegram_chat_id=None,
-            files=[upload, video_upload],
+            native_audio_filename=audio_upload.filename if native_recording else None,
+            files=[upload, video_upload, audio_upload],
         )
 
     response = asyncio.run(invoke_chat())
@@ -751,51 +1098,146 @@ def test_main_chat_uploads_image_bytes_and_passes_image_input(
             "flow.png",
             image,
             "[Imagen adjunta; contenido visual disponible para el modelo.]",
+            None,
+            "image/png",
         ),
         (
             "clip.mp4",
             video,
             "[Video adjunto; contenido audiovisual disponible para el modelo.]",
+            None,
+            "video/mp4",
+        ),
+        (
+            "voice.wav",
+            audio,
+            "[Audio adjunto; contenido de audio disponible para el modelo.]"
+            if supports_audio and provider == "google"
+            else transcript,
+            transcript,
+            "audio/wav",
         ),
     ]
     assert captured["image_contents"] == [("flow.png", "image/png", image)]
     assert captured["video_contents"] == [("clip.mp4", "video/mp4", video)]
+    native_audio_supported = supports_audio and provider == "google"
+    assert captured["audio_contents"] == (
+        [("voice.wav", "audio/wav", audio)] if native_audio_supported else None
+    )
+    expected_file_content = (
+        "[Audio adjunto; contenido de audio disponible para el modelo.]"
+        if native_audio_supported
+        else transcript
+    )
+    assert ("voice.wav", expected_file_content) in captured["file_contents"]
+    expected_guardrail_content = transcript or (
+        "[Audio adjunto; contenido de audio disponible para el modelo.]"
+        if native_audio_supported
+        else transcript
+    )
+    assert (
+        "voice.wav",
+        expected_guardrail_content
+        or "[Audio adjunto; contenido de audio disponible para el modelo.]",
+    ) in captured["guardrail_file_contents"]
+    assert (
+        "voice.wav",
+        transcript or expected_file_content,
+    ) in captured["title_context"]
+    assert transcription_calls == 1
+
+
+def test_chat_rejects_empty_message_without_attachments() -> None:
+    """Reject an empty chat turn when it has no attached files.
+
+    Returns:
+        ``None``.
+    """
+    from backend.routes import chat as chat_module
+
+    async def invoke_chat() -> Any:
+        """Invoke the chat route without text or files.
+
+        Returns:
+            The route's validation response.
+        """
+        return await chat_module.chat_endpoint(
+            request=SimpleNamespace(),
+            message="",
+            session_id="empty-chat-session",
+            chat_config=None,
+            stream_id=None,
+            telegram_chat_id=None,
+            files=None,
+        )
+
+    response = asyncio.run(invoke_chat())
+
+    assert response.status_code == 422
+    assert b"Escrib" in response.body
 
 
 def test_new_chat_creates_session_before_audio_only_media_turn(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Create the session before dispatching a media-only output turn.
+    """Create the session and defer its title context until a media-only turn.
 
     Args:
         monkeypatch: Pytest monkeypatch fixture.
+
+    Returns:
+        ``None``.
     """
     from backend.agent.loop import media_oneshot
     from backend.routes import chat as chat_module
 
     session_ids: set[str] = set()
     dispatch_order: list[str] = []
+    audio = b"spoken audio"
+    audio_upload = SimpleNamespace(filename="voice.wav", content_type="audio/wav")
 
-    def create_session(session_id: str) -> dict[str, str]:
+    async def read_audio_upload() -> bytes:
+        """Return the uploaded audio bytes.
+
+        Returns:
+            The test audio content.
+        """
+        return audio
+
+    audio_upload.read = read_audio_upload
+
+    def create_session(
+        session_id: str,
+        metadata: dict[str, Any] | None = None,
+    ) -> dict[str, str]:
         """Create a fake session for the media-only request.
 
         Args:
             session_id: Session identifier supplied to the chat route.
+            metadata: Optional session metadata supplied by the route.
 
         Returns:
             A successful session-creation response.
         """
+        del metadata
         session_ids.add(session_id)
         dispatch_order.append("create_session")
         return {"status": "success"}
 
     test_session_manager = SimpleNamespace(
         create_session=create_session,
+        get_session_metadata=lambda _session_id: {},
         get_last_turn_number=lambda _session_id: 0,
     )
     test_agent = SimpleNamespace(provider="google", _resolved_model="tts-model")
     monkeypatch.setattr(chat_module, "agent", test_agent)
     monkeypatch.setattr(chat_module, "session_manager", test_session_manager)
+    monkeypatch.setattr(chat_module, "model_supports_audio_input", lambda *_args: True)
+    monkeypatch.setattr(
+        "backend.agent.utils.audio_transcription.transcribe_audio_with_groq",
+        lambda *_args, **_kwargs: asyncio.sleep(0, result="Recognized speech."),
+    )
+    monkeypatch.setattr(chat_module, "_save_attachments", lambda *_args: None)
     monkeypatch.setattr(
         "backend.agent.utils.model_catalog.get_reasoning_options",
         lambda *_args: {"output_modalities": ["audio"]},
@@ -811,6 +1253,8 @@ def test_new_chat_creates_session_before_audio_only_media_turn(
             An async iterator containing a terminal SSE event.
         """
         assert kwargs["session_id"] in session_ids
+        assert kwargs["audio_contents"] == [("voice.wav", "audio/wav", audio)]
+        assert kwargs["title_context"] == [("voice.wav", "Recognized speech.")]
         dispatch_order.append("run_media_oneshot")
 
         async def events() -> AsyncIterator[str]:
@@ -843,9 +1287,11 @@ def test_new_chat_creates_session_before_audio_only_media_turn(
             request=SimpleNamespace(is_disconnected=is_disconnected),
             message="Speak this text.",
             session_id="new-tts-session",
+            chat_config=None,
             stream_id=None,
             telegram_chat_id=None,
-            files=None,
+            native_audio_filename=audio_upload.filename,
+            files=[audio_upload],
         )
 
     response = asyncio.run(invoke_chat())
@@ -883,7 +1329,8 @@ def test_new_chat_returns_error_when_session_creation_fails(
         chat_module,
         "session_manager",
         SimpleNamespace(
-            create_session=lambda _session_id: {
+            get_session_metadata=lambda _session_id: {},
+            create_session=lambda _session_id, metadata=None: {
                 "status": "error",
                 "message": "database unavailable",
             }
@@ -900,6 +1347,7 @@ def test_new_chat_returns_error_when_session_creation_fails(
             request=SimpleNamespace(),
             message="Hello.",
             session_id="session-create-failure",
+            chat_config=None,
             stream_id=None,
             telegram_chat_id=None,
             files=None,
@@ -959,14 +1407,15 @@ def test_creator_uses_current_chat_model_when_no_override_is_selected(
     monkeypatch.setattr(queries_module, "load_query", lambda path: path)
     session_manager = SimpleNamespace(get_last_turn_number=lambda _creator_id: 0)
 
-    _, raw_files, image_contents, video_contents = asyncio.run(
+    _, raw_files, image_contents, video_contents, audio_contents = asyncio.run(
         process_creator_attachments([upload], "creator-session", session_manager)
     )
 
     assert checked_models == [("google", "vision-model")]
-    assert raw_files == [("flow.png", image)]
+    assert raw_files == [("flow.png", image, None)]
     assert image_contents == [("flow.png", "image/png", image)]
     assert video_contents == []
+    assert audio_contents == []
     assert connection.execute.call_args.args[1][4] == image
 
 

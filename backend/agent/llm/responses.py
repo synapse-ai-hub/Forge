@@ -44,8 +44,8 @@ def to_responses_input(
     """Convert OpenAI chat messages to Responses API instructions and input.
 
     Args:
-        messages: OpenAI-style messages, including optional image, video, and
-            function-call content.
+        messages: OpenAI-style messages, including optional video, image,
+            and function-call content.
 
     Returns:
         A tuple containing the combined system instructions, or ``None``, and
@@ -109,6 +109,11 @@ def to_responses_input(
                     if not isinstance(url, str) or not url:
                         raise ValueError("Responses API video part is missing its URL.")
                     parts.append({"type": "input_video", "video_url": url})
+                elif part_type == "audio_url" and role == "user":
+                    raise ValueError(
+                        "The Responses API does not support audio input; "
+                        "use Chat Completions for audio-capable models."
+                    )
                 else:
                     raise ValueError(f"Unsupported Responses API message part: {part_type}")
         elif content is not None:
