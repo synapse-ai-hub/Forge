@@ -5,32 +5,14 @@
 ---
 
 ## Descripción
+Breve descripción de los cambios realizados en este Pull Request.
 
-### ¿Qué cambios incluye este PR?
+## Tipo de cambio
+- [ ] Corrección de error (bug fix)
+- [ ] Nueva funcionalidad (feature)
+- [ ] Mejora de rendimiento / refactorización
+- [ ] Documentación
 
-### ¿Por qué son necesarios?
-
----
-
-## Cómo probar
-
-- Pasos para reproducir / comprobar los cambios
-
----
-
-## Checklist
-
-- [ ] Tests pasan
-- [ ] Linter pasa
-- [ ] Documentación actualizada si aplica
-
----
-
-## Issues relacionados
-
-- Closes #<número-de-issue>
-
----
-
-Autor: synapse.ai  
-Última actualización: yyyy-mm-dd
+## Verificación
+- [ ] Pruebas locales ejecutadas y aprobadas.
+- [ ] Sin regresiones ni código duplicado.
