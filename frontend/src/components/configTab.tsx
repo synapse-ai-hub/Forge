@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { Settings, Server, Cpu, Database, Globe, Trash2, Upload, KeyRound, Pencil, Check, X } from "lucide-react";
+import { Settings, Server, Cpu, Database, Globe, Trash2, Upload, KeyRound, Pencil, Check, X, LoaderCircle } from "lucide-react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { Collapsible } from "./ui/collapsible";
@@ -104,6 +104,8 @@ export function ConfigTab({
   const [budgetMin, setBudgetMin] = useState<number | null>(null);
   const [budgetMax, setBudgetMax] = useState<number | null>(null);
   const [contextWindow, setContextWindow] = useState<number | null>(null);
+  const [modelInfoLoading, setModelInfoLoading] = useState(false);
+  const [modelInfoError, setModelInfoError] = useState<string | null>(null);
   const [inputLimit, setInputLimit] = useState<number | null>(null);
   const [outputLimit, setOutputLimit] = useState<number | null>(null);
   const [inputModalities, setInputModalities] = useState<string[] | null>(null);
@@ -135,6 +137,7 @@ export function ConfigTab({
   const [savingEditPreference, setSavingEditPreference] = useState(false);
   const contextFileInputRef = useRef<HTMLInputElement>(null);
   const isFirstLoadRef = useRef(true);
+  const modelInfoRequestRef = useRef(0);
 
   /* ---- decision model (System One, independent from chat models) ---- */
   const [decisionProviders, setDecisionProviders] = useState<DecisionProvider[]>([]);
@@ -360,12 +363,18 @@ export function ConfigTab({
     }
   };
 
-  const load = useCallback(async (prov?: string): Promise<string[]> => {
+  const load = useCallback(async (
+    prov?: string,
+    modelForCapabilities?: string | null,
+  ): Promise<string[]> => {
     try {
       if (isFirstLoadRef.current) {
         setLoading(true);
       }
       const effectiveProvider = prov || sessionModel.provider;
+      const effectiveModel = modelForCapabilities === undefined
+        ? effectiveProvider === sessionModel.provider ? sessionModel.model : null
+        : modelForCapabilities;
       const [provResp, m, dec] = await Promise.all([
         configService.getProviders(),
         configService.getModels(effectiveProvider),
@@ -374,8 +383,8 @@ export function ConfigTab({
       setProviders(provResp.providers || []);
       setModels(m.models || []);
       setSelectedProvider(effectiveProvider);
-      if (sessionModel.model && effectiveProvider) {
-        fetchReasoningOptions(sessionModel.model, effectiveProvider);
+      if (effectiveModel && effectiveProvider) {
+        void fetchReasoningOptions(effectiveModel, effectiveProvider);
       }
       // Decision section: providers come from the decision_catalog table.
       if (dec && dec.status === "success") {
@@ -416,11 +425,25 @@ export function ConfigTab({
     load();
   }, [load]);
 
-  // Refresh the dropdown + current model when the model is changed
-  // elsewhere (Telegram, another tab). The gauge already listens to
-  // "model-changed" in ChatInterface to recompute its percentage.
+  // Refresh model details when the backend changes the active model.
   useEffect(() => {
-    const onModelChange = () => load();
+    const onModelChange = (event: Event) => {
+      const detail = (event as CustomEvent<{
+        model?: unknown;
+        provider?: unknown;
+        source?: unknown;
+      }>).detail;
+      if (detail?.source === "config-tab") return;
+      if (typeof detail?.model === "string" && typeof detail.provider === "string") {
+        setCurrentModel(detail.model || null);
+        setPendingModel(detail.model || null);
+        setCurrentProvider(detail.provider);
+        setSelectedProvider(detail.provider);
+        void load(detail.provider, detail.model);
+        return;
+      }
+      void load();
+    };
     window.addEventListener("model-changed", onModelChange);
     return () => window.removeEventListener("model-changed", onModelChange);
   }, [load]);
@@ -454,6 +477,10 @@ export function ConfigTab({
 
   const handleProviderChange = (value: string) => {
     setSelectedProvider(value);
+    modelInfoRequestRef.current += 1;
+    clearModelInfo();
+    setModelInfoLoading(false);
+    setModelInfoError(null);
     void load(value).then((availableModels) => {
       const nextModel = availableModels[0] || null;
       setPendingModel(nextModel);
@@ -465,16 +492,12 @@ export function ConfigTab({
     setPendingModel(value);
     // Fetch reasoning options for the selected model
     if (value && selectedProvider) {
-      fetchReasoningOptions(value, selectedProvider);
+      void fetchReasoningOptions(value, selectedProvider);
     } else {
-      // Reset to default options
-      setReasoningOptions([
-        { value: "", label: "Default" },
-        { value: "yes", label: "Sí" },
-        { value: "no", label: "No" },
-      ]);
-      setReasoningSupported(null);
-      setResponseFormatSupported(null);
+      modelInfoRequestRef.current += 1;
+      setModelInfoLoading(false);
+      setModelInfoError(null);
+      clearModelInfo();
     }
   };
 
@@ -509,85 +532,93 @@ export function ConfigTab({
     setSelectedProvider(provider);
     await load(provider);
     setPendingModel(modelId);
-    fetchReasoningOptions(modelId, provider);
+    void fetchReasoningOptions(modelId, provider);
   };
 
+  const clearModelInfo = useCallback(() => {
+    setReasoningOptions([{ value: "", label: "Default" }]);
+    setReasoningSupported(null);
+    setResponseFormatSupported(null);
+    setReasoningParam(null);
+    setReasoningType(null);
+    setBudgetMin(null);
+    setBudgetMax(null);
+    setContextWindow(null);
+    setInputLimit(null);
+    setOutputLimit(null);
+    setInputModalities(null);
+    setOutputModalities(null);
+    setModelType(null);
+    setVoiceOptions(null);
+    setOutputOptions([
+      { value: "text", label: "Texto" },
+      { value: "json", label: "JSON" },
+    ]);
+    setCostInput(null);
+    setCostOutput(null);
+  }, []);
+
   const fetchReasoningOptions = useCallback(async (model: string, provider: string) => {
+    const requestId = ++modelInfoRequestRef.current;
+    setModelInfoLoading(true);
+    setModelInfoError(null);
     try {
       const response = await configService.getModelCapabilities(model, provider);
-      if (response && response.reasoning_options) {
-        setReasoningOptions(response.reasoning_options);
-        setReasoningSupported(response.reasoning_supported ?? true);
-        setResponseFormatSupported(response.response_format_supported ?? null);
-        setReasoningParam(response.reasoning_param ?? null);
-        setReasoningType(response.reasoning_type ?? null);
-        setBudgetMin(response.budget_min ?? null);
-        setBudgetMax(response.budget_max ?? null);
-        setContextWindow(response.context_window ?? null);
-        setInputLimit(response.input_limit ?? null);
-        setOutputLimit(response.output_limit ?? null);
-        setInputModalities(response.input_modalities ?? null);
-        setOutputModalities(response.output_modalities ?? null);
-        setModelType(response.model_type ?? null);
-        setOutputOptions(
-          buildOutputOptions(response.output_modalities ?? null, response.response_format_supported ?? null, response.model_type ?? null)
-        );
-        setCostInput(response.cost_input ?? null);
-        setCostOutput(response.cost_output ?? null);
-        try {
-          const v = await configService.getVoices(model, provider);
-          setVoiceOptions(v && v.status === "success" ? v : null);
-        } catch {
-          setVoiceOptions(null);
-        }
-      } else {
-        // Fallback to default options
-        setReasoningOptions([
-          { value: "", label: "Default" },
-        ]);
-        setReasoningSupported(null);
-        setResponseFormatSupported(null);
-        setReasoningParam(null);
-        setReasoningType(null);
-        setContextWindow(null);
-        setInputLimit(null);
-        setOutputLimit(null);
-        setInputModalities(null);
-        setOutputModalities(null);
-        setModelType(null);
-        setVoiceOptions(null);
-        setOutputOptions([
-          { value: "text", label: "Texto" },
-          { value: "json", label: "JSON" },
-        ]);
-        setCostInput(null);
-        setCostOutput(null);
+      if (response.status === "error" || response.found === false) {
+        throw new Error("No hay información disponible para este modelo.");
       }
+
+      let voices: VoicesResponse | null = null;
+      try {
+        const voiceResponse = await configService.getVoices(model, provider);
+        voices = voiceResponse.status === "success" ? voiceResponse : null;
+      } catch (err) {
+        console.error("Error cargando las voces del modelo:", err);
+      }
+
+      if (requestId !== modelInfoRequestRef.current) return;
+      setReasoningOptions(
+        response.reasoning_options?.length
+          ? response.reasoning_options
+          : [{ value: "", label: "Default" }],
+      );
+      setReasoningSupported(response.reasoning_supported ?? true);
+      setResponseFormatSupported(response.response_format_supported ?? null);
+      setReasoningParam(response.reasoning_param ?? null);
+      setReasoningType(response.reasoning_type ?? null);
+      setBudgetMin(response.budget_min ?? null);
+      setBudgetMax(response.budget_max ?? null);
+      setContextWindow(response.context_window ?? null);
+      setInputLimit(response.input_limit ?? null);
+      setOutputLimit(response.output_limit ?? null);
+      setInputModalities(response.input_modalities ?? null);
+      setOutputModalities(response.output_modalities ?? null);
+      setModelType(response.model_type ?? null);
+      setOutputOptions(
+        buildOutputOptions(
+          response.output_modalities ?? null,
+          response.response_format_supported ?? null,
+          response.model_type ?? null,
+        ),
+      );
+      setCostInput(response.cost_input ?? null);
+      setCostOutput(response.cost_output ?? null);
+      setVoiceOptions(voices);
     } catch (err) {
+      if (requestId !== modelInfoRequestRef.current) return;
       console.error("Error fetching reasoning options:", err);
-      // Fallback to default options
-      setReasoningOptions([
-        { value: "", label: "Default" },
-      ]);
-      setReasoningSupported(null);
-      setResponseFormatSupported(null);
-      setReasoningParam(null);
-      setReasoningType(null);
-      setContextWindow(null);
-      setInputLimit(null);
-      setOutputLimit(null);
-      setInputModalities(null);
-      setOutputModalities(null);
-      setModelType(null);
-      setVoiceOptions(null);
-      setOutputOptions([
-        { value: "text", label: "Texto" },
-        { value: "json", label: "JSON" },
-      ]);
-      setCostInput(null);
-      setCostOutput(null);
+      clearModelInfo();
+      setModelInfoError(
+        err instanceof Error
+          ? `No se pudo cargar la información del modelo: ${err.message}`
+          : "No se pudo cargar la información del modelo.",
+      );
+    } finally {
+      if (requestId === modelInfoRequestRef.current) {
+        setModelInfoLoading(false);
+      }
     }
-  }, []);
+  }, [clearModelInfo]);
 
   /* ---- advanced parameter handlers ---- */
 
@@ -687,7 +718,9 @@ export function ConfigTab({
       setCurrentModel(pendingModel);
       setCurrentProvider(selectedProvider);
       setSavedParams(pendingParams);
-      window.dispatchEvent(new Event("model-changed"));
+      window.dispatchEvent(new CustomEvent("model-changed", {
+        detail: { model: pendingModel, provider: selectedProvider, source: "config-tab" },
+      }));
       setApplyMessage({ type: "success", text: "Configuración de esta sesión aplicada." });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Error al aplicar la configuración.";
@@ -709,7 +742,9 @@ export function ConfigTab({
       });
       setCurrentModel(model);
       setPendingModel(model);
-      window.dispatchEvent(new Event("model-changed"));
+      window.dispatchEvent(new CustomEvent("model-changed", {
+        detail: { model, provider: selectedProvider, source: "config-tab" },
+      }));
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Error al seleccionar el modelo.";
       console.error("Error seleccionando modelo:", err);
@@ -961,8 +996,18 @@ export function ConfigTab({
         )}
       </Collapsible>
 
+      {modelInfoLoading && (
+        <div className="flex items-center gap-2 text-xs text-app-text-secondary" role="status">
+          <LoaderCircle size={14} className="animate-spin text-app-primary" />
+          Cargando información del modelo...
+        </div>
+      )}
+      {modelInfoError && (
+        <p className="text-xs text-red-600" role="alert">{modelInfoError}</p>
+      )}
+
       {/* Model info */}
-      {(contextWindow !== null || inputLimit !== null || outputLimit !== null || inputModalities !== null || outputModalities !== null || costInput !== null || costOutput !== null) && (
+      {!modelInfoLoading && !modelInfoError && (contextWindow !== null || inputLimit !== null || outputLimit !== null || inputModalities !== null || outputModalities !== null || costInput !== null || costOutput !== null) && (
         <Collapsible title="Info del modelo">
           <div className="space-y-1.5">
             {inputModalities !== null && inputModalities.length > 0 && (

@@ -223,6 +223,8 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   const [contextWindow, setContextWindow] = useState<number | null>(null);
   const [tokensUsed, setTokensUsed] = useState<number | null>(null);
   const [contextLoading, setContextLoading] = useState(false);
+  const [contextError, setContextError] = useState<string | null>(null);
+  const [contextReloadTrigger, setContextReloadTrigger] = useState(0);
   const [vramGb, setVramGb] = useState<number | null>(null);
   const [ollamaDefaultContext, setOllamaDefaultContext] = useState<number | null>(null);
   const [currentProvider, setCurrentProvider] = useState<string | null>(null);
@@ -370,7 +372,8 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   const wheelUpRef = useRef(false);
   const isProgrammaticScrollRef = useRef(false);
   const programmaticScrollTimeoutRef = useRef<number | null>(null);
-  const cancelledRef = useRef(false);
+  const contextLoadSequenceRef = useRef(0);
+  const modelChangeSequenceRef = useRef(0);
   const tokensUsedRef = useRef<number | null>(null);
 
   const scrollToBraintom = useCallback((behavior: ScrollBehavior = "smooth") => {
@@ -400,40 +403,64 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   // immediately instead of waiting for the first token_counter event.
   // No polling: it is refreshed only by events (mount, model-changed,
   // session change, token_counter SSE).
-  const loadContextWindow = useCallback(async () => {
+  const loadContextWindow = useCallback(async (
+    model: string | null,
+    provider: string | null,
+  ) => {
+    const sequence = ++contextLoadSequenceRef.current;
+    setContextLoading(true);
+    setContextError(null);
     try {
       const [runtime, capabilities] = await Promise.all([
         configService.getContextWindow(),
-        currentModel && currentProvider
-          ? configService.getModelCapabilities(currentModel, currentProvider).catch(() => null)
+        model && provider
+          ? configService.getModelCapabilities(model, provider)
           : Promise.resolve(null),
       ]);
-      if (cancelledRef.current) return;
-      const contextWindow =
-        capabilities?.context_window ?? runtime.context_window_tokens;
-      if (contextWindow != null) {
-        setContextWindow(contextWindow);
-        const used = tokensUsedRef.current;
-        if (used != null && contextWindow > 0) {
-          setContextPercent((used / contextWindow) * 100);
-        }
+      if (sequence !== contextLoadSequenceRef.current) return;
+      const contextWindow = model && provider
+        ? capabilities?.context_window ??
+          (provider === "LOCAL" ? runtime.context_window_tokens : null)
+        : runtime.context_window_tokens;
+      setContextWindow(contextWindow);
+      const used = tokensUsedRef.current;
+      setContextPercent(
+        used != null && contextWindow != null && contextWindow > 0
+          ? (used / contextWindow) * 100
+          : 0,
+      );
+      if (model && provider && contextWindow == null) {
+        setContextError("No se pudo determinar la ventana de contexto de este modelo.");
       }
       if (runtime.vram_gb != null) setVramGb(runtime.vram_gb);
       if (runtime.ollama_default_context != null) {
         setOllamaDefaultContext(runtime.ollama_default_context);
       }
     } catch (err) {
+      if (sequence !== contextLoadSequenceRef.current) return;
+      setContextWindow(null);
+      setContextPercent(0);
+      setContextError(
+        err instanceof Error
+          ? `No se pudo cargar la ventana de contexto: ${err.message}`
+          : "No se pudo cargar la ventana de contexto.",
+      );
       console.error("Error cargando la ventana de contexto:", err);
+    } finally {
+      if (sequence === contextLoadSequenceRef.current) {
+        setContextLoading(false);
+      }
     }
-  }, [currentModel, currentProvider]);
+  }, []);
 
   useEffect(() => {
-    cancelledRef.current = false;
-    loadContextWindow();
-    return () => {
-      cancelledRef.current = true;
-    };
-  }, [loadContextWindow]);
+    void loadContextWindow(currentModel, currentProvider);
+  }, [currentModel, currentProvider, contextReloadTrigger, loadContextWindow]);
+
+  useEffect(() => () => {
+    contextLoadSequenceRef.current += 1;
+    modelChangeSequenceRef.current += 1;
+  }, []);
 
   // Keep tokensUsedRef in sync so loadContextWindow can recompute the percent
   // against a freshly-fetched context window when the model changes.
@@ -441,12 +468,43 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     tokensUsedRef.current = tokensUsed;
   }, [tokensUsed]);
 
-  // Refresh the gauge when the model changes (event dispatched by ConfigTab).
+  // Use the model carried by the event; backend-originated changes include it too.
   useEffect(() => {
-    const onModelChange = () => loadContextWindow();
+    const onModelChange = (event: Event) => {
+      const sequence = ++modelChangeSequenceRef.current;
+      setContextLoading(true);
+      const detail = (event as CustomEvent<{
+        model?: unknown;
+        provider?: unknown;
+      }>).detail;
+      if (typeof detail?.model === "string" && typeof detail.provider === "string") {
+        setCurrentModel(detail.model || null);
+        setCurrentProvider(detail.provider || null);
+        setModelSelected(Boolean(detail.model && detail.provider));
+        setContextReloadTrigger((value) => value + 1);
+        return;
+      }
+
+      void configService.getModels().then((models) => {
+        if (sequence !== modelChangeSequenceRef.current) return;
+        setCurrentModel(models.model || null);
+        setCurrentProvider(models.provider || null);
+        setModelSelected(Boolean(models.model && models.provider));
+        setContextReloadTrigger((value) => value + 1);
+      }).catch((err: unknown) => {
+        if (sequence !== modelChangeSequenceRef.current) return;
+        setContextLoading(false);
+        setContextError(
+          err instanceof Error
+            ? `No se pudo actualizar el modelo: ${err.message}`
+            : "No se pudo actualizar el modelo.",
+        );
+        console.error("Error actualizando el modelo activo:", err);
+      });
+    };
     window.addEventListener("model-changed", onModelChange);
     return () => window.removeEventListener("model-changed", onModelChange);
-  }, [loadContextWindow]);
+  }, []);
 
   const [modelSelected, setModelSelected] = useState<boolean | null>(null);
   const reloadAvailableAgents = useCallback(async (): Promise<void> => {
@@ -1172,7 +1230,8 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
           case "token_counter":
             setContextPercent(event.content?.percent ?? 0);
             setContextWindow(event.content?.context_window ?? null);
-            setTokensUsed(event.content?.prompt_tokens ?? null);
+            tokensUsedRef.current = event.content?.prompt_tokens ?? null;
+            setTokensUsed(tokensUsedRef.current);
             if (event.content?.vram_gb != null) setVramGb(event.content.vram_gb);
             if (event.content?.ollama_default_context != null)
               setOllamaDefaultContext(event.content.ollama_default_context);
@@ -1341,7 +1400,10 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   const applyContextInfo = useCallback(
     (info: { contextWindow: number | null; tokensUsed: number | null; percent: number | null }) => {
       if (info.contextWindow != null) setContextWindow(info.contextWindow);
-      if (info.tokensUsed != null) setTokensUsed(info.tokensUsed);
+      if (info.tokensUsed != null) {
+        tokensUsedRef.current = info.tokensUsed;
+        setTokensUsed(info.tokensUsed);
+      }
       setContextPercent(info.percent ?? 0);
     },
     [],
@@ -1697,6 +1759,14 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
                 aria-label="Cargando ventana de contexto"
               >
                 <LoaderCircle className="h-6 w-6 animate-spin text-app-primary" />
+              </div>
+            ) : contextError ? (
+              <div
+                className="flex h-[68px] w-[120px] items-center justify-center px-2 text-center text-xs text-red-600"
+                role="alert"
+                title={contextError}
+              >
+                Error al cargar contexto
               </div>
             ) : (
               <ContextGauge percent={contextPercent} />

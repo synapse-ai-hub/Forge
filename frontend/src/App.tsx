@@ -513,7 +513,9 @@ const handleTelegramToggle = useCallback((val: boolean) => {
         // caller). Dispatch the same CustomEvent the local UI path uses, so
         // every subscriber — gauge (ChatInterface), ConfigTab dropdown,
         // etc. — refreshes in lockstep.
-        window.dispatchEvent(new CustomEvent("model-changed"));
+        window.dispatchEvent(
+          new CustomEvent("model-changed", { detail: data.content }),
+        );
       } else if (data.type === "notification") {
         // A workflow run or a scheduled task finished: persisted by the
         // backend. Add it to the bell (a run never opens a session).
