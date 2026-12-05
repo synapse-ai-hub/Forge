@@ -252,6 +252,8 @@ interface ResourceCardsProps {
   showOptionalLabel?: boolean;
   /** Intro text; defaults to the creators one (picked = mandatory). */
   intro?: string;
+  /** Name of the currently selected agent, to exclude it from the agentes picker. */
+  currentAgentName?: string | null;
 }
 
 /**
@@ -261,7 +263,7 @@ interface ResourceCardsProps {
  * @param props - Kinds to offer, what is picked and how to change it.
  * @returns The cards.
  */
-export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled = false, hideToolArgs = false, showOptionalLabel = true, intro }: ResourceCardsProps): ReactElement {
+export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled = false, hideToolArgs = false, showOptionalLabel = true, intro, currentAgentName = null }: ResourceCardsProps): ReactElement {
   const [agentes, setAgentes] = useState<Option[]>([]);
   const [tools, setTools] = useState<ToolInfo[]>([]);
   const [skills, setSkills] = useState<Option[]>([]);
@@ -302,7 +304,7 @@ export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled =
           label="Agentes"
           showOptionalLabel={showOptionalLabel}
           hint="Agentes existentes que tiene que usar."
-          options={agentes}
+          options={agentes.filter((a) => a.name !== currentAgentName)}
           picked={selection.agentes}
           loading={loading}
           disabled={disabled}

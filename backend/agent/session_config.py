@@ -92,6 +92,7 @@ class SessionChatConfig(BaseModel):
     target: SessionTarget = Field(default_factory=SessionTarget)
     model: SessionModel = Field(default_factory=SessionModel)
     resources: SessionResources = Field(default_factory=SessionResources)
+    agent_resources: dict[str, SessionResources] = Field(default_factory=dict)
     context_window: SessionContextWindow = Field(default_factory=SessionContextWindow)
 
 

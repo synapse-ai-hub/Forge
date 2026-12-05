@@ -154,9 +154,13 @@ def _resolve_direct_agent_config(
         for name in resources.get("tools", [])
         if isinstance(name, str) and name not in ("task", "rag")
     }
-    if resources.get("agentes"):
+    agentes_list = [
+        name for name in resources.get("agentes", [])
+        if isinstance(name, str) and name != agent_name
+    ]
+    if agentes_list:
         tool_permissions["task"] = {
-            name: "allow" for name in resources["agentes"] if isinstance(name, str)
+            name: "allow" for name in agentes_list
         }
     if resources.get("rag"):
         tool_permissions["rag"] = {
@@ -390,10 +394,15 @@ async def chat_endpoint(
                 content=make_error_response(message="El agente seleccionado no existe."),
             )
         try:
+            agent_res_dict = effective_chat_config.agent_resources.get(direct_agent_name)
+            if not agent_res_dict or not any(agent_res_dict.model_dump().values()):
+                resolved_res = effective_chat_config.resources.model_dump(mode="json")
+            else:
+                resolved_res = agent_res_dict.model_dump(mode="json")
             direct_tool_permissions, direct_skill_permissions, direct_parameters = (
                 _resolve_direct_agent_config(
                     direct_agent_name,
-                    effective_chat_config.resources.model_dump(mode="json"),
+                    resolved_res,
                 )
             )
         except ValueError as exc:

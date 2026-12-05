@@ -738,7 +738,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
         onChatConfigChange({
           ...chatConfig,
           target: { type: "agent", name: firstAgent.name },
-          resources: firstAgent.resources,
+          resources: chatConfig.resources,
         });
       }
       return;
@@ -749,7 +749,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       target: nextAgent
         ? { type: "agent", name: nextAgent.name }
         : { type: "router", name: null },
-      ...(nextAgent ? { resources: nextAgent.resources } : {}),
+      ...(nextAgent ? { resources: chatConfig.resources } : {}),
     });
   }, [availableAgents, chatConfig, onChatConfigChange]);
 
@@ -1228,10 +1228,20 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
             break;
 
           case "token_counter":
-            setContextPercent(event.content?.percent ?? 0);
-            setContextWindow(event.content?.context_window ?? null);
-            tokensUsedRef.current = event.content?.prompt_tokens ?? null;
-            setTokensUsed(tokensUsedRef.current);
+            const newContextWindow = event.content?.context_window ?? null;
+            const newTokensUsed = event.content?.prompt_tokens ?? null;
+            if (newContextWindow != null && newContextWindow > 0) {
+              setContextWindow(newContextWindow);
+            }
+            tokensUsedRef.current = newTokensUsed;
+            setTokensUsed(newTokensUsed);
+            // Calcular el porcentaje localmente usando el contexto nuevo o el existente
+            const effectiveContextWindow = newContextWindow && newContextWindow > 0 ? newContextWindow : contextWindow;
+            if (newTokensUsed != null && effectiveContextWindow != null && effectiveContextWindow > 0) {
+              setContextPercent((newTokensUsed / effectiveContextWindow) * 100);
+            } else {
+              setContextPercent(0);
+            }
             if (event.content?.vram_gb != null) setVramGb(event.content.vram_gb);
             if (event.content?.ollama_default_context != null)
               setOllamaDefaultContext(event.content.ollama_default_context);

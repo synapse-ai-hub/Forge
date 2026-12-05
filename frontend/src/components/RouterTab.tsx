@@ -192,6 +192,7 @@ export function RouterTab({
         idPrefix="session-resources"
         hideToolArgs
         showOptionalLabel={false}
+        currentAgentName={target.type === "agent" ? target.name : null}
         intro="Una selección explícita limita los recursos del destino. Si queda vacía, el agente directo usa su YAML; Router usa sus recursos base."
       />
       <p className="text-[11px] text-app-text-secondary" aria-live="polite">

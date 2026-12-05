@@ -37,6 +37,7 @@ export interface SessionChatConfig {
     };
   };
   resources: SessionResources;
+  agent_resources?: Record<string, SessionResources>;
 }
 
 export const DEFAULT_SESSION_CHAT_CONFIG: SessionChatConfig = {

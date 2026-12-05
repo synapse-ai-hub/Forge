@@ -256,11 +256,28 @@ export function Sidebar({
         >
           <RouterTab
             target={chatConfig.target}
-            resources={chatConfig.resources}
-            configSaveError={configSaveError}
-            onResourcesChange={(resources) =>
-              onChatConfigChange({ ...chatConfig, resources })
+            resources={
+              chatConfig.target.type === "agent" && chatConfig.target.name
+                ? chatConfig.agent_resources?.[chatConfig.target.name] ?? { agentes: [], tools: [], skills: [], rag: [] }
+                : chatConfig.resources
             }
+            configSaveError={configSaveError}
+            onResourcesChange={(res) => {
+              if (chatConfig.target.type === "agent" && chatConfig.target.name) {
+                onChatConfigChange({
+                  ...chatConfig,
+                  agent_resources: {
+                    ...(chatConfig.agent_resources || {}),
+                    [chatConfig.target.name]: res,
+                  },
+                });
+              } else {
+                onChatConfigChange({
+                  ...chatConfig,
+                  resources: res,
+                });
+              }
+            }}
           />
         </div>
 
