@@ -215,7 +215,8 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   const [files, setFiles] = useState<File[]>([]);
   const [fileWarning, setFileWarning] = useState<string | null>(null);
   const [isRecordingAudio, setIsRecordingAudio] = useState(false);
-  const [isTranscribingAudio, setIsTranscribingAudio] = useState(false);
+  const [isProcessingAudio, setIsProcessingAudio] = useState(false);
+  const [recordedAudioFile, setRecordedAudioFile] = useState<File | null>(null);
   /* Decision gate notice (continuity discard): amber banner above the textarea. */
   const [decisionNotice, setDecisionNotice] = useState<string | null>(null);
   const [contextPercent, setContextPercent] = useState(0);
@@ -664,6 +665,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     setPendingMemoryApproval(null);
     setInput("");
     setFiles([]);
+    setRecordedAudioFile(null);
     setFileWarning(null);
     onNewChat();
   }, [onNewChat, setIsStreaming, pendingMemoryApproval]);
@@ -701,6 +703,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       telegramSessionId?: string | null,
       filesOverride?: File[],
       nativeAudioFilename?: string | null,
+      onComposerReset?: () => void,
     ) => {
       const _t0 = performance.now();
       // console.log(`[DEBUG_TIEMPO_SSE] sendMessage called — t=${_t0}`);
@@ -744,6 +747,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       setInput("");
       const currentFiles = [...outgoingFiles];
       setFiles([]);
+      onComposerReset?.();
 
       // Add user message with attached files
       const userMessage: Message = {
@@ -1358,9 +1362,80 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
 
   /* ---- send button / Enter ---- */
   const handleSend = useCallback(() => {
-    if (chatBlocked || isRecordingAudio || isTranscribingAudio) return;
-    sendMessage(input);
-  }, [input, sendMessage, chatBlocked, isRecordingAudio, isTranscribingAudio]);
+    if (chatBlocked || isStreaming || isRecordingAudio || isProcessingAudio) return;
+    const recordedAudio = recordedAudioFile;
+    if (!recordedAudio) {
+      void sendMessage(input);
+      return;
+    }
+
+    if (audioInputSupported) {
+      void sendMessage(
+        input,
+        undefined,
+        undefined,
+        [...files, recordedAudio],
+        recordedAudio.name,
+        () => setRecordedAudioFile(null),
+      );
+      return;
+    }
+
+    setIsProcessingAudio(true);
+    void (async () => {
+      let transcript = "";
+      try {
+        transcript = (await chatService.transcribeAudio(recordedAudio)).trim();
+      } catch (error: unknown) {
+        if (audioComponentMountedRef.current) {
+          setFileWarning(
+            error instanceof Error ? error.message : "No se pudo transcribir el audio.",
+          );
+        }
+        return;
+      } finally {
+        if (audioComponentMountedRef.current) setIsProcessingAudio(false);
+      }
+
+      if (!audioComponentMountedRef.current) return;
+      if (!transcript) {
+        setFileWarning("No se detectó voz en la grabación.");
+        return;
+      }
+      if (isStreamingRef.current) {
+        setFileWarning("El chat está ocupado; el audio sigue listo para enviarlo cuando termine.");
+        return;
+      }
+
+      const message = [input.trim(), transcript].filter(Boolean).join("\n");
+      try {
+        await sendMessageRef.current(
+          message,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          () => setRecordedAudioFile(null),
+        );
+      } catch (error: unknown) {
+        if (audioComponentMountedRef.current) {
+          setFileWarning(
+            error instanceof Error ? error.message : "No se pudo enviar la transcripción.",
+          );
+        }
+      }
+    })();
+  }, [
+    audioInputSupported,
+    chatBlocked,
+    files,
+    input,
+    isProcessingAudio,
+    isRecordingAudio,
+    isStreaming,
+    recordedAudioFile,
+    sendMessage,
+  ]);
 
   const stopAudioRecording = useCallback(() => {
     const recorder = audioRecorderRef.current;
@@ -1368,7 +1443,13 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   }, []);
 
   const startAudioRecording = useCallback(async () => {
-    if (chatBlocked || isStreaming || isRecordingAudio || isTranscribingAudio) return;
+    if (
+      chatBlocked ||
+      isStreaming ||
+      isRecordingAudio ||
+      isProcessingAudio ||
+      recordedAudioFile
+    ) return;
     if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
       setFileWarning("Este navegador no permite grabar audio.");
       return;
@@ -1464,107 +1545,60 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
         return;
       }
 
+      setIsProcessingAudio(true);
       void (async () => {
-        let audioBlob: Blob;
         try {
-          audioBlob = await recordingToWav(recordedBlob);
-        } catch (error: unknown) {
-          console.error("Could not normalize the audio recording to WAV:", error);
-          if (audioComponentMountedRef.current) {
-            setFileWarning(
-              error instanceof Error
-                ? error.message
-                : "No se pudo preparar la grabación de audio.",
-            );
+          let audioBlob: Blob;
+          try {
+            audioBlob = await recordingToWav(recordedBlob);
+          } catch (error: unknown) {
+            console.error("Could not normalize the audio recording to WAV:", error);
+            if (audioComponentMountedRef.current) {
+              setFileWarning(
+                error instanceof Error
+                  ? error.message
+                  : "No se pudo preparar la grabación de audio.",
+              );
+            }
+            return;
           }
-          return;
-        }
-        if (!audioComponentMountedRef.current) return;
-        if (audioBlob.size > MAX_AUDIO_INPUT_SIZE) {
-          setFileWarning("La grabación convertida supera el límite de 25 MB.");
-          return;
-        }
+          if (!audioComponentMountedRef.current) return;
+          if (audioBlob.size > MAX_AUDIO_INPUT_SIZE) {
+            setFileWarning("La grabación convertida supera el límite de 25 MB.");
+            return;
+          }
 
-        if (audioInputSupported) {
           const audioFile = new File(
             [audioBlob],
             `recording_${Date.now()}.wav`,
             { type: "audio/wav" },
           );
-          if (!getSupportedAudioMimeType(audioFile)) {
-            setFileWarning("El formato WAV de la grabación no es compatible.");
-            return;
-          }
-          const outgoingFiles = [...filesRef.current, audioFile];
-          if (outgoingFiles.length > MAX_FILES) {
-            setFileWarning(`Máximo ${MAX_FILES} archivos permitidos.`);
-            return;
-          }
-          if (
-            outgoingFiles.reduce((sum, file) => sum + file.size, 0) > MAX_TOTAL_SIZE
-          ) {
-            setFileWarning("Los archivos superan el límite total de 100 MB.");
-            return;
-          }
-          if (isStreamingRef.current) {
-            setFiles(outgoingFiles);
-            setFileWarning(
-              "El chat está ocupado; el audio quedó adjunto para enviarlo cuando termine.",
-            );
-            return;
-          }
-          void sendMessageRef.current(
-            inputRef.current,
-            undefined,
-            undefined,
-            outgoingFiles,
-            audioFile.name,
-          ).catch((error: unknown) => {
-            if (audioComponentMountedRef.current) {
-              setFileWarning(
-                error instanceof Error ? error.message : "No se pudo enviar el audio.",
-              );
+          if (audioInputSupported) {
+            if (!getSupportedAudioMimeType(audioFile)) {
+              setFileWarning("El formato WAV de la grabación no es compatible.");
+              return;
             }
-          });
-          return;
-        }
-
-        setIsTranscribingAudio(true);
-        let transcript = "";
-        try {
-          transcript = (await chatService.transcribeAudio(audioBlob)).trim();
-        } catch (error: unknown) {
-          if (audioComponentMountedRef.current) {
-            setFileWarning(
-              error instanceof Error ? error.message : "No se pudo transcribir el audio.",
-            );
+            const outgoingFiles = [...filesRef.current, audioFile];
+            if (outgoingFiles.length > MAX_FILES) {
+              setFileWarning(`Máximo ${MAX_FILES} archivos permitidos.`);
+              return;
+            }
+            if (
+              outgoingFiles.reduce((sum, file) => sum + file.size, 0) > MAX_TOTAL_SIZE
+            ) {
+              setFileWarning("Los archivos superan el límite total de 100 MB.");
+              return;
+            }
           }
-          return;
+
+          setRecordedAudioFile(audioFile);
+          setFileWarning(
+            isStreamingRef.current
+              ? "El chat está ocupado; el audio quedó listo para enviarlo cuando termine."
+              : null,
+          );
         } finally {
-          if (audioComponentMountedRef.current) setIsTranscribingAudio(false);
-        }
-
-        if (!audioComponentMountedRef.current) return;
-        if (!transcript) {
-          setFileWarning("No se detectó voz en la grabación.");
-          return;
-        }
-        const message = [inputRef.current.trim(), transcript]
-          .filter(Boolean)
-          .join("\n");
-        if (isStreamingRef.current) {
-          setInput(message);
-          setFileWarning("El chat está ocupado; revisá la transcripción y enviala cuando termine.");
-          return;
-        }
-        try {
-          await sendMessageRef.current(message);
-        } catch (error: unknown) {
-          if (audioComponentMountedRef.current) {
-            setFileWarning(
-              error instanceof Error ? error.message : "No se pudo enviar la transcripción.",
-            );
-          }
+          if (audioComponentMountedRef.current) setIsProcessingAudio(false);
         }
       })();
     };
@@ -1585,7 +1619,8 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     chatBlocked,
     isStreaming,
     isRecordingAudio,
-    isTranscribingAudio,
+    isProcessingAudio,
+    recordedAudioFile,
     audioInputSupported,
     startAudioLevelMeter,
     stopAudioLevelMeter,
@@ -2023,9 +2058,13 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
                 ))}
               </div>
             </div>
-          ) : isTranscribingAudio ? (
+          ) : isProcessingAudio ? (
             <p className="text-xs text-app-text-secondary mb-2" role="status">
-              Transcribiendo audio...
+              Procesando audio...
+            </p>
+          ) : recordedAudioFile ? (
+            <p className="text-xs text-app-text-secondary mb-2" role="status">
+              Audio listo para enviar. Usá la papelera para descartarlo y grabar de nuevo.
             </p>
           ) : null}
 
@@ -2046,14 +2085,14 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
               onChange={(e) => setInput(e.target.value)}
               onPaste={handlePaste}
               onKeyDown={handleKeyDown}
-              disabled={chatBlocked || isRecordingAudio || isTranscribingAudio}
+              disabled={chatBlocked || isRecordingAudio || isProcessingAudio}
               placeholder={
                 chatBlocked
                   ? "Configurá un proveedor y un modelo para empezar..."
                   : isRecordingAudio
                     ? "Grabando audio..."
-                    : isTranscribingAudio
-                      ? "Transcribiendo audio..."
+                    : isProcessingAudio
+                      ? "Procesando audio..."
                   : "Escribí tu consulta..."
               }
               rows={1}
@@ -2074,7 +2113,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  disabled={chatBlocked || isRecordingAudio || isTranscribingAudio}
+                  disabled={chatBlocked || isRecordingAudio || isProcessingAudio}
                   className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full
                              bg-app-primary/10 text-app-primary transition-all duration-150
                              hover:bg-app-primary/20 disabled:cursor-not-allowed disabled:opacity-40
@@ -2113,33 +2152,52 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
               <div className="flex shrink-0 items-center gap-2">
                 <button
                   type="button"
-                  onClick={isRecordingAudio ? stopAudioRecording : () => void startAudioRecording()}
-                  disabled={!isRecordingAudio && (chatBlocked || isStreaming || isTranscribingAudio)}
+                  onClick={
+                    isRecordingAudio
+                      ? stopAudioRecording
+                      : recordedAudioFile
+                        ? () => {
+                            setRecordedAudioFile(null);
+                            setFileWarning(null);
+                          }
+                        : () => void startAudioRecording()
+                  }
+                  disabled={
+                    !isRecordingAudio &&
+                    (isProcessingAudio ||
+                      (!recordedAudioFile && (chatBlocked || isStreaming)))
+                  }
                   className={`flex h-7 w-7 items-center justify-center rounded-full transition-all duration-150
                               disabled:cursor-not-allowed disabled:opacity-40 sm:h-8 sm:w-8
-                              ${isRecordingAudio
+                              ${isRecordingAudio || recordedAudioFile
                                 ? "bg-red-100 text-red-600 hover:bg-red-200"
                                 : "bg-app-primary/10 text-app-primary hover:bg-app-primary/20"}`}
                   aria-label={
                     isRecordingAudio
                       ? "Detener grabación de audio"
-                      : isTranscribingAudio
-                        ? "Transcribiendo audio"
+                      : isProcessingAudio
+                        ? "Procesando audio"
+                        : recordedAudioFile
+                          ? "Descartar grabación"
                         : "Grabar audio"
                   }
                   title={
                     isRecordingAudio
                       ? "Detener grabación"
-                      : isTranscribingAudio
-                        ? "Transcribiendo audio..."
+                      : isProcessingAudio
+                        ? "Procesando audio..."
+                        : recordedAudioFile
+                          ? "Descartar grabación y volver a grabar"
                         : "Grabar audio"
                   }
                   aria-pressed={isRecordingAudio}
                 >
                   {isRecordingAudio ? (
                     <Square size={13} />
-                  ) : isTranscribingAudio ? (
+                  ) : isProcessingAudio ? (
                     <LoaderCircle size={16} className="animate-spin" />
+                  ) : recordedAudioFile ? (
+                    <Trash2 size={15} />
                   ) : (
                     <Mic size={16} />
                   )}
@@ -2160,7 +2218,12 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
                   <button
                     type="button"
                     onClick={handleSend}
-                    disabled={(!input.trim() && files.length === 0) || chatBlocked || isRecordingAudio || isTranscribingAudio}
+                    disabled={
+                      (!input.trim() && files.length === 0 && !recordedAudioFile) ||
+                      chatBlocked ||
+                      isRecordingAudio ||
+                      isProcessingAudio
+                    }
                     className="flex h-7 w-7 items-center justify-center rounded-full
                                bg-gradient-to-r from-app-primary to-app-gradient-secondary
                                shadow-sm transition-all duration-150 hover:opacity-90 active:scale-95

@@ -7,8 +7,9 @@ import {
   type KeyboardEvent,
   type ReactElement,
 } from "react";
-import { Paperclip, Send, Square } from "lucide-react";
+import { LoaderCircle, Mic, Paperclip, Send, Square, Trash2 } from "lucide-react";
 import { configService, type ProvidersResponse } from "../services/configService";
+import { recordingToWav } from "../utils/audioRecording";
 
 interface AppliedModelSelection {
   provider: string;
@@ -26,6 +27,9 @@ interface CreatorChatComposerProps {
   onCancel: () => void;
   onSend: () => void;
   sendDisabled: boolean;
+  recordedAudioFile: File | null;
+  onRecordedAudio: (file: File) => boolean;
+  onDiscardRecordedAudio: () => void;
   model: string | null;
   provider: string | null;
   onModelApply: (model: string, provider: string) => void;
@@ -37,6 +41,7 @@ interface CreatorChatComposerProps {
 }
 
 const MAX_TEXTAREA_HEIGHT = 180;
+const MAX_RECORDED_AUDIO_SIZE = 10 * 1024 * 1024;
 
 /**
  * Renders the shared message composer and model controls for creator chats.
@@ -54,6 +59,9 @@ export function CreatorChatComposer({
   onCancel,
   onSend,
   sendDisabled,
+  recordedAudioFile,
+  onRecordedAudio,
+  onDiscardRecordedAudio,
   model,
   provider,
   onModelApply,
@@ -67,6 +75,17 @@ export function CreatorChatComposer({
   const [loadingProviders, setLoadingProviders] = useState(true);
   const [loadingModels, setLoadingModels] = useState(Boolean(provider));
   const [selectorError, setSelectorError] = useState<string | null>(null);
+  const [audioError, setAudioError] = useState<string | null>(null);
+  const [isRecordingAudio, setIsRecordingAudio] = useState(false);
+  const [isProcessingAudio, setIsProcessingAudio] = useState(false);
+  const audioRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<Blob[]>([]);
+  const audioBytesRef = useRef(0);
+  const audioTooLargeRef = useRef(false);
+  const audioRecordingFailedRef = useRef(false);
+  const composerMountedRef = useRef(true);
+  const onRecordedAudioRef = useRef(onRecordedAudio);
   const providerRequestIdRef = useRef(0);
   const appliedSelectionRef = useRef<AppliedModelSelection>({
     provider: provider ?? "",
@@ -142,6 +161,169 @@ export function CreatorChatComposer({
     };
   }, []);
 
+  useEffect(() => {
+    composerMountedRef.current = true;
+    return () => {
+      composerMountedRef.current = false;
+      const recorder = audioRecorderRef.current;
+      if (recorder) {
+        recorder.ondataavailable = null;
+        recorder.onerror = null;
+        recorder.onstop = null;
+        if (recorder.state !== "inactive") recorder.stop();
+      }
+      audioStreamRef.current?.getTracks().forEach((track) => track.stop());
+      audioStreamRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    onRecordedAudioRef.current = onRecordedAudio;
+  }, [onRecordedAudio]);
+
+  const stopAudioRecording = (): void => {
+    const recorder = audioRecorderRef.current;
+    if (recorder && recorder.state !== "inactive") recorder.stop();
+  };
+
+  const startAudioRecording = async (): Promise<void> => {
+    if (isStreaming || isRecordingAudio || isProcessingAudio || recordedAudioFile) return;
+    setAudioError(null);
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      setAudioError("Este navegador no permite grabar audio.");
+      return;
+    }
+
+    let stream: MediaStream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (error: unknown) {
+      const denied = error instanceof DOMException && error.name === "NotAllowedError";
+      setAudioError(
+        denied
+          ? "Permití el acceso al micrófono para grabar audio."
+          : "No se pudo acceder al micrófono.",
+      );
+      return;
+    }
+    if (!composerMountedRef.current) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+
+    const preferredMimeTypes = [
+      "audio/webm;codecs=opus",
+      "audio/webm",
+      "audio/ogg;codecs=opus",
+      "audio/ogg",
+      "audio/mp4",
+    ];
+    const mimeType = preferredMimeTypes.find((type) =>
+      MediaRecorder.isTypeSupported(type),
+    );
+
+    let recorder: MediaRecorder;
+    try {
+      recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+    } catch {
+      stream.getTracks().forEach((track) => track.stop());
+      setAudioError("No se pudo iniciar la grabación de audio.");
+      return;
+    }
+
+    audioStreamRef.current = stream;
+    audioRecorderRef.current = recorder;
+    audioChunksRef.current = [];
+    audioBytesRef.current = 0;
+    audioTooLargeRef.current = false;
+    audioRecordingFailedRef.current = false;
+
+    recorder.ondataavailable = (event: BlobEvent) => {
+      if (!event.data.size || audioTooLargeRef.current) return;
+      audioBytesRef.current += event.data.size;
+      if (audioBytesRef.current > MAX_RECORDED_AUDIO_SIZE) {
+        audioTooLargeRef.current = true;
+        if (recorder.state !== "inactive") recorder.stop();
+        return;
+      }
+      audioChunksRef.current.push(event.data);
+    };
+
+    recorder.onerror = () => {
+      audioRecordingFailedRef.current = true;
+      setAudioError("Se produjo un error durante la grabación.");
+      if (recorder.state !== "inactive") recorder.stop();
+    };
+
+    recorder.onstop = () => {
+      setIsRecordingAudio(false);
+      audioStreamRef.current?.getTracks().forEach((track) => track.stop());
+      audioStreamRef.current = null;
+      if (audioRecorderRef.current === recorder) audioRecorderRef.current = null;
+
+      const chunks = audioChunksRef.current;
+      audioChunksRef.current = [];
+      if (audioRecordingFailedRef.current) {
+        audioRecordingFailedRef.current = false;
+        return;
+      }
+      if (audioTooLargeRef.current) {
+        audioTooLargeRef.current = false;
+        setAudioError("La grabación supera el límite de 10 MB.");
+        return;
+      }
+
+      const recordedBlob = new Blob(chunks, {
+        type: recorder.mimeType || "audio/webm",
+      });
+      if (!recordedBlob.size) {
+        setAudioError("La grabación de audio está vacía.");
+        return;
+      }
+
+      setIsProcessingAudio(true);
+      void (async (): Promise<void> => {
+        try {
+          const audioBlob = await recordingToWav(recordedBlob);
+          if (!composerMountedRef.current) return;
+          if (audioBlob.size > MAX_RECORDED_AUDIO_SIZE) {
+            setAudioError("La grabación convertida supera el límite de 10 MB.");
+            return;
+          }
+          const audioFile = new File(
+            [audioBlob],
+            `recording_${Date.now()}.wav`,
+            { type: "audio/wav" },
+          );
+          if (onRecordedAudioRef.current(audioFile)) setAudioError(null);
+        } catch (error: unknown) {
+          console.error("Could not normalize the creator audio recording to WAV:", error);
+          if (composerMountedRef.current) {
+            setAudioError(
+              error instanceof Error
+                ? error.message
+                : "No se pudo preparar la grabación de audio.",
+            );
+          }
+        } finally {
+          if (composerMountedRef.current) setIsProcessingAudio(false);
+        }
+      })();
+    };
+
+    try {
+      recorder.start(1000);
+      setIsRecordingAudio(true);
+    } catch {
+      audioRecorderRef.current = null;
+      stream.getTracks().forEach((track) => track.stop());
+      audioStreamRef.current = null;
+      setAudioError("No se pudo iniciar la grabación de audio.");
+    }
+  };
+
   const handleProviderChange = async (
     event: ChangeEvent<HTMLSelectElement>,
   ): Promise<void> => {
@@ -214,16 +396,38 @@ export function CreatorChatComposer({
         onChange={(event) => onInputChange(event.target.value)}
         onPaste={onPaste}
         onKeyDown={onKeyDown}
-        placeholder="Escribí tu consulta..."
+        disabled={isRecordingAudio || isProcessingAudio}
+        placeholder={
+          isRecordingAudio
+            ? "Grabando audio..."
+            : isProcessingAudio
+              ? "Preparando audio..."
+              : "Escribí tu consulta..."
+        }
         rows={1}
         className="block min-h-[64px] w-full resize-none overflow-y-auto rounded-t-2xl bg-transparent px-4 pt-3 pb-2 text-app-text placeholder:text-app-text-secondary focus:outline-none"
         style={{ maxHeight: `${MAX_TEXTAREA_HEIGHT}px` }}
       />
 
+      {isRecordingAudio ? (
+        <p className="px-4 pb-2 text-xs text-app-text-secondary" role="status">
+          Grabando audio; tocá el botón para detener.
+        </p>
+      ) : isProcessingAudio ? (
+        <p className="px-4 pb-2 text-xs text-app-text-secondary" role="status">
+          Preparando audio...
+        </p>
+      ) : recordedAudioFile ? (
+        <p className="px-4 pb-2 text-xs text-app-text-secondary" role="status">
+          Audio listo para enviar. Usá la papelera para descartarlo y grabar de nuevo.
+        </p>
+      ) : null}
+
       <div className="flex items-center gap-2 px-3 pb-3">
         <button
           type="button"
           onClick={onAttach}
+          disabled={isRecordingAudio || isProcessingAudio}
           className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-app-primary/10 text-app-primary transition-colors hover:bg-app-primary/20"
           aria-label="Adjuntar archivos"
           title="Adjuntar archivos"
@@ -275,6 +479,55 @@ export function CreatorChatComposer({
           </select>
         </div>
 
+        <button
+          type="button"
+          onClick={
+            isRecordingAudio
+              ? stopAudioRecording
+              : recordedAudioFile
+                ? onDiscardRecordedAudio
+                : () => void startAudioRecording()
+          }
+          disabled={
+            !isRecordingAudio &&
+            (isProcessingAudio || (!recordedAudioFile && isStreaming))
+          }
+          className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+            isRecordingAudio || recordedAudioFile
+              ? "bg-red-100 text-red-600 hover:bg-red-200"
+              : "bg-app-primary/10 text-app-primary hover:bg-app-primary/20"
+          }`}
+          aria-label={
+            isRecordingAudio
+              ? "Detener grabación de audio"
+              : isProcessingAudio
+                ? "Preparando audio"
+                : recordedAudioFile
+                  ? "Descartar grabación"
+                  : "Grabar audio"
+          }
+          title={
+            isRecordingAudio
+              ? "Detener grabación"
+              : isProcessingAudio
+                ? "Preparando audio..."
+                : recordedAudioFile
+                  ? "Descartar grabación y volver a grabar"
+                  : "Grabar audio"
+          }
+          aria-pressed={isRecordingAudio}
+        >
+          {isRecordingAudio ? (
+            <Square size={14} />
+          ) : isProcessingAudio ? (
+            <LoaderCircle size={16} className="animate-spin" />
+          ) : recordedAudioFile ? (
+            <Trash2 size={15} />
+          ) : (
+            <Mic size={16} />
+          )}
+        </button>
+
         {isStreaming ? (
           <button
             type="button"
@@ -288,7 +541,7 @@ export function CreatorChatComposer({
           <button
             type="button"
             onClick={onSend}
-            disabled={sendDisabled}
+            disabled={sendDisabled || isRecordingAudio || isProcessingAudio}
             className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-r from-app-primary to-app-gradient-secondary transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-40"
             aria-label="Enviar mensaje"
           >
@@ -300,6 +553,11 @@ export function CreatorChatComposer({
       {selectorError && (
         <p className="px-3 pb-2 text-xs text-red-600" role="alert">
           {selectorError}
+        </p>
+      )}
+      {audioError && (
+        <p className="px-3 pb-2 text-xs text-red-600" role="alert">
+          {audioError}
         </p>
       )}
 

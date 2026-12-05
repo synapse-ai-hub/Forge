@@ -131,6 +131,7 @@ export function WorkflowInterface() {
   const [historyKey, setHistoryKey] = useState(0);
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
+  const [recordedAudioFile, setRecordedAudioFile] = useState<File | null>(null);
   const [fileWarning, setFileWarning] = useState<string | null>(null);
   const [isStreaming, setIsStreaming] = useState(false);
   const [chatError, setChatError] = useState<string | null>(null);
@@ -305,9 +306,25 @@ export function WorkflowInterface() {
       }
       if (warning) setFileWarning(warning);
       setFiles((prev) => [...prev, ...valid]);
+      return valid.length > 0;
     },
     [files, imageInputSupported, videoInputSupported],
   );
+
+  const handleRecordedAudio = useCallback(
+    (file: File): boolean => {
+      if (!addFiles([file])) return false;
+      setRecordedAudioFile(file);
+      return true;
+    },
+    [addFiles],
+  );
+
+  const discardRecordedAudio = useCallback((): void => {
+    if (!recordedAudioFile) return;
+    setFiles((prev) => prev.filter((file) => file !== recordedAudioFile));
+    setRecordedAudioFile(null);
+  }, [recordedAudioFile]);
 
   const handleFilesSelected = useCallback(
     (e: ChangeEvent<HTMLInputElement>) => {
@@ -329,8 +346,10 @@ export function WorkflowInterface() {
   );
 
   const removeFile = useCallback((index: number) => {
+    const removedFile = files[index];
     setFiles((prev) => prev.filter((_, i) => i !== index));
-  }, []);
+    setRecordedAudioFile((current) => current === removedFile ? null : current);
+  }, [files]);
 
   useEffect(() => {
     if (!fileWarning) return;
@@ -372,6 +391,7 @@ export function WorkflowInterface() {
       }
       setInput("");
       setFiles([]);
+      setRecordedAudioFile(null);
       setChatError(null);
 
       const audioBlocks = createAudioPreviewBlocks(archivos);
@@ -813,6 +833,7 @@ export function WorkflowInterface() {
     setInput("");
     setChatError(null);
     setFiles([]);
+    setRecordedAudioFile(null);
     setFileWarning(null);
     setSeleccion(EMPTY_SELECTION);
     setScheduleEnabled(false);
@@ -854,6 +875,7 @@ export function WorkflowInterface() {
       })),
     );
     setFiles([]);
+    setRecordedAudioFile(null);
     const setupFiles = Array.isArray(setup.files) ? setup.files : [];
     let filesAttached = false;
     setMessages(c.messages.map((m) => {
@@ -1263,6 +1285,9 @@ export function WorkflowInterface() {
                     onCancel={handleCancel}
                     onSend={handleSend}
                     sendDisabled={(!input.trim() && files.length === 0) || createModelSelectionPending}
+                    recordedAudioFile={recordedAudioFile}
+                    onRecordedAudio={handleRecordedAudio}
+                    onDiscardRecordedAudio={discardRecordedAudio}
                     model={effectiveModel}
                     provider={effectiveProvider}
                     onModelApply={(model, provider) => {
