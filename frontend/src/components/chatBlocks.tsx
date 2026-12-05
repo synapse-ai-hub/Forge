@@ -826,7 +826,7 @@ function MessageRow({
   ].filter((player) => Boolean(player.src));
   const audioPlayerNames = new Set(audioPlayers.map((player) => player.name).filter(Boolean));
   const filesToShow = attachedFiles.filter((file) => !audioPlayerNames.has(file.name));
-  const audioOnly = !message.content.trim() && audioPlayers.length > 0;
+  const filesOnly = !message.content.trim() && (audioPlayers.length > 0 || filesToShow.length > 0);
 
   // Determine if the assistant is waiting for its first text chunk (affects spinner logic)
   const hasTextBlock = message.blocks?.some((b) => b.type === "text");
@@ -1045,10 +1045,10 @@ function MessageRow({
 
   /* ---- User message ---- */
   return (
-    <div className={`flex gap-3 justify-end ${audioOnly ? "w-full items-center" : "items-start"}`}>
+    <div className={`flex gap-3 justify-end ${filesOnly ? "w-full items-center" : "items-start"}`}>
       {/* Bubble + attached files */}
-      <div className={`flex min-w-0 flex-col items-end gap-2 ${audioOnly ? "w-full flex-1" : "max-w-[85%] sm:max-w-[75%]"}`}>
-        {(!audioOnly || message.content.trim() !== "") && (
+      <div className={`flex min-w-0 flex-col items-end gap-2 ${filesOnly ? "w-full flex-1" : "max-w-[85%] sm:max-w-[75%]"}`}>
+        {(!filesOnly || message.content.trim() !== "") && (
           <div
             className={`rounded-2xl border px-4 py-3 w-full shadow-sm ${
               message.blocked

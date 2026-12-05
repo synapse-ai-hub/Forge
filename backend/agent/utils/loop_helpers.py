@@ -518,10 +518,15 @@ def build_initial_messages(
         session_id,
         history_turn_numbers,
     )
+    image_attachments = session_manager.load_image_attachments(
+        session_id,
+        history_turn_numbers,
+    )
     from backend.agent.utils.media_inputs import (
         build_multimodal_user_content,
         decode_audio_data_url,
         model_supports_audio_input,
+        model_supports_image_input,
     )
 
     for msg in history:
@@ -541,6 +546,11 @@ def build_initial_messages(
             content_text = content if isinstance(content, str) else ""
             turn_audio = (
                 audio_attachments.get(int(turn_number), [])
+                if turn_number is not None
+                else []
+            )
+            turn_images = (
+                image_attachments.get(int(turn_number), [])
                 if turn_number is not None
                 else []
             )
@@ -575,19 +585,33 @@ def build_initial_messages(
                         "the selected model and has no saved transcription."
                     )
 
-            if native_audio:
-                if transcript_fallbacks:
+            native_images: list[tuple[str, str, bytes]] = []
+            image_fallbacks: list[str] = []
+            for filename, image_data, description, mime_type in turn_images:
+                if not image_data:
+                    raise ValueError(f"Stored image attachment '{filename}' has no image data.")
+                supports_img = model_supports_image_input(provider, model)
+                if supports_img:
+                    native_images.append((filename, mime_type or "image/png", image_data))
+                elif description:
+                    image_fallbacks.append(description)
+                else:
+                    image_fallbacks.append(f"[Imagen adjunta: {filename}]")
+
+            all_fallbacks = [*transcript_fallbacks, *image_fallbacks]
+            if native_audio or native_images:
+                if all_fallbacks:
                     content_text = "\n\n".join(
-                        [content_text, *transcript_fallbacks]
+                        [content_text, *all_fallbacks]
                     ).strip()
                 content = build_multimodal_user_content(
                     content_text,
-                    [],
+                    images=native_images,
                     audios=native_audio,
                 )
             else:
                 content = "\n\n".join(
-                    [content_text, *transcript_fallbacks]
+                    [content_text, *all_fallbacks]
                 ).strip()
         elif role == "assistant" and isinstance(content, str):
             provider_id = (provider or "").strip().lower()

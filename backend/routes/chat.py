@@ -64,7 +64,7 @@ logger = logging.getLogger(__name__)
 router = APIRouter(tags=["chat"])
 
 # Limits for attachments
-MAX_ATTACHMENTS = 3
+MAX_ATTACHMENTS = 10
 MAX_TOTAL_SIZE_MB = 100
 MAX_TOTAL_SIZE_BYTES = MAX_TOTAL_SIZE_MB * 1024 * 1024
 MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024
@@ -480,21 +480,6 @@ async def chat_endpoint(
                     )
                 audio_mimes[i] = mime_type
 
-        if image_mimes:
-            supports_images = await asyncio.to_thread(
-                model_supports_image_input,
-                runtime_provider,
-                runtime_model,
-            )
-            if not supports_images:
-                return JSONResponse(
-                    status_code=400,
-                    content={
-                        "status": "error",
-                        "message": "El modelo seleccionado no admite imágenes de entrada.",
-                    },
-                )
-
         if video_mimes:
             supports_videos = await asyncio.to_thread(
                 model_supports_video_input,
@@ -563,11 +548,31 @@ async def chat_endpoint(
                             "message": f"El archivo {filename} supera el límite de 10 MB.",
                         },
                     )
-                image_contents.append((filename, image_mimes[i], content))
-                placeholder = "[Imagen adjunta; contenido visual disponible para el modelo.]"
+                supports_img = await asyncio.to_thread(
+                    model_supports_image_input,
+                    runtime_provider,
+                    runtime_model,
+                )
+                if supports_img:
+                    image_contents.append((filename, image_mimes[i], content))
+                    placeholder = "[Imagen adjunta; contenido visual disponible para el modelo.]"
+                    description = None
+                else:
+                    description = f"[Imagen adjunta: {filename}]"
+                    try:
+                        from PIL import Image
+                        import io
+                        import pytesseract
+                        img = Image.open(io.BytesIO(content))
+                        ocr_text = pytesseract.image_to_string(img, lang="spa+eng").strip()
+                        if ocr_text:
+                            description = f"[Imagen adjunta: {filename}; OCR: {ocr_text}]"
+                    except Exception:
+                        pass
+                    placeholder = description
                 file_contents.append((filename, placeholder))
                 guardrail_file_contents.append((filename, placeholder))
-                files_data.append((filename, content, placeholder, None, image_mimes[i]))
+                files_data.append((filename, content, placeholder, description, image_mimes[i]))
                 continue
 
             if i in video_mimes:

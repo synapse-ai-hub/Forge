@@ -6,6 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter
 
+from backend.agent.utils.config_dir import get_agents_dir
 from backend.agent.utils.contract import (
     make_error_response,
     make_success_response,
@@ -86,9 +87,19 @@ async def get_tool_metrics(time_range: str = "1m") -> dict:
                 load_query("metrics/tools/subagent_calls.sql"), clause
             )
             subagent_rows = conn.execute(subagent_sql, params).fetchall()
-        top_subagents = [
-            {"name": row["agent_name"], "count": row["cnt"]} for row in subagent_rows
-        ]
+        agents_dir = get_agents_dir()
+        top_subagents = []
+        for row in subagent_rows:
+            name = row["agent_name"]
+            if not name or name == "(sin nombre)" or name == "(sin_nombre)":
+                display_name = "eliminado"
+            else:
+                agent_path = agents_dir / f"{name}.md"
+                if not agent_path.is_file():
+                    display_name = f"{name} eliminado"
+                else:
+                    display_name = name
+            top_subagents.append({"name": display_name, "count": row["cnt"]})
 
         return validate_response(
             make_success_response(

@@ -53,7 +53,7 @@ skill permissions every ``skill()`` call is denied by name.
 it loads the reference files listed in a skill.
 """
 
-_CREATOR_MAX_FILES = 3
+_CREATOR_MAX_FILES = 10
 _CREATOR_MAX_FILE_BYTES = 10 * 1024 * 1024
 _CREATOR_MAX_TOTAL_BYTES = 25 * 1024 * 1024
 
@@ -184,14 +184,6 @@ async def process_creator_attachments(
             getattr(file, "content_type", None),
         )
     ]
-    if image_files:
-        effective_model = model or getattr(agent, "_resolved_model", None)
-        effective_provider = provider or getattr(agent, "provider", None)
-        supports_images = await asyncio.to_thread(
-            model_supports_image_input, effective_provider, effective_model
-        )
-        if not supports_images:
-            raise ValueError("El modelo seleccionado no admite imágenes de entrada.")
     if video_files:
         effective_model = model or getattr(agent, "_resolved_model", None)
         effective_provider = provider or getattr(agent, "provider", None)
@@ -219,21 +211,47 @@ async def process_creator_attachments(
             content_type = getattr(file, "content_type", None)
             if is_image_upload(filename, content_type):
                 if not content:
-                    raise ValueError(f"La imagen {filename} está vacía.")
+                    placeholder = f"[Error al procesar {filename}: archivo vacío.]"
+                    file_contents.append((filename, placeholder))
+                    raw_files[-1] = (filename, content, placeholder)
+                    continue
                 mime_type = get_image_mime_type(filename, content_type)
                 if mime_type is None:
                     raise ValueError(
                         f"Formato de imagen no compatible: {filename}. "
                         "Usá GIF, JPEG, PNG o WebP."
                     )
-                file_contents.append(
-                    (filename, "[Imagen adjunta; contenido visual disponible para el modelo.]")
+                effective_model = model or getattr(agent, "_resolved_model", None)
+                effective_provider = provider or getattr(agent, "provider", None)
+                supports_img = await asyncio.to_thread(
+                    model_supports_image_input, effective_provider, effective_model
                 )
-                image_contents.append((filename, mime_type, content))
+                if supports_img:
+                    image_contents.append((filename, mime_type, content))
+                    placeholder = "[Imagen adjunta; contenido visual disponible para el modelo.]"
+                    description = None
+                else:
+                    description = f"[Imagen adjunta: {filename}]"
+                    try:
+                        from PIL import Image
+                        import io
+                        import pytesseract
+                        img = Image.open(io.BytesIO(content))
+                        ocr_text = pytesseract.image_to_string(img, lang="spa+eng").strip()
+                        if ocr_text:
+                            description = f"[Imagen adjunta: {filename}; OCR: {ocr_text}]"
+                    except Exception:
+                        pass
+                    placeholder = description
+                file_contents.append((filename, placeholder))
+                raw_files[-1] = (filename, content, description)
                 continue
             if is_video_upload(filename, content_type):
                 if not content:
-                    raise ValueError(f"El video {filename} está vacío.")
+                    placeholder = f"[Error al procesar {filename}: archivo vacío.]"
+                    file_contents.append((filename, placeholder))
+                    raw_files[-1] = (filename, content, placeholder)
+                    continue
                 mime_type = get_video_mime_type(filename, content_type)
                 if mime_type is None:
                     raise ValueError(
@@ -246,7 +264,10 @@ async def process_creator_attachments(
                 continue
             if is_audio_upload(filename, content_type):
                 if not content:
-                    raise ValueError(f"El audio {filename} está vacío.")
+                    placeholder = f"[Error al procesar {filename}: archivo vacío.]"
+                    file_contents.append((filename, placeholder))
+                    raw_files[-1] = (filename, content, placeholder)
+                    continue
                 mime_type = get_audio_mime_type(filename, content_type, content)
                 if mime_type is None:
                     raise ValueError(

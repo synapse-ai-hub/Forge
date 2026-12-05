@@ -272,41 +272,35 @@ function CatBars({
   const maxValue = Math.max(...data.map((d) => d.value), 1);
   const niceMax = niceCeil(maxValue);
   return (
-    <div className="h-full flex flex-col pt-2">
-      <div className="flex-1 min-h-0 flex flex-col">
-        <div className="flex-1 min-h-0 flex">
-          <div className="w-48 shrink-0 pr-3 flex flex-col justify-around text-right text-[10px] font-medium text-app-text-secondary">
-            {data.map((d, i) => (
-              <div key={`${d.name}-${i}`} className="leading-tight break-words" title={d.name}>
-                {d.name}
-              </div>
-            ))}
+    <div className="h-full flex flex-col pt-2 min-h-0">
+      <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1 pr-1">
+        {data.map((d, i) => (
+          <div key={`${d.name}-${i}`} className="flex items-center gap-2">
+            <div className="w-56 shrink-0 text-right text-[10px] font-medium text-app-text-secondary truncate" title={d.name}>
+              {d.name}
+            </div>
+            <div className="flex-1 flex items-center gap-2">
+              <div
+                className="h-4 rounded-r border"
+                style={{
+                  width: d.value > 0 ? `${Math.max((d.value / niceMax) * 100, 2)}%` : "2px",
+                  backgroundColor: d.value > 0 ? "#8b5cf6" : "#e5e7eb",
+                  borderColor: d.value > 0 ? "#7c3aed" : "#d1d5db",
+                }}
+              />
+              <span className="text-[10px] font-bold text-app-text shrink-0">
+                {d.value > 0 ? valueFormatter(d.value) : ""}
+              </span>
+            </div>
           </div>
-          <div className="flex-1 flex flex-col justify-around gap-1 min-w-0">
-            {data.map((d, i) => (
-              <div key={`${d.name}-${i}`} className="flex items-center gap-2">
-                <div
-                  className="h-4 rounded-r border"
-                  style={{
-                    width: d.value > 0 ? `${Math.max((d.value / niceMax) * 100, 2)}%` : "2px",
-                    backgroundColor: d.value > 0 ? "#8b5cf6" : "#e5e7eb",
-                    borderColor: d.value > 0 ? "#7c3aed" : "#d1d5db",
-                  }}
-                />
-                <span className="text-[10px] font-bold text-app-text shrink-0">
-                  {d.value > 0 ? valueFormatter(d.value) : ""}
-                </span>
-              </div>
-            ))}
-          </div>
-        </div>
-        <div className="flex">
-          <div className="w-48 shrink-0" />
-          <div className="flex-1 border-t-2 border-app-text mt-1 flex justify-between text-[9px] text-app-text-secondary">
-            <span>0</span>
-            <span>{valueFormatter(niceMax / 2)}</span>
-            <span>{valueFormatter(niceMax)}</span>
-          </div>
+        ))}
+      </div>
+      <div className="flex pt-1 border-t border-app-border mt-1 shrink-0">
+        <div className="w-56 shrink-0" />
+        <div className="flex-1 flex justify-between text-[9px] text-app-text-secondary">
+          <span>0</span>
+          <span>{valueFormatter(niceMax / 2)}</span>
+          <span>{valueFormatter(niceMax)}</span>
         </div>
       </div>
     </div>

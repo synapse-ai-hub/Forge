@@ -58,7 +58,7 @@ const ALLOWED_FILE_TYPES = [
   "application/xml",
   "text/xml",
 ];
-const MAX_FILES = 3;
+const MAX_FILES = 10;
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const MAX_TOTAL_SIZE = 25 * 1024 * 1024;
 const CREATOR_DOCUMENT_ACCEPT = ".md,.txt,.json,.csv,.yaml,.yml,.xml,.pdf,.docx,.doc,.xlsx,.xls";
