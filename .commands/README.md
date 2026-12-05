@@ -58,7 +58,23 @@ if (Test-Path ".commands") {
 | `sync` | Sincroniza con `fetch` + `rebase` (`-b` rama, default `main`) |
 | `push` | Commit + push con rebase (`-m` mensaje, `-b` rama) |
 | `template` | Regenera `pipeline/template.zip` desde `template/` |
+| `evals` | Ejecuta evaluaciones reales de creadores en el navegador |
+| `evals-judge` | Ejecuta los jueces sobre las trazas guardadas |
 | `test` | Corre los tests E2E (`--only` escenario) |
+
+### `evals`
+
+El comando pasa sus argumentos a `evals.run_creator_evals`:
+
+```powershell
+evals --help
+evals --creator tools --case-id TOOL-S01
+evals-judge --creator tools
+```
+
+`-c` / `--creator` selecciona `agents`, `skills`, `tools`, `workflows` o `all` (por defecto `all`). `-i` / `--case-id ID` limita la ejecución a un caso y se puede repetir. El comando usa la aplicación, los modelos y los recursos reales. `--headed` muestra Chromium; `--base-url URL` cambia la instancia. Para fijar el modelo del creador se deben pasar juntos `--creator-provider` y `--creator-model`. `--help` muestra también los límites de turnos y timeouts.
+
+Primero ejecutá `evals`; cuando termine, usá `evals-judge` para correr los dos jueces sobre las trazas pendientes.
 
 ---
 

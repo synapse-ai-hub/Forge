@@ -1,0 +1,16 @@
+{# name: simulate_creator_user
+   description: Genera la respuesta guionada de la persona usuaria.
+   version: 0.0.4
+   updated: 2026-12-05 #}
+El modelo de decisión indicó que la persona usuaria debe responder ahora.
+Usá el próximo turno aplicable del guion, la conversación y estos datos:
+{{ user_request }}
+Datos conocidos:
+{{ preconditions }}
+Conversación:
+{{ conversation_json }}
+
+No inventes datos ni adelantes turnos futuros. Respondé solo con el mensaje del
+usuario, sin explicación ni criterios de evaluación.
+
+Devolvé únicamente JSON válido: {"message": "respuesta del usuario"}.

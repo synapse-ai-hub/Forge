@@ -1,4 +1,4 @@
-"""Evaluate captured creator runs with the app's LLM and decision APIs."""
+"""Evaluate captured creator runs with direct Google LLM and decision APIs."""
 
 from __future__ import annotations
 
@@ -18,9 +18,15 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from backend.agent.agent import Agent
+from evals.decisions_api import (
+    DecisionsApiError,
+    get_decisions_model,
+    request_decisions,
+)
+from evals.google_llm import GoogleLlmError, generate_google_content
+from evals.operation_delay import ModelOperationDelay
 from evals.schema import (
     CREATOR_FOLDERS,
-    DECISION_MODEL,
     DECISION_PROVIDER,
     EVALS_ROOT,
     JUDGE_MODEL,
@@ -139,10 +145,10 @@ def _write_results(
 
 
 def _parse_judge_result(response: Any) -> tuple[str, str]:
-    """Validate the LLM judge's JSON contract and return score and deviations.
+    """Validate Google GenAI's JSON and return the judge score and deviations.
 
     Args:
-        response: Contract response from ``Agent.llm_process``.
+        response: JSON text returned directly by Google GenAI.
 
     Returns:
         Score text and JSON-encoded deviations.
@@ -150,19 +156,13 @@ def _parse_judge_result(response: Any) -> tuple[str, str]:
     Raises:
         EvaluationFailure: If the provider call failed or its output is invalid.
     """
-    if not isinstance(response, dict) or response.get("status") != "success":
-        message = response.get("message") if isinstance(response, dict) else None
-        raise EvaluationFailure(str(message or "El LLM-juez no devolvió una respuesta válida."))
-
-    content = response.get("data")
-    if isinstance(content, str):
-        try:
-            result = json.loads(content)
-        except json.JSONDecodeError as exc:
-            raise EvaluationFailure(f"El LLM-juez no devolvió JSON válido: {exc}") from exc
-    elif isinstance(content, dict):
-        result = content
-    else:
+    if not isinstance(response, str) or not response.strip():
+        raise EvaluationFailure("El LLM-juez no devolvió un objeto JSON.")
+    try:
+        result = json.loads(response)
+    except json.JSONDecodeError as exc:
+        raise EvaluationFailure(f"El LLM-juez no devolvió JSON válido: {exc}") from exc
+    if not isinstance(result, dict):
         raise EvaluationFailure("El LLM-juez no devolvió un objeto JSON.")
 
     score = result.get("score")
@@ -177,28 +177,18 @@ def _parse_judge_result(response: Any) -> tuple[str, str]:
 
 
 def _parse_decision_result(response: Any) -> str:
-    """Normalize the typed 0-5 score returned by the decision-model API to 0-1.
+    """Normalize the typed 0-5 score from Gemini Decisions to 0-1.
 
     Args:
-        response: Contract response from ``Agent.decision``.
+        response: Parsed JSON object returned by the Decisions API.
 
     Returns:
         Normalized score text, calculated as the typed score divided by five.
 
     Raises:
-        EvaluationFailure: If the typed decision is unavailable or invalid.
+        EvaluationFailure: If the response lacks a valid typed score.
     """
-    if not isinstance(response, dict) or response.get("status") != "success":
-        message = response.get("message") if isinstance(response, dict) else None
-        raise EvaluationFailure(str(message or "El modelo de decisión devolvió un error."))
-
-    data = response.get("data")
-    if not isinstance(data, dict) or not data.get("available"):
-        message = response.get("message") if isinstance(response, dict) else None
-        raise EvaluationFailure(
-            str(message or "El modelo de decisión no está disponible.")
-        )
-    answers = data.get("answers")
+    answers = response.get("answers") if isinstance(response, dict) else None
     score_answer = answers.get("score") if isinstance(answers, dict) else None
     score = score_answer.get("score") if isinstance(score_answer, dict) else None
     if isinstance(score, bool) or not isinstance(score, (int, float)) or not 0 <= score <= 5:
@@ -208,12 +198,20 @@ def _parse_decision_result(response: Any) -> str:
     return str(score / 5)
 
 
-async def _evaluate_row(agent: Agent, row: dict[str, str]) -> None:
+async def _evaluate_row(
+    agent: Agent,
+    row: dict[str, str],
+    throttle: ModelOperationDelay,
+) -> None:
     """Evaluate one captured run independently with both configured judges.
 
     Args:
-        agent: Existing app Agent instance.
+        agent: App Agent used to render evaluator prompts.
         row: One captured creator run with its full database trace.
+        throttle: Shared delay between calls that use a model.
+
+    Returns:
+        None.
     """
     case_use = row["case_use"]
     expected_behavior = row["expected_behavior"]
@@ -228,54 +226,59 @@ async def _evaluate_row(agent: Agent, row: dict[str, str]) -> None:
     row["judge_provider"] = JUDGE_PROVIDER
     row["judge_model"] = JUDGE_MODEL
     row["decision_provider"] = DECISION_PROVIDER
-    row["decision_model"] = DECISION_MODEL
+    row["decision_model"] = get_decisions_model()
     row["llm_judge_error"] = ""
     row["decision_error"] = ""
 
     try:
-        judge_response = await agent.llm_process(
+        judge_response = await generate_google_content(
             model=JUDGE_MODEL,
-            prompt="Evaluá este proceso usando las instrucciones y los tres datos provistos.",
-            system_content=judge_prompt,
+            contents="Evaluá este proceso usando las instrucciones y los tres datos provistos.",
+            throttle=throttle,
+            timeout_seconds=300.0,
+            operation_name=f"LLM-juez {JUDGE_MODEL}",
+            system_instruction=judge_prompt,
             temperature=0,
             top_p=0.5,
-            provider=JUDGE_PROVIDER,
-            json_format=True,
-            cleaned_output=False,
+            json_output=True,
         )
         row["llm_judge_score"], row["llm_judge_deviations"] = _parse_judge_result(
             judge_response
         )
-    except (EvaluationFailure, TypeError, ValueError) as exc:
+    except (EvaluationFailure, GoogleLlmError, TimeoutError, TypeError, ValueError) as exc:
         row["llm_judge_score"] = ""
         row["llm_judge_deviations"] = ""
         row["llm_judge_error"] = str(exc)
 
-    agent.decision_enabled = True
     decision_state = {
         "case_use": case_use,
         "expected_behavior": expected_behavior,
         "trace": trace_json,
     }
     try:
+        await throttle.wait()
         decision_prompt = agent.prompt("evaluate_creator_decision")
         decision_instructions, decision_criteria = _parse_decision_prompt(
             decision_prompt
         )
-        decision_response = await agent.decision(
-            decision_state,
-            {
+        decision_response = await request_decisions(
+            input_text=json.dumps(decision_state, ensure_ascii=False),
+            questions={
                 "score": {
                     "type": "score",
                     "instructions": decision_instructions,
                     "criteria": decision_criteria,
                 }
             },
-            provider=DECISION_PROVIDER,
-            model=DECISION_MODEL,
         )
         row["decision_score"] = _parse_decision_result(decision_response)
-    except (EvaluationFailure, FileNotFoundError, TypeError, ValueError) as exc:
+    except (
+        DecisionsApiError,
+        EvaluationFailure,
+        FileNotFoundError,
+        TypeError,
+        ValueError,
+    ) as exc:
         row["decision_score"] = ""
         row["decision_error"] = str(exc)
 
@@ -287,12 +290,17 @@ async def _evaluate_row(agent: Agent, row: dict[str, str]) -> None:
     )
 
 
-async def evaluate_creator(folder: str, agent: Agent) -> tuple[int, int, int]:
+async def evaluate_creator(
+    folder: str,
+    agent: Agent,
+    throttle: ModelOperationDelay,
+) -> tuple[int, int, int]:
     """Evaluate unjudged captured runs for one creator.
 
     Args:
         folder: Plural creator folder name.
-        agent: Existing app Agent instance.
+        agent: App Agent used to render evaluator prompts.
+        throttle: Shared delay between calls that use a model.
 
     Returns:
         Counts of evaluated, skipped, and incomplete runs.
@@ -309,6 +317,14 @@ async def evaluate_creator(folder: str, agent: Agent) -> tuple[int, int, int]:
     incomplete = 0
 
     for row in rows:
+        if (row.get("run_status") or "").strip() == "failed":
+            skipped += 1
+            print(
+                f"OMITIDA: {folder}/{row['case_id']} sesión {row['session_id']}: "
+                f"la ejecución del creador falló: {row.get('run_error', '')}".strip(),
+                file=sys.stderr,
+            )
+            continue
         if not (row.get("trace_json") or "").strip():
             skipped += 1
             continue
@@ -318,7 +334,7 @@ async def evaluate_creator(folder: str, agent: Agent) -> tuple[int, int, int]:
             skipped += 1
             continue
 
-        await _evaluate_row(agent, row)
+        await _evaluate_row(agent, row, throttle)
         _write_results(path, fieldnames, rows)
         evaluated += 1
         if row["evaluation_status"] != "complete":
@@ -347,7 +363,7 @@ async def _run(creator: str) -> int:
         Zero if all attempted runs completed; one if any run was incomplete.
     """
     agent = Agent()
-    agent.decision_enabled = True
+    throttle = ModelOperationDelay()
     folders = CREATOR_FOLDERS if creator == "all" else (creator,)
     total_evaluated = 0
     total_skipped = 0
@@ -355,7 +371,9 @@ async def _run(creator: str) -> int:
 
     for folder in folders:
         try:
-            evaluated, skipped, incomplete = await evaluate_creator(folder, agent)
+            evaluated, skipped, incomplete = await evaluate_creator(
+                folder, agent, throttle
+            )
         except (OSError, csv.Error, ValueError) as exc:
             print(f"ERROR: evals/{folder}/results.csv: {exc}", file=sys.stderr)
             total_incomplete += 1
@@ -384,12 +402,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(
         description=(
             "Evalúa trazas ya capturadas; no ejecuta creadores ni casos. "
-            "Usa Gemini 3.5 Flash Lite y el modelo de decisión Gemini decision-1."
+            "Usa Gemini 3.5 Flash Lite y la API Gemini Decisions "
+            "(modelo gemini-decision-1 por defecto)."
         )
     )
     parser.add_argument(
-        "creator",
-        nargs="?",
+        "-c",
+        "--creator",
         choices=(*CREATOR_FOLDERS, "all"),
         default="all",
         help="Creador a evaluar; por defecto procesa los cuatro.",

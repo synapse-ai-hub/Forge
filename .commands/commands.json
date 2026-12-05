@@ -23,6 +23,16 @@
             "description": "Regenera pipeline/template.zip desde template/."
         },
         {
+            "alias": "evals",
+            "command": "python -m evals.run_creator_evals",
+            "description": "Ejecuta evals (-c/--creator, -i/--case-id)."
+        },
+        {
+            "alias": "evals-judge",
+            "command": "python -m evals.run_judges",
+            "description": "Evalúa las trazas guardadas (-c/--creator)."
+        },
+        {
             "alias": "test",
             "command": "python .commands/commands/quick_test.py",
             "description": "Corre tests E2E (--only scenario)."

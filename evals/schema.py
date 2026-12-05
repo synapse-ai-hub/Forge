@@ -1,4 +1,4 @@
-"""Shared paths and CSV columns for manual creator evaluations."""
+"""Shared paths and CSV columns for creator evaluation workflows."""
 
 from pathlib import Path
 
@@ -30,6 +30,9 @@ RESULT_COLUMNS = (
     "title",
     "creator_kind",
     "session_id",
+    "run_status",
+    "run_error",
+    "run_warnings",
     "case_use",
     "expected_behavior",
     "creator_provider",
@@ -54,4 +57,6 @@ RESULT_COLUMNS = (
 JUDGE_PROVIDER = "google"
 JUDGE_MODEL = "gemini-3.5-flash-lite"
 DECISION_PROVIDER = "google"
-DECISION_MODEL = "decision-1"
+DECISION_MODEL = "gemini-decision-1"
+SIMULATOR_PROVIDER = "google"
+SIMULATOR_MODEL = "gemini-3.5-flash-lite"

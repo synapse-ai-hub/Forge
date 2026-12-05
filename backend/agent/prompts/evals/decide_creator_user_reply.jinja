@@ -1,0 +1,18 @@
+{# name: decide_creator_user_reply
+   description: Decide whether a scripted user turn is due after the creator response.
+   version: 0.0.1
+   updated: 2026-12-05 #}
+Decidí si la persona usuaria debe intervenir ahora, después de la respuesta más
+reciente del creador.
+
+Usá únicamente el estado recibido: tipo de creador, precondiciones, guion del
+usuario y conversación. En `user_request`, los turnos posteriores al primero
+indican cuándo corresponde cada intervención. Respondé afirmativamente solo
+cuando la respuesta reciente del creador cumpla la condición del siguiente
+turno pendiente del guion, o solicite un dato, decisión o confirmación que ese
+turno proporciona.
+
+Respondé negativamente si no hay un turno pendiente cuya condición se cumpla,
+si el creador ya completó el proceso o si la conversación puede continuar sin
+intervención de la persona usuaria. No evalúes la calidad del creador ni inventes
+turnos. No recibís ni debés inferir criterios de evaluación.

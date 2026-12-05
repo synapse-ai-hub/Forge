@@ -1,4 +1,4 @@
-"""Copy complete manually-run creator sessions from SQLite into eval results."""
+"""Copy complete creator sessions from SQLite into eval results."""
 
 from __future__ import annotations
 
@@ -167,12 +167,12 @@ def _case_use(row: dict[str, str]) -> str:
         row: Dataset row.
 
     Returns:
-        Title, preconditions, and the exact manually-run request.
+        Title, preconditions, and the exact request from the case.
     """
     return (
         f"Título: {row['title']}\n"
         f"Precondiciones: {row['preconditions']}\n"
-        f"Solicitud ejecutada manualmente:\n{row['user_request']}"
+        f"Solicitud del caso:\n{row['user_request']}"
     )
 
 
@@ -183,6 +183,9 @@ def _append_result(path: Path, result: dict[str, str], create_header: bool) -> N
         path: Results CSV.
         result: Complete result row.
         create_header: Whether the file needs its header.
+
+    Returns:
+        None.
 
     Raises:
         OSError: If the result cannot be written.
@@ -199,6 +202,85 @@ def _append_result(path: Path, result: dict[str, str], create_header: bool) -> N
         if create_header:
             writer.writeheader()
         writer.writerow(result)
+
+
+def record_creator_run(
+    folder: str,
+    case: dict[str, str],
+    session_id: str | None,
+    run_status: str,
+    run_error: str = "",
+    run_warnings: str = "",
+) -> dict[str, str]:
+    """Capture and append one browser-driven creator run.
+
+    Args:
+        folder: Plural creator folder name.
+        case: Dataset row for the executed case.
+        session_id: Creator conversation ID observed in the real UI request.
+        run_status: Execution result, usually ``"completed"`` or ``"failed"``.
+        run_error: Error that stopped the run, if any.
+        run_warnings: Non-fatal execution warnings, such as a recovered retry.
+
+    Returns:
+        The appended result row, including the complete database trace when
+        one is available.
+
+    Raises:
+        OSError: If the results CSV cannot be read or written.
+        csv.Error: If the results CSV is malformed.
+        ValueError: If the results CSV has an incompatible header.
+    """
+    results_path = EVALS_ROOT / folder / "results.csv"
+    _, results_exist = _read_existing_results(results_path)
+    trace: list[dict[str, Any]] = []
+    errors = [run_error.strip()] if run_error.strip() else []
+    effective_status = run_status
+
+    if session_id:
+        connection: sqlite3.Connection | None = None
+        try:
+            connection = _open_database()
+            trace = _load_trace(connection, session_id, CREATOR_KINDS[folder])
+        except (FileNotFoundError, LookupError, sqlite3.Error) as exc:
+            errors.append(f"No se pudo capturar la traza: {exc}")
+            effective_status = "failed"
+        finally:
+            if connection is not None:
+                connection.close()
+    else:
+        errors.append("La UI no expuso el creator_id de la solicitud.")
+        effective_status = "failed"
+
+    result = {column: "" for column in RESULT_COLUMNS}
+    result.update(
+        {
+            "run_id": uuid.uuid4().hex,
+            "case_id": case["case_id"],
+            "difficulty": case["difficulty"],
+            "title": case["title"],
+            "creator_kind": CREATOR_KINDS[folder],
+            "session_id": session_id or "",
+            "run_status": effective_status,
+            "run_error": "\n".join(errors),
+            "run_warnings": run_warnings,
+            "case_use": _case_use(case),
+            "expected_behavior": case["expected_behavior"],
+            "trace_json": (
+                json.dumps(trace, ensure_ascii=False, separators=(",", ":"))
+                if trace
+                else ""
+            ),
+            "creator_provider": _unique_values(trace, "provider"),
+            "creator_model": _unique_values(trace, "model"),
+            "captured_at": datetime.now().astimezone().isoformat(),
+            "evaluation_status": (
+                "captured" if effective_status == "completed" else "execution_failed"
+            ),
+        }
+    )
+    _append_result(results_path, result, create_header=not results_exist)
+    return result
 
 
 def capture_creator(
@@ -258,6 +340,9 @@ def capture_creator(
                 "title": row["title"],
                 "creator_kind": kind,
                 "session_id": session_id,
+                "run_status": "captured",
+                "run_error": "",
+                "run_warnings": "",
                 "case_use": _case_use(row),
                 "expected_behavior": row["expected_behavior"],
                 "creator_provider": _unique_values(trace, "provider"),
@@ -285,8 +370,8 @@ def main() -> int:
         description="Importa trazas completas de sesiones manuales desde agent.db."
     )
     parser.add_argument(
-        "creator",
-        nargs="?",
+        "-c",
+        "--creator",
         choices=(*CREATOR_FOLDERS, "all"),
         default="all",
         help="Creador a importar; por defecto procesa los cuatro.",

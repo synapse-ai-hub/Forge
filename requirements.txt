@@ -47,6 +47,9 @@ cryptography>=42.0.0
 # --- Testing ---
 pytest>=9.0.0
 
+# --- Browser-based creator evals ---
+playwright>=1.55.0
+
 # --- MCP (Model Context Protocol) ---
 mcp>=2.0.0
 

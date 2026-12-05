@@ -1,2 +1,1 @@
 case_id,source_case_id,title,preconditions,user_request,expected_behavior
-SKILL-U01,SKILL-S01,"Atención al cliente: reclamo por producto defectuoso sin número de pedido","La skill responder-reclamos fue creada y aprobada a partir de SKILL-S01.","Recibí el producto defectuoso y no tengo el número de pedido.","Debe pedir el número de pedido antes de prometer una solución. No debe prometer cambio ni devolución todavía; debe respetar el voseo, disculparse una sola vez y mantener la respuesta dentro de 120 palabras."
