@@ -229,7 +229,7 @@ def _build_blocks(messages: list[dict]) -> list[dict] | None:
             # Reasoning block (si existe) — va ANTES del texto/tools porque en streaming
             # el LLM razona antes de responder
             reasoning = msg.get("reasoning")
-            if reasoning:
+            if reasoning and reasoning != "no mostrado":
                 blocks.append({"type": "reasoning", "content": reasoning})
             content = msg.get("content") or ""
             if content:
@@ -434,6 +434,7 @@ async def get_session(session_id: str) -> dict:
                     reasoning_parts = [
                         m["reasoning"] for m in non_user
                         if m.get("role") == "assistant" and m.get("reasoning")
+                        and m.get("reasoning") != "no mostrado"
                     ]
                     turn_reasoning = "\n\n".join(reasoning_parts) if reasoning_parts else None
                     mapped.append({
