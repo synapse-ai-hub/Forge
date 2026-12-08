@@ -735,15 +735,6 @@ async def stream_creator_turn(
         action = "modificada" if existed_before else "creada"
         label = {"tool": "Tool", "skill": "Skill", "agent": "Agente", "workflow": "Workflow"}[kind]
         message = f"{label} '{item}' {action} exitosamente."
-        try:
-            from backend.agent.utils.creators import add_row
-
-            add_row(
-                creator_id, kind, "result", status="success", message=message,
-                action="iterate" if existed_before else "create", item_name=item,
-            )
-        except Exception as exc:
-            logger.warning("No se pudo guardar el resultado del creador: %s", exc)
         yield _sse({
             "type": _RESULT_EVENT[kind],
             "content": {

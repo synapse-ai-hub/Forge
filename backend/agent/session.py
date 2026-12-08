@@ -695,6 +695,14 @@ class SessionManager:
                 usage=zero_usage(),
             )
 
+        # An assistant step with neither text, reasoning, calls nor
+        # results is the reasoning step itself arriving empty (any
+        # provider): mark it so traces can tell it apart. A step
+        # carrying tool calls is a tool call, never reasoning. The
+        # marker is never rendered.
+        if role == "assistant" and not (content or "").strip() and not (reasoning or "").strip() and not tool_calls and not tool_results:
+            reasoning = "no mostrado"
+
         # Canonical storage: provider exactly as configured (models.dev id).
         if isinstance(provider, str):
             provider = provider.strip()

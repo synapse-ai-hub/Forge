@@ -6,6 +6,7 @@ import {
 } from "./chat/ChatInterface";
 import { HistoryModal } from "./components/HistoryModal";
 import { MetricsModal } from "./components/MetricsModal";
+import TraceModal from "./components/TraceModal";
 import {
   Dialog,
   DialogContent,
@@ -150,6 +151,7 @@ function App() {
   const [configSaveError, setConfigSaveError] = useState<string | null>(null);
   const [refreshTrigger, setRefreshTrigger] = useState(0);
   const [showMetrics, setShowMetrics] = useState(false);
+  const [showTraces, setShowTraces] = useState(false);
   const [showUsage, setShowUsage] = useState(false);
   const [showBilling, setShowBilling] = useState(false);
   const [verboseMode, setVerboseMode] = useState<boolean>(
@@ -603,6 +605,7 @@ const handleTelegramToggle = useCallback((val: boolean) => {
           onNewChat={handleNewChat}
           onSessionEnd={handleSessionEnd}
           onShowMetrics={() => setShowMetrics(true)}
+          onShowTraces={() => setShowTraces(true)}
           onShowUsage={() => setShowUsage(true)}
           onShowBilling={() => setShowBilling(true)}
           onSessionTitleUpdate={handleSessionTitleUpdate}
@@ -632,6 +635,17 @@ const handleTelegramToggle = useCallback((val: boolean) => {
         open={showMetrics}
         onClose={() => setShowMetrics(false)}
       />
+
+      <Dialog open={showTraces} onOpenChange={(o) => { if (!o) setShowTraces(false); }}>
+        <DialogContent className="flex h-[750px] max-w-6xl w-[900px] flex-col gap-0 p-0">
+          <DialogHeader className="px-6 pt-6 pb-4">
+            <DialogTitle>Análisis de Trazas de Agentes</DialogTitle>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
+            <TraceModal onClose={() => setShowTraces(false)} />
+          </div>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={showUsage} onOpenChange={(o) => { if (!o) setShowUsage(false); }}>
         <DialogContent className="flex h-[620px] max-w-4xl w-[720px] flex-col gap-0 p-0">

@@ -220,7 +220,7 @@ def get_conversation(creator_id: str) -> dict[str, Any] | None:
                 current = {"type": "assistant", "content": "", "blocks": [], "toolCalls": [], "toolResults": []}
                 messages.append(current)
             if role == "assistant":
-                if row["reasoning"]:
+                if row["reasoning"] and row["reasoning"] != "no mostrado":
                     current["blocks"].append({"type": "reasoning", "content": row["reasoning"]})
                 if row["content"]:
                     current["blocks"].append({"type": "text", "content": row["content"]})

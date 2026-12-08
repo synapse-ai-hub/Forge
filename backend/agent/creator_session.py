@@ -228,7 +228,7 @@ class CreatorSessionManager:
                 msg: dict[str, Any] = {"role": role, "turn_number": row["turn_number"]}
                 if row["content"] is not None:
                     msg["content"] = row["content"]
-                if role == "assistant" and row["reasoning"] is not None:
+                if role == "assistant" and row["reasoning"] is not None and row["reasoning"] != "no mostrado":
                     msg["reasoning"] = row["reasoning"]
                 if row["tool_calls"] is not None:
                     try:
@@ -388,6 +388,14 @@ class CreatorSessionManager:
                 message=f"Invalid role '{role}'. Must be one of {sorted(self.VALID_ROLES)}.",
                 usage=zero_usage(),
             )
+
+        # An assistant step with neither text, reasoning, calls nor
+        # results is the reasoning step itself arriving empty (any
+        # provider): mark it so traces can tell it apart. A step
+        # carrying tool calls is a tool call, never reasoning. The
+        # marker is never rendered.
+        if role == "assistant" and not (content or "").strip() and not (reasoning or "").strip() and not tool_calls and not tool_results:
+            reasoning = "no mostrado"
 
         if isinstance(provider, str):
             provider = provider.strip()
