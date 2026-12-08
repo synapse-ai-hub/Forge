@@ -5,13 +5,14 @@ SELECT c.creator_id,
        MAX(c.created_at) AS updated_at,
        (SELECT u.content FROM creators u
          WHERE u.creator_id = c.creator_id AND u.role = 'user' ORDER BY u.id LIMIT 1) AS first_message,
-       (SELECT r.item_name FROM creators r
-         WHERE r.creator_id = c.creator_id AND r.role = 'result' AND r.item_name IS NOT NULL
-         ORDER BY r.id DESC LIMIT 1) AS item_name,
-       (SELECT r.status FROM creators r
-         WHERE r.creator_id = c.creator_id AND r.role = 'result' ORDER BY r.id DESC LIMIT 1) AS status
+       (SELECT json_extract(u.setup, '$.name') FROM creators u
+         WHERE u.creator_id = c.creator_id AND u.role = 'user' AND u.setup IS NOT NULL
+         ORDER BY u.id LIMIT 1) AS item_name,
+       (SELECT l.status FROM creators l
+         WHERE l.creator_id = c.creator_id AND l.role IN ('user', 'assistant', 'tool')
+         ORDER BY l.id DESC LIMIT 1) AS status
 FROM creators c
-WHERE c.creator_id IS NOT NULL AND c.kind = ? AND c.role IN ('user', 'assistant', 'tool', 'result')
+WHERE c.creator_id IS NOT NULL AND c.kind = ? AND c.role IN ('user', 'assistant', 'tool')
 GROUP BY c.creator_id
 ORDER BY updated_at DESC
 LIMIT ?;
