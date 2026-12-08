@@ -26,6 +26,7 @@ from backend.routes.metrics import (
     overview,
     sessions,
     tools,
+    traces,
     workflows,
 )
 
@@ -47,5 +48,6 @@ for _sub in (
     feedback,
     overview,
     eda,
+    traces,
 ):
     router.include_router(_sub.router)
