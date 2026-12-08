@@ -18,6 +18,7 @@ import {
   Search,
   Menu,
   BarChart3,
+  GitBranch,
   TrendingUp,
   DollarSign,
   LogOut,
@@ -144,6 +145,7 @@ interface ChatInterfaceProps {
     requestAccepted?: boolean,
   ) => void;
   onShowMetrics: () => void;
+  onShowTraces?: () => void;
   onShowUsage?: () => void;
   onShowBilling?: () => void;
   onSessionTitleUpdate?: (sessionId: string, title: string) => void;
@@ -196,6 +198,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       onNewChat,
       onSessionEnd,
       onShowMetrics,
+      onShowTraces,
       onShowUsage,
       onShowBilling,
       onSessionTitleUpdate,
@@ -1989,6 +1992,17 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
           >
             <BarChart3 size={16} />
             <span className="hidden sm:inline">Métricas</span>
+          </Button>
+
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={onShowTraces || (() => {})}
+            className="gap-1.5 sm:gap-2 text-sm h-9 sm:h-10"
+            title="Trazas de ejecución"
+          >
+            <GitBranch size={16} />
+            <span className="hidden sm:inline">Trazas</span>
           </Button>
 
           <Button
