@@ -39,28 +39,30 @@
 ---
 
 ```
-    FORJAR             EQUIPAR           EJECUTAR         DISTRIBUIR
-    ───────          ───────           ─────────        ──────────
-    Agentes          Permisos          AgentLoop        Docker
-    Skills           Proveedores       Tool calling     App de escritorio
-    Tools            Modelos           RAG search       Zip portable
-    Conocimiento                     Memoria           Listo para usar
-                                     Streaming SSE
+    FORJAR        EQUIPAR         EJECUTAR       DISTRIBUIR
+    ────────────  ──────────────  ─────────────  ─────────────────
+    Agentes       Permisos        AgentLoop      Docker
+    Skills        Proveedores     Tool calling   App de escritorio
+    Tools         Modelos         RAG search     Listo para usar
+    Conocimiento  Memoria         Checkpoints
+    Workflows     Observabilidad  Streaming SSE
 ```
 
 ---
 
 ## ¿Qué es synapseForge?
 
-La mayoría de las herramientas de agentes de IA te dan piezas y reglas. synapseForge te da la forja.
+synapseForge es un forge open-source para IA agéntica y sistemas multi-agente. Definís agentes, skills y workflows, y te da el sistema completo, listo para distribuir como Docker o como app de escritorio.
 
-No armás un agente. Forjás un sistema.
+Dejá de construir la misma infraestructura alrededor de cada agente de IA.
 
-synapseForge parte de una idea simple: los agentes deben construirse como sistemas, no armarse desde prompts.
+Crear un agente es un problema. Convertirlo en una aplicación usable y distribuible es otro. Con la mayoría de los frameworks armás el runtime y después construís todo alrededor: interfaz, sesiones, modelos, tools, conocimiento y despliegue. Eso se convierte en un proyecto en sí mismo.
 
-Definí tus agentes, equipalos con skills y tools, conectalos a tus fuentes de datos, y distribuí una aplicación autónoma — desde `pip install` hasta un build distribuible (Docker, app de escritorio o zip portable).
+synapseForge te da una base open-source para aplicaciones completas de agentes, no solo llamadas a LLMs. Un comando de la CLI genera una app full-stack Python + React con tu marca y el entorno de agentes ya corriendo. Trabajás en comportamiento, lógica, tools, conocimiento y workflows — definidos en Markdown o creados con creadores asistidos por LLM — con sesiones, providers, permisos, memoria, RAG y seguimiento incluidos.
 
-### Una fábrica que se extiende a sí misma
+Extendelo con tu código, correlo local, desplegalo con Docker o distribuilo como app de escritorio o paquete portable. Dedicá tu tiempo a la inteligencia, no a la infraestructura.
+
+### Una forja que se extiende a sí misma
 
 Creá agentes, skills, tools y workflows a través de una entrevista asistida por LLM. synapseForge no solo ejecuta agentes — puede crear las capacidades que necesitan.
 
@@ -70,35 +72,36 @@ Creá agentes, skills, tools y workflows a través de una entrevista asistida po
 
 ### Vos construís
 
-- **Agentes** — definí roles, permisos y comportamiento en archivos `.md`
+- **Agentes** — definí roles, permisos y comportamiento en archivos `.md` con frontmatter YAML (`name`, `description`, `permissions`)
 - **Skills** — paquetes de conocimiento estructurado con referencias y frontmatter
-- **Tools** — nativos (filesystem, web, shell, email) o archivos `.py` externos
+- **Tools** — nativas (filesystem, web, shell, email) o archivos `.py` externos
 - **Colecciones RAG** — subí archivos y páginas web, indexados con embeddings vectoriales
-- **Workflows** — DAGs deterministas de nodos agente, tool, RAG y shell definidos en YAML
+- **Workflows** — DAGs deterministas de nodos agente, tool, RAG y shell definidos en YAML, con `schedule` opcional para tareas programadas
 
-### La fábrica
+### La forja
 
-La fábrica transforma esas definiciones en sistemas autónomos.
+La forja transforma esas definiciones en sistemas autónomos.
 
 - **Motor de permisos** — deny-by-default, por agente, con wildcards y grupos
-- **Seguridad** — reglas contra prompt injection, fuga de datos y comandos o SQL peligrosos; van en el prompt del router o, con el modelo de decisión habilitado, las aplica el modelo de decisión como guardrail sobre el mensaje del usuario
+- **Seguridad** — reglas contra prompt injection, fuga de datos y comandos o SQL peligrosos; van en el prompt del router o, con el modelo de decisión habilitado, el modelo de decisión las aplica como guardrail sobre el mensaje del usuario
 - **Agent loop** — razonamiento iterativo → tool calling → ejecución → continuación, con streaming SSE
-- **Workflows** — ejecución determinista de DAGs con un botón play: steps secuenciales, nodos del mismo step en paralelo, ejecución en segundo plano con reintentos, resultados persistidos y notificaciones
-- **Memoria** — indexación persistente de conversaciones y recuperación cross-sesión, más preferencias del usuario (`user_memory`): `search_memory` y `save_user_memory` están siempre disponibles para todos los agentes y no aparecen en los selectores de tools; las preferencias explícitas se inyectan en cada turno y se gestionan desde Config
-- **LLM multi-proveedor** — Ollama (local), providers cloud curados (OpenAI-compatibles + Google)
-- **Integración MCP** — conectá servidores de herramientas externos vía Model Context Protocol (stdio, HTTP o SSE); la activación del servidor es global y los permisos limitan las tools por agente o sesión
+- **Workflows** — ejecución determinista de DAGs iniciada con un botón play: pasos secuenciales, nodos del mismo paso en paralelo, ejecuciones en segundo plano con reintentos, resultados persistidos y notificaciones
+- **Memoria** — indexación persistente de conversaciones y recuperación cross-sesión, más preferencias del usuario (`user_memory`): las preferencias explícitas se inyectan en cada turno y se gestionan en Config
+- **LLM multi-proveedor** — Ollama (local), providers cloud curados (OpenAI-compatibles + Google + Anthropic nativo)
+- **Integración MCP** — conectá servidores de herramientas externos vía Model Context Protocol (stdio, HTTP o SSE); la activación del servidor es global, mientras que los permisos limitan las tools por agente o sesión
 - **Scheduler** — workflows con bloque `schedule` que corren en un horario, notifican vía UI y Telegram
 
 ### Vos distribuís
 
 ```bash
-synapseForge init my-project      # scaffolding con GUI
-synapseForge run .                # desarrollo local
-synapseForge launch -n my-app     # app de escritorio / zip portable
+synapseForge init my-project      # scaffolding con GUI (crea ./my-project)
+cd my-project
+synapseForge run .                # desarrollo local (o correr en el directorio actual)
+synapseForge launch -n my-app     # build del zip portable con app de escritorio (.exe + Python embebido)
 docker compose up --build -d      # o desplegá con Docker
 ```
 
-El resultado es una distribución de aplicación autónoma. Elegí la modalidad que te convenga: un contenedor **Docker** (autocontenido o solo backend), una **app de escritorio** (Python embebido + launcher nativo) o un **zip portable** listo para entregar a quien quieras.
+El resultado es una distribución de aplicación autónoma. Elegí la modalidad que te convenga: un contenedor **Docker** (autocontenido o solo backend), o una **app de escritorio entregada como zip portable** (Python embebido + launcher nativo, lista para entregar a cualquiera).
 
 ---
 
@@ -123,10 +126,12 @@ En el primer inicio, configurá una API key de cualquier proveedor cloud curado 
 
 ## CLI
 
+`[dir]` / `[path]` siempre es opcional (default: directorio actual). Corré dentro del proyecto o pasá la ruta.
+
 | Comando | Qué hace |
 |---------|----------|
-| `synapseForge init [dir]` | Crear un proyecto con GUI interactiva |
-| `synapseForge launch -p <path> -n <name>` | Construir una app de escritorio / zip de distribución portable |
+| `synapseForge init [dir]` | Crear un proyecto con GUI interactiva (default: directorio actual) |
+| `synapseForge launch -p <path> -n <name>` | Construir zip portable con app de escritorio |
 | `synapseForge colors [dir]` | Editar colores del proyecto en vivo |
 | `synapseForge run [dir]` | Iniciar servidores de desarrollo |
 | `synapseForge update [dir]` | Actualizar el proyecto al último template (preserva datos) |
@@ -141,29 +146,25 @@ En el primer inicio, configurá una API key de cualquier proveedor cloud curado 
 
 ### Backend
 
-Aplicación FastAPI con routers REST/SSE. El framework de agentes vive en `backend/agent/`: AgentLoop con tool calling nativo, registro de tools (nativos + externos + MCP), sesiones SQLite, permisos por agente, skills, RAG (ChromaDB) y memoria de largo plazo.
+Aplicación FastAPI con routers REST/SSE. El framework de agentes vive en `backend/agent/`: AgentLoop con tool calling nativo, registro de tools (nativas + externas + MCP), sesiones SQLite, permisos por agente, skills, RAG (ChromaDB) y memoria de largo plazo.
 
-**Tools nativos**: `read`, `write`, `edit`, `glob`, `grep`, `list_dir`, `webfetch`, `websearch`, `shell`, `task` (delegación a sub-agentes), `skill`, `reference`, `rag`, `search_memory`, `save_user_memory`, `check_email`, `send_email`, `query_model_capabilities`.
+**Tools nativas**: filesystem, web, shell, delegación de tareas, skills, RAG y memoria, email y utilidades de modelos (la lista completa evoluciona — ver docs).
 
 ### Workflows
 
-Flujos deterministas definidos como archivos YAML planos (`~/.config/synapseForge/workflows/<nombre>.yaml`, un archivo por workflow). Cada workflow es una lista de nodos con `id`, `type` (`agent`, `tool`, `rag` o `run`), `step` (entero desde 1) y exactamente un nodo con `final: true`. Los nodos del mismo step corren en paralelo con barrera; los distintos steps corren en secuencia. Los nodos agente corren en memoria, sin sesión, con el prompt, los permisos y los parámetros propios de ese agente (sin `task`); los nodos `run` ejecutan comandos shell estilo GitHub Actions.
-
-Un workflow se ejecuta con el botón **play** de su tarjeta en el panel de info del agente. Corre en segundo plano, en paralelo con el chat, y nunca abre una sesión ni escribe en `messages`; mientras corre la tarjeta muestra "Ejecutando…" y se puede cancelar. Antes de ejecutar, el backend verifica que cada agente, tool y colección referenciada exista — si falta algo, avisa qué en vez de ejecutar. Los workflows corren con permisos de mínimo privilegio derivados de sus propios nodos. Cada nodo se confirma con su resultado completo: si un nodo falla o la aplicación se detiene, la ejecución se reintenta (3 intentos en total, con espera exponencial) desde el primer nodo sin resultado confirmado. Cuando todos los nodos terminan, un juez (el modelo de decisión, o el modelo de chat si no está habilitado) revisa el resultado; un fallo definitivo se explica en lenguaje simple. El resultado llega como notificación persistida en la campanita del header, con el contador de no leídas; la ejecución, cada nodo (con los tokens, el costo y el tiempo de sus llamadas al LLM y las tools que llamó un nodo agente), los commits de sus nodos y las llamadas del juez se guardan en tablas propias (`workflow_runs` y `workflow_run_steps`). Solo "Revisar con el agente" abre una sesión, una nueva con el resultado. Un creador dedicado (entrevista + validación + aprobación del usuario) genera el YAML; el prompt de cada nodo `agent` vive en un toml en `workflows/prompts/`.
+DAGs deterministas definidos como archivos YAML planos (`~/.config/synapseForge/workflows/<nombre>.yaml`). Pasos secuenciales, nodos del mismo paso en paralelo, ejecuciones en segundo plano con reintentos, resultados persistidos y notificaciones. Ver docs para el modelo de ejecución completo.
 
 ### Checkpoints y modelo de decisión
 
-Cada tool call que el agente despacha se registra en SQLite antes de ejecutarse y se confirma cuando su resultado se guarda. Si un flujo se corta (cancelación, caída), el turno siguiente arranca con el trabajo sin confirmar inyectado como contexto, y el agente retoma en vez de repetir lo ya hecho. El registro se borra solo cuando el paso cierra con una respuesta final validada.
-
-Un **modelo de decisión** opcional (System One) se puede habilitar en **Config**, independiente del modelo de chat. Devuelve respuestas tipadas con nivel de confianza en vez de texto, y hace tres controles: si el mensaje del usuario intenta violar las reglas de seguridad (guardrail: se bloquea antes de que corra el modelo de chat), si una respuesta final realmente cierra el paso, y si un mensaje nuevo del usuario continúa el trabajo pendiente o pide otra cosa (en cuyo caso el trabajo pendiente se descarta). Los modelos salen del catálogo de decisión de models.dev, sincronizado como máximo una vez cada 24 horas, y hay que tener guardada la API key del proveedor. Con el modelo de decisión deshabilitado, no hay guardrail (las reglas de seguridad van en el prompt del router), el agente acepta su propia respuesta final y conserva siempre el trabajo pendiente, sin llamadas extra.
+Cada tool call se registra en SQLite antes de ejecutarse y se confirma al hacer commit, así un flujo cortado retoma en vez de repetir trabajo. Un modelo de decisión opcional agrega controles de guardrail, respuesta final y trabajo pendiente. Ver docs para detalles.
 
 ### Frontend
 
-SPA React/Vite/TypeScript con Tailwind v4 y shadcn/ui. Multi-página: chat, creación de skills, tools, agentes y workflows, gestión de RAG, documentación. Streaming SSE, visualización de tool calls, indicador de contexto, tareas programadas, uso y facturación, dashboard de métricas (sesiones, mensajes, herramientas, modelos, gastos, errores, workflows, creadores y calidad, con filtros de tiempo y exportación CSV/JSON), toggle de Telegram. Borrar una conversación también borra su memoria vectorial de largo plazo (`agent_conversations`).
+SPA React/Vite/TypeScript con Tailwind v4 y shadcn/ui. Chat, páginas de creación (skill, tool, agente, workflow), gestión de RAG, docs. Streaming SSE, visualización de tools, indicador de contexto, tareas programadas, uso/facturación, dashboards de métricas y trazas, toggle de Telegram. Ver docs para la guía de usuario.
 
 ### Chat por sesión y agentes
 
-Cada sesión guarda y restaura su propio destino (Router o un agente), proveedor, modelo, parámetros avanzados y recursos. En el chat, `TAB` permite cambiar el destino; al elegir un agente directo, **Recursos** selecciona inicialmente las tools, skills, colecciones RAG y subagentes autorizados por su YAML. Una selección manual reemplaza esos permisos para ese chat; si se deja vacía, el agente directo vuelve a usar su YAML. Si Router queda sin selección de recursos, usa su base de lectura y delegación; una selección limita esos recursos solo en esa sesión. Cuando el Router delega con `task`, el subagente conserva los permisos de su propio YAML. Los servidores MCP se activan globalmente, mientras que Recursos los agrupa según los permisos del destino activo. El campo opcional `color` va debajo de `description` en el frontmatter y acepta un hexadecimal entre comillas, por ejemplo `color: "#2F80ED"`; el creador también ofrece un selector de color.
+Cada sesión guarda su propio destino (Router o un agente), proveedor, modelo, parámetros y recursos. Los agentes directos usan sus permisos del YAML salvo que la sesión los sobreescriba. Ver docs para la guía de sesiones y Recursos.
 
 ### Proveedores
 
@@ -171,25 +172,26 @@ Cada sesión guarda y restaura su propio destino (Router o un agente), proveedor
 |-----------|------|-------|
 | Ollama | Local | Opcional, requiere instalación local; figura solo mientras está corriendo |
 | Google | Cloud | Modelos Gemini + embeddings de RAG; free tier |
+| Anthropic | Cloud | API nativa; free tier |
 | OpenAI-compatibles | Cloud | Groq, OpenRouter, OpenAI, DeepSeek, xAI, Together AI, Fireworks AI, Cerebras, Mistral AI, Perplexity, Meta, Moonshot AI, Zhipu AI, Alibaba; free tiers |
 
-Los providers cloud están curados en la app: cada API key se valida en vivo contra su propia API y se guarda encriptada (Fernet) en SQLite, y un proveedor figura solo mientras su key está guardada. No se necesitan variables de entorno. Los modelos vienen del catálogo models.dev cacheado en SQLite — elegí proveedor + modelo explícitamente y presioná **Apply**. El catálogo cubre tipos texto, imagen, audio, video, transcripción, embeddings, decisión y rerank, más un suplemento de OpenRouter con los modelos no-texto que models.dev no publica; se re-sincroniza solo cada 24 horas (y cuando se vacía o cambia la lógica de sincronización). Un buscador filtra modelos de todos los proveedores con key guardada, por texto (proveedor, id, nombre, descripción) y por tipo, y al elegir un resultado se aplica ese proveedor y ese modelo.
+Los providers cloud están curados en la app: cada API key se valida en vivo y se guarda encriptada en SQLite. No se necesitan variables de entorno. Los modelos vienen del catálogo models.dev cacheado en SQLite.
 
-### Salida del modelo y voz
+### Salida multimedia
 
-Los modelos de texto ofrecen salida **Texto** (default) o **JSON**; los de imagen, audio y video generan su modalidad directamente, sin selector de salida. Los modelos con salida de audio exponen un panel de **Voz**: selector de voz con sus características, más velocidad, instrucciones de estilo y formato donde el proveedor lo soporta (algunos tienen voz fija o formato único, en local no hay TTS). Los modelos solo-audio responden en un turno directo (sin historial, tools ni system prompt). La generación de video requiere un proveedor que la exponga. Las imágenes, el audio y el video generados se muestran inline en el chat (un solo reproductor a la vez — al darle play a uno se pausan los demás) con botones de feedback pero sin botón de copiar, y también llegan a Telegram como foto/audio/video. Las generaciones se registran en gasto como cantidad de solicitudes, sin costo de tokens (precio por unidad todavía no tarifado).
+Los modelos de texto ofrecen salida **Texto** o **JSON**; los modelos de imagen, audio y video generan su modalidad inline en el chat y Telegram. Ver docs para opciones de voz y formatos.
 
 ### Cuentas de mail
 
-Múltiples cuentas IMAP/SMTP guardadas cifradas en SQLite y gestionadas desde Config (mail + password + alias opcional). Los servidores y puertos se detectan solos por dominio (ISPDB de Thunderbird → autoconfig del proveedor → MX → sondeo de puertos) y se cachean por dominio, sin ingresar ningún dato técnico. Las tools `check_email` y `send_email` aceptan `account` (mail o alias) para elegir qué buzón usar en los flujos.
+Múltiples cuentas IMAP/SMTP encriptadas en SQLite. Autodetección por dominio (ISPDB de Thunderbird → autoconfig → MX → sondeo de puertos) cacheada por dominio. Tools `check_email` / `send_email` con selector `account`.
 
 ### Base de conocimiento (RAG)
 
-ChromaDB con embeddings de Gemini (`gemini-embedding-2`) vía el proveedor Google. Subí archivos, páginas web y multimedia — el contenido de texto se extrae, se divide en chunks y se indexa para recuperación semántica; el audio, el video y las imágenes se vectorizan con embeddings multimodales más una transcripción (audio/video) o descripción (imágenes/video) automática que se guarda como documento. El chunking (tamaño de chunk y overlap, en caracteres) se configura por subida desde la interfaz (por defecto: chunk 500, overlap 60) y aplica solo al contenido de texto — cada imagen produce exactamente un chunk y los videos se dividen en segmentos de 30 segundos. Las colecciones se pueden renombrar y su descripción se puede editar desde la interfaz. Requiere una API key de Google: sin ella, la base de conocimiento queda deshabilitada y el resto de la app funciona normalmente. Memoria de largo plazo: cada turno de conversación se indexa automáticamente y se puede buscar cross-sesión vía `search_memory`. Preferencias del usuario: las preferencias explícitas (idioma, tono, formato, zona horaria, empresa, rol) se guardan en la colección interna `user_memory` vía la tool `save_user_memory` o desde Config, se inyectan en cada turno del router y se gestionan (ver/agregar/editar/eliminar) desde Config — cada guardado iniciado por el agente pide confirmación en un modal — nunca aparecen como colecciones RAG.
+ChromaDB con embeddings de Gemini (`gemini-embedding-2`, 3072 dims) vía el proveedor Google. Chunking de texto por defecto: 500 caracteres con 60 de overlap; imágenes = 1 chunk, videos = segmentos de 30s. Requiere una key de Google.
 
 ### Telegram
 
-Control remoto del agente. Mandá mensajes, cambiá modelos, creá skills/tools, administrá tareas programadas — todo vía Telegram. El bot conecta al mismo flujo de chat que usa el frontend. Las imágenes generadas llegan como foto, el audio y el video como adjuntos; `/archivo` pide un archivo generado por nombre (sin rutas del servidor).
+Control remoto del agente. Mandá mensajes, cambiá modelos, creá skills/tools, administrá tareas programadas — todo vía Telegram. El bot conecta al mismo flujo de chat que usa el frontend. Las imágenes generadas llegan como fotos, el audio y el video como adjuntos; `/archivo` pide un archivo generado por nombre (sin rutas del servidor).
 
 ### Tareas programadas
 
@@ -224,6 +226,7 @@ synapseForge/
 ├─ .commands/                 # Comandos de desarrollo (sync, push, template, test)
 ├─ on_boarding/               # Guías para contribuir y flujo de Git
 ├─ tests/                     # Suites E2E declarativas (YAML) y tests unitarios
+├─ evals/                     # Evals de creadores (agentes, skills, tools, workflows)
 └─ pyproject.toml             # Config del paquete
 ```
 
@@ -249,6 +252,8 @@ synapseForge/
 ## Testing
 
 Suite E2E declarativa en `tests/e2e/`. Escenarios YAML que manejan el backend real — chat vía SSE, llamadas API directas — validando contratos y estructura.
+
+Evals de creadores en `evals/` (agentes, skills, tools, workflows) con datasets fijos y runner con navegador real — ver `evals/README.md`.
 
 ```bash
 python -m tests.e2e.runner                # todos los escenarios
@@ -302,6 +307,7 @@ docker compose up --build -d
 [![PyPI](https://github.com/synapse-ai-hub/sources/raw/main/badges/pypi.svg)](https://pypi.org/)
 [![Groq](https://github.com/synapse-ai-hub/sources/raw/main/badges/groq.svg)](https://groq.com/)
 [![Google Gemini](https://github.com/synapse-ai-hub/sources/raw/main/badges/gemini.svg)](https://ai.google.dev/)
+[![Anthropic](https://github.com/synapse-ai-hub/sources/raw/main/badges/anthropic.svg)](https://www.anthropic.com/)
 [![OpenRouter](https://github.com/synapse-ai-hub/sources/raw/main/badges/openrouter.svg)](https://openrouter.ai/)
 [![Ollama](https://img.shields.io/badge/Ollama-Local-555?labelColor=d0d4dc&logo=ollama&logoColor=111)](https://ollama.com/)
 

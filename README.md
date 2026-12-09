@@ -42,23 +42,25 @@
     FORGE             EQUIP             RUN              SHIP
     ─────             ─────             ───              ────
     Agents            Permissions       AgentLoop        Docker
-    Skills            Providers         Tool calling     Desktop app
-    Tools             Models            RAG search       Portable zip
-    Knowledge                           Memory           Ready to ship
-                                        Streaming SSE
+    Skills            Providers         Tool calling     Desktop (.zip)
+    Tools             Models            RAG search       Ready to ship
+    Knowledge         Memory            Checkpoints
+    Workflows         Observability     Streaming SSE
 ```
 
 ---
 
 ## What is synapseForge?
 
-Most AI agent tools give you pieces and rules. synapseForge gives you the forge.
+synapseForge is an open-source forge for agentic AI and multi-agent systems. You define agents, skills and workflows, and it gives you the complete system, ready to ship as Docker or a desktop app.
 
-You don't assemble an agent. You forge a system.
+Stop building the same infrastructure around every AI agent.
 
-synapseForge is designed around a simple idea: agents should be built as systems, not assembled from prompts.
+Building an agent is one problem. Turning it into a usable and distributable application is another. With most frameworks you assemble the runtime and then build everything around it: interface, sessions, models, tools, knowledge and deployment. That becomes a project of its own.
 
-Define your agents, equip them with skills and tools, connect them to your data sources, and ship a self-contained application — from `pip install` to a distributable build (Docker, desktop app or portable zip).
+synapseForge gives you an open-source foundation for complete agent applications, not just LLM calls. One CLI command scaffolds a branded full-stack Python + React app with the agent environment already running. You work on behavior, logic, tools, knowledge and workflows — defined in Markdown or built through LLM-assisted creators — with sessions, providers, permissions, memory, RAG and tracking included.
+
+Extend it with your code, run locally, deploy with Docker or distribute as desktop or portable package. Spend time on intelligence, not infrastructure.
 
 ### A forge that can extend itself
 
@@ -70,11 +72,11 @@ Create agents, skills, tools and workflows through an LLM-assisted interview. sy
 
 ### You build
 
-- **Agents** — define roles, permissions and behavior in `.md` files
+- **Agents** — define roles, permissions and behavior in `.md` files with YAML frontmatter (`name`, `description`, `permissions`)
 - **Skills** — structured knowledge packages with references and frontmatter
 - **Tools** — native (filesystem, web, shell, email) or external `.py` files
 - **RAG collections** — upload files and web pages, indexed with vector embeddings
-- **Workflows** — deterministic DAGs of agent, tool, RAG and shell nodes defined in YAML
+- **Workflows** — deterministic DAGs of agent, tool, RAG and shell nodes defined in YAML, with optional `schedule` for scheduled tasks
 
 ### The Forge
 
@@ -84,21 +86,22 @@ The Forge turns those definitions into autonomous systems.
 - **Security** — rules against prompt injection, data leaks and dangerous commands or SQL; they go in the router prompt or, with the decision model enabled, the decision model enforces them as a guardrail on the user message
 - **Agent loop** — iterative reasoning → tool calling → execution → continuation, with streaming SSE
 - **Workflows** — deterministic DAG execution started with a play button: sequential steps, same-step nodes in parallel, background runs with retries, persisted results and notifications
-- **Memory** — persistent conversation indexing and cross-session retrieval, plus user preferences (`user_memory`): `search_memory` and `save_user_memory` are always available to every agent and hidden from tool selectors; explicit preferences are injected into every turn and managed in Config
-- **Multi-provider LLM** — Ollama (local), curated cloud providers (OpenAI-compatible + Google)
+- **Memory** — persistent conversation indexing and cross-session retrieval, plus user preferences (`user_memory`): explicit preferences are injected into every turn and managed in Config
+- **Multi-provider LLM** — Ollama (local), curated cloud providers (OpenAI-compatible + Google + Anthropic native)
 - **MCP integration** — connect external tool servers via the Model Context Protocol (stdio, HTTP or SSE); server activation is global, while permissions limit tools per agent or session
 - **Scheduler** — workflows with a `schedule` block run on a schedule, notify via UI and Telegram
 
 ### You ship
 
 ```bash
-synapseForge init my-project      # scaffold with GUI
-synapseForge run .                # develop locally
-synapseForge launch -n my-app     # build a desktop app / portable zip
+synapseForge init my-project      # scaffold with GUI (creates ./my-project)
+cd my-project
+synapseForge run .                # develop locally (or run in current dir)
+synapseForge launch -n my-app     # build portable zip with desktop app (.exe + embedded Python)
 docker compose up --build -d      # or deploy with Docker
 ```
 
-The result is a self-contained application distribution. Choose the modality that fits: a **Docker** container (autocontained or backend-only), a **desktop app** (embedded Python + native launcher), or a **portable zip** ready to hand to anyone.
+The result is a self-contained application distribution. Choose the modality that fits: a **Docker** container (autocontained or backend-only), or a **desktop app delivered as portable zip** (embedded Python + native launcher, ready to hand to anyone).
 
 ---
 
@@ -123,10 +126,12 @@ On first launch, configure an API key from any curated cloud provider (all offer
 
 ## CLI
 
+`[dir]` / `[path]` is always optional (default: current directory). Run inside the project or pass the path.
+
 | Command | What it does |
 |---------|-------------|
-| `synapseForge init [dir]` | Create a project with interactive GUI |
-| `synapseForge launch -p <path> -n <name>` | Build a desktop app / portable distribution zip |
+| `synapseForge init [dir]` | Create a project with interactive GUI (default: current dir) |
+| `synapseForge launch -p <path> -n <name>` | Build portable zip with desktop app |
 | `synapseForge colors [dir]` | Edit project colors live |
 | `synapseForge run [dir]` | Start development servers |
 | `synapseForge update [dir]` | Update project to latest template (preserves data) |
@@ -143,27 +148,23 @@ On first launch, configure an API key from any curated cloud provider (all offer
 
 FastAPI application with REST/SSE routers. The agent framework lives in `backend/agent/`: AgentLoop with native tool calling, tools registry (native + external + MCP), SQLite sessions, per-agent permissions, skills, RAG (ChromaDB) and long-term memory.
 
-**Native tools**: `read`, `write`, `edit`, `glob`, `grep`, `list_dir`, `webfetch`, `websearch`, `shell`, `task` (sub-agent delegation), `skill`, `reference`, `rag`, `search_memory`, `save_user_memory`, `check_email`, `send_email`, `query_model_capabilities`.
+**Native tools**: filesystem, web, shell, task delegation, skills, RAG and memory, email and model utilities (full list evolves — see docs).
 
 ### Workflows
 
-Deterministic flows defined as flat YAML files (`~/.config/synapseForge/workflows/<name>.yaml`, one file per workflow). Each workflow is a list of nodes with `id`, `type` (`agent`, `tool`, `rag` or `run`), `step` (integer from 1) and exactly one node with `final: true`. Nodes in the same step run in parallel with a barrier; different steps run sequentially. Agent nodes run in memory, without a session, with that agent's own prompt, permissions and parameters; `run` nodes execute shell commands GitHub-Actions style.
-
-A workflow runs from the **play** button of its card in the agent info panel. It runs in the background, in parallel with the chat, and never opens a session nor writes in `messages`; while it runs the card shows "Ejecutando…" and can be cancelled. Before running, the backend verifies that every referenced agent, tool and collection exists — if something is missing, it says what instead of executing. Workflows run under least-privilege permissions derived from their own nodes. Every node is committed with its full result: if a node fails or the app stops, the run is retried (3 attempts in total, exponential backoff) from the first node without a confirmed result. When every node completes, a judge (the decision model, or the chat model if it is not enabled) checks the result; a definitive failure is explained in plain language. The result arrives as a persisted notification in the header bell, with the unread count; the run, every node (with the tokens, cost and time of its LLM calls and the tools an agent node called), the node commits and the calls of the judge are stored in their own tables (`workflow_runs` and `workflow_run_steps`). Only "Revisar con el agente" opens a session, a new one with the result. A dedicated creator (interview + validation + user approval) generates the YAML; the prompt of each `agent` node lives in a toml file in `workflows/prompts/`.
+Deterministic DAGs defined as flat YAML files (`~/.config/synapseForge/workflows/<name>.yaml`). Sequential steps, same-step nodes in parallel, background runs with retries, persisted results and notifications. See docs for full execution model.
 
 ### Checkpoints and decision model
 
-Every tool call the agent dispatches is recorded in SQLite before it runs and confirmed when its result commits. If a flow is cut (cancellation, crash), the next turn starts with the unconfirmed work injected as context, so the agent resumes instead of repeating what was already done. The record is deleted only when the step closes with a validated final answer.
-
-An optional **decision model** (System One) can be enabled in **Config**, independent of the chat model. It returns typed answers with a confidence level instead of text, and makes three checks: whether the user message tries to violate the security rules (guardrail: it is blocked before the chat model runs), whether a final answer really closes the step, and whether a new user message continues the pending work or asks for something else (in which case the pending work is discarded). Models come from the models.dev decision catalog, synced at most once every 24 hours, and the provider's API key must be saved. With the decision model disabled, there is no guardrail check (the security rules go in the router prompt), the agent accepts its own final answer and always keeps the pending work, with no extra calls.
+Every tool call is recorded in SQLite before it runs and confirmed on commit, so a cut flow resumes instead of repeating work. An optional decision model adds guardrail, final-answer and pending-work checks. See docs for details.
 
 ### Frontend
 
-React/Vite/TypeScript SPA with Tailwind v4 and shadcn/ui. Multi-page: chat, skill, tool, agent and workflow creation, RAG management, docs. SSE streaming, tool call visualization, context window gauge, scheduled tasks, usage and billing, metrics dashboard (sessions, messages, tools, models, costs, errors, workflows, creators and feedback, with time filters and CSV/JSON export), Telegram toggle. Deleting a conversation also deletes its long-term vector memory (`agent_conversations`).
+React/Vite/TypeScript SPA with Tailwind v4 and shadcn/ui. Chat, creation pages (skill, tool, agent, workflow), RAG management, docs. SSE streaming, tool visualization, context gauge, scheduled tasks, usage/billing, metrics and trace dashboards, Telegram toggle. See docs for user guide.
 
 ### Per-session chat and agents
 
-Each session stores and restores its own target (Router or an agent), provider, model, advanced parameters and resources. Press `TAB` in chat to change the target. Choosing a direct agent initially selects the tools, skills, RAG collections and sub-agents allowed by its YAML in **Resources**. A manual selection replaces those permissions for that chat; leaving it empty makes the direct agent use its YAML again. With no resource selection, Router uses its base read-and-delegate permissions; a selection limits those resources for that session only. When Router delegates with `task`, the sub-agent continues to follow its own YAML permissions. MCP servers are enabled globally, while Resources groups them according to the active target's permissions. The optional `color` frontmatter field goes below `description` and accepts a quoted hexadecimal value, for example `color: "#2F80ED"`; the agent creator also has a color picker.
+Each session stores its own target (Router or an agent), provider, model, parameters and resources. Direct agents use their YAML permissions unless the session overrides them. See docs for session and Resources guide.
 
 ### Providers
 
@@ -171,21 +172,22 @@ Each session stores and restores its own target (Router or an agent), provider, 
 |----------|------|-------|
 | Ollama | Local | Optional, requires local install; listed only while running |
 | Google | Cloud | Gemini models + RAG embeddings; free tier |
+| Anthropic | Cloud | Native API; free tier |
 | OpenAI-compatible | Cloud | Groq, OpenRouter, OpenAI, DeepSeek, xAI, Together AI, Fireworks AI, Cerebras, Mistral AI, Perplexity, Meta, Moonshot AI, Zhipu AI, Alibaba; free tiers |
 
-Cloud providers are curated in-app: each API key is validated live against its own API and stored encrypted (Fernet) in SQLite, and a provider is listed only while its key is saved. No environment variables needed. Models come from the models.dev catalog cached in SQLite — select provider + model explicitly and press **Apply**. The catalog covers text, image, audio, video, transcription, embedding, decision and rerank types, plus an OpenRouter supplement with the non-text models models.dev does not publish; it re-syncs on its own every 24 hours (and when emptied or when the sync logic changes). A model filter searches across all providers with a saved key, by text (provider, id, name, description) and by type, and picking a result applies that provider and model.
+Cloud providers are curated in-app: each API key is validated live and stored encrypted in SQLite. No environment variables needed. Models come from the models.dev catalog cached in SQLite.
 
-### Model output and voice
+### Multimedia output
 
-Text models offer **Text** (default) or **JSON** output; image, audio and video models generate their modality directly with no output selector. Models with audio output expose a **Voice** panel: voice selector with characteristics, plus speed, style instructions and output format wherever the provider supports them (some providers have a fixed voice or a single format, LOCAL has no TTS). Audio-only models answer in a single direct turn (no history, tools or system prompt). Video generation requires a provider that exposes it. Generated images, audio and video render inline in the chat (one player at a time — playing one pauses the rest) with feedback buttons but no copy button, and also reach Telegram as photo/audio/video attachments. Generations are recorded in spend as request counts with zero token cost (unit pricing not yet tarifed).
+Text models offer **Text** or **JSON** output; image, audio and video models generate their modality inline in chat and Telegram. See docs for voice options and formats.
 
 ### Email accounts
 
-Multiple IMAP/SMTP accounts stored encrypted in SQLite and managed from Config (email + password + optional alias). Servers and ports are auto-detected per domain (Thunderbird ISPDB → provider autoconfig → MX → port probing) and cached per domain, so no technical data is ever entered. Tools `check_email` and `send_email` accept `account` (email or alias) to select which mailbox to use for flows.
+Multiple IMAP/SMTP accounts encrypted in SQLite. Auto-detection per domain (Thunderbird ISPDB → autoconfig → MX → port probing) cached per domain. Tools `check_email` / `send_email` with `account` selector.
 
 ### Knowledge base (RAG)
 
-ChromaDB with Gemini embeddings (`gemini-embedding-2`) via the Google provider. Upload files, web pages and media — text content is extracted, chunked and indexed for semantic retrieval; audio, video and images are vectorized with multimodal embeddings plus an automatic transcription (audio/video) or description (images/video) stored as document. Chunking (chunk size and overlap, in characters) is configurable per upload from the UI (defaults: chunk 500, overlap 60) and applies to text content only — each image produces exactly one chunk and videos are split into 30-second segments. Collections can be renamed and their description edited from the UI. Requires a Google API key: without it, the knowledge base stays disabled and everything else runs normally. Long-term memory: every conversation turn is automatically indexed and searchable across sessions via `search_memory`. User preferences: explicit preferences (language, tone, format, timezone, company, role) are stored in the internal `user_memory` collection via the `save_user_memory` tool or from Config, injected into every router turn, and managed (view/add/edit/delete) from Config — every agent-initiated save asks for confirmation in a modal, and they never appear as RAG collections.
+ChromaDB with Gemini embeddings (`gemini-embedding-2`, 3072 dims) via the Google provider. Text chunking defaults: 500 chars with 60 overlap; images = 1 chunk, videos = 30s segments. Requires a Google key.
 
 ### Telegram
 
@@ -224,6 +226,7 @@ synapseForge/
 ├─ .commands/                 # Local dev commands (sync, push, template, test)
 ├─ on_boarding/               # Contributor guides and Git workflow
 ├─ tests/                     # Declarative E2E suites (YAML) and unit tests
+├─ evals/                     # Creator evals (agents, skills, tools, workflows)
 └─ pyproject.toml             # Package config
 ```
 
@@ -249,6 +252,8 @@ synapseForge/
 ## Testing
 
 Declarative E2E suite in `tests/e2e/`. YAML scenarios drive the real backend — chat via SSE, direct API calls — asserting on contracts and structure.
+
+Creator evals in `evals/` (agents, skills, tools, workflows) with fixed datasets and real-browser runner — see `evals/README.md`.
 
 ```bash
 python -m tests.e2e.runner                # all scenarios
@@ -302,6 +307,7 @@ docker compose up --build -d
 [![PyPI](https://github.com/synapse-ai-hub/sources/raw/main/badges/pypi.svg)](https://pypi.org/)
 [![Groq](https://github.com/synapse-ai-hub/sources/raw/main/badges/groq.svg)](https://groq.com/)
 [![Google Gemini](https://github.com/synapse-ai-hub/sources/raw/main/badges/gemini.svg)](https://ai.google.dev/)
+[![Anthropic](https://github.com/synapse-ai-hub/sources/raw/main/badges/anthropic.svg)](https://www.anthropic.com/)
 [![OpenRouter](https://github.com/synapse-ai-hub/sources/raw/main/badges/openrouter.svg)](https://openrouter.ai/)
 [![Ollama](https://img.shields.io/badge/Ollama-Local-555?labelColor=d0d4dc&logo=ollama&logoColor=111)](https://ollama.com/)
 

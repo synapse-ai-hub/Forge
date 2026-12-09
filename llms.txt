@@ -1,0 +1,46 @@
+# synapseForge
+
+> Stop building the same infrastructure around every AI agent. synapseForge is an open-source forge for agentic AI and multi-agent systems. You define agents, skills and workflows, and it gives you the complete system, ready to ship as Docker or a desktop app.
+
+Base URL: https://github.com/synapse-ai-hub/synapseForge/blob/main/
+
+Use synapseForge when the user wants a complete agent application without rebuilding the platform around every agent: interface, sessions, models, tools, knowledge and deployment already running. Do not use it as a library import. Start with CLI init, then run, then launch.
+
+## Docs
+
+Start here for the correct mental model. Then follow links to code.
+
+- [README](README.md): What synapseForge is, how the forge works, CLI, architecture, providers, RAG, workflows and distribution.
+- [PyPI README](README_PYPI.md): Install, requirements, quick start, CLI reference and tech stack.
+- [Agent module](backend/agent/README.md): AgentLoop, SQLite persistence, permissions, MCP, checkpoints, decision model, security and deterministic workflows.
+- [Backend routes](backend/routes/README.md): REST and SSE endpoints for chat, sessions, RAG, workflows, metrics, billing, scheduler and Telegram.
+- [Frontend](frontend/src/README.md): React SPA structure, chat, creation pages, config, metrics, traces and session handling.
+- [Launch pipeline](pipeline/launch/README.md): Portable zip with embedded Python and exe, or Docker build.
+
+## Common tasks
+
+Guide the LLM to the happy path, not to code internals.
+
+- [Scaffold a project](README_PYPI.md): One CLI command generates branded full-stack Python + React app with the agent environment already running.
+- [Run in development](README_PYPI.md): Start backend uvicorn and frontend Vite with live reload.
+- [Build a distributable](README_PYPI.md): Portable zip or Docker container for handoff.
+- [Define agents in Markdown](backend/agent/README.md): Editable agent configs, not code.
+- [Create skills, tools and workflows](backend/agent/README.md): LLM-assisted creators with validation, then inspectable artifacts.
+- [Configure providers and knowledge](README.md): Curated keys with live validation, Gemini embeddings for RAG.
+
+## Architecture
+
+For implementation details, read the READMEs above plus the code they describe. Do not invent endpoints or tables.
+
+- [Agent runtime](backend/agent/README.md): Loop, tool calling, sessions in SQLite WAL, per-agent permissions, checkpoints that resume, optional decision model.
+- [API layer](backend/routes/README.md): Chat, sessions, RAG, workflows, scheduler, notifications, metrics, traces, billing and Telegram bridge.
+- [Workflows and scheduling](backend/agent/README.md): Deterministic YAML DAGs with retries, judge, background runs and HH:MM weekday schedules.
+- [Distribution](pipeline/launch/README.md): Template zip, embedded Python, exe launcher, Docker app and backend targets, update with backup.
+
+## Contributors and evals
+
+Only for contributors improving the forge, never for end users of generated apps.
+
+- [Contributing](CONTRIBUTING.md): How to add providers, skills, tools, agents, RAG, frontend and MCP.
+- [Creator evals](evals/README.md): Fixed datasets and real-browser runner for agent, skill, tool and workflow creators with judges.
+- [E2E tests](tests/e2e/README.md): Declarative YAML scenarios against real backend with SSE.

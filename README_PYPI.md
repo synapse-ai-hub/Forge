@@ -35,7 +35,7 @@ The generated project includes:
 - **Agent Framework**: AgentLoop with native tool calling, tools registry (native + external + MCP), sessions (SQLite WAL), per-agent permissions, skills, sub-agent delegation and deterministic workflows
 - **MCP**: servers over stdio, HTTP or SSE defined in `mcp.json`, with an on/off switch per server in the UI
 - **Decision model (optional)**: validates step closing and pending work, and acts as a security guardrail on the user message
-- **Multi-provider LLM**: Ollama (local) plus curated cloud providers — 14 OpenAI-compatible (Groq, OpenRouter, OpenAI, DeepSeek, xAI, Together AI, Fireworks AI, Cerebras, Mistral AI, Perplexity, Meta, Moonshot AI, Zhipu AI, Alibaba) + Google (Gemini models and embeddings) — cloud API keys validated live against each provider's API and stored encrypted in SQLite
+- **Multi-provider LLM**: Ollama (local) plus curated cloud providers — Google (Gemini models and embeddings), Anthropic (native API) and 18 OpenAI-compatible (Groq, OpenRouter, OpenAI, DeepSeek, xAI, Xiaomi MiMo, Together AI, Fireworks AI, Cerebras, Mistral AI, Perplexity, Meta, Moonshot AI, Zhipu AI, Alibaba) — cloud API keys validated live against each provider's API and stored encrypted in SQLite
 - **RAG knowledge base**: ChromaDB vector collections with Gemini embeddings (`gemini-embedding-2`) via the Google provider; upload files and web pages, cosine-similarity search
 - **LLM-assisted creation**: standalone interfaces to generate skills, tools, agents and workflows through an iterative interview (with real tools enabled), with ephemeral cloud model selection per task
 - **Scheduled tasks**: workflows with a `schedule` block (time + weekdays), created with the workflow creator from the header Agenda or via Telegram (`/agendar`); they run in the workflow engine like any run, with retries, judge and notifications in the UI bell and on Telegram
@@ -147,6 +147,7 @@ GUI editor for `frontend/public/colors.json`. Refresh the browser (F5) to see ch
 [![PyPI](https://github.com/synapse-ai-hub/sources/raw/main/badges/pypi.svg)](https://pypi.org/)
 [![Groq](https://github.com/synapse-ai-hub/sources/raw/main/badges/groq.svg)](https://groq.com/)
 [![Google Gemini](https://github.com/synapse-ai-hub/sources/raw/main/badges/gemini.svg)](https://ai.google.dev/)
+[![Anthropic](https://github.com/synapse-ai-hub/sources/raw/main/badges/anthropic.svg)](https://www.anthropic.com/)
 [![OpenRouter](https://github.com/synapse-ai-hub/sources/raw/main/badges/openrouter.svg)](https://openrouter.ai/)
 [![Ollama](https://img.shields.io/badge/Ollama-Local-555?labelColor=d0d4dc&logo=ollama&logoColor=111)](https://ollama.com/)
 
