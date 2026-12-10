@@ -152,6 +152,20 @@ class TransportMixin:
         """
         await self._send_bytes(chat_id, "sendVideo", "video", filename, data, "video/mp4", caption)
 
+    async def send_document_bytes(self, chat_id: int, filename: str, data: bytes, caption: str = "") -> None:
+        """Send bytes as a Telegram document (DB-backed, no filesystem).
+
+        Args:
+            chat_id: Telegram chat id.
+            filename: File name for the upload.
+            data: File bytes from DB ``attachments.content``.
+            caption: Optional caption.
+
+        Raises:
+            RuntimeError: If Telegram rejects the upload.
+        """
+        await self._send_bytes(chat_id, "sendDocument", "document", filename, data, "application/octet-stream", caption)
+
     async def _download_file(self, file_id: str) -> bytes:
         """Download a file the user sent to the bot.
 
