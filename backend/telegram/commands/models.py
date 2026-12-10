@@ -13,15 +13,16 @@ class ModelCommandsMixin:
     """``/proveedor`` and ``/modelo``."""
 
     async def _cmd_proveedor(self, chat_id: int, provider: str | None = None) -> None:
-        """Answer ``/proveedor``: select the provider.
+        """Answer ``/proveedor``: select the provider via the real endpoint.
 
         Args:
             chat_id: Telegram chat id.
             provider: Provider to select; when None the bot asks for it.
         """
-        from backend.agent.utils import provider_keys
+        from backend.instances import session_manager as _sm
 
-        valid = ["LOCAL"] + [e["provider"] for e in provider_keys.list_supported()]
+        cached = _sm.get_providers() if _sm is not None else []
+        valid = [p["provider"] for p in cached] or ["LOCAL"]
         if not provider:
             self._awaiting[chat_id] = "proveedor"
             await self.send_message(chat_id, f"¿Qué proveedor? ({', '.join(valid)}, o 'cancelar')")
@@ -33,40 +34,34 @@ class ModelCommandsMixin:
         if exact is None:
             await self.send_message(chat_id, f"Proveedor inválido. Usá {', '.join(valid)}.")
             return
-        provider = exact
-        try:
-            from backend.instances import agent
-            agent.provider = provider
-            self.session_manager.set_config("selected_provider", provider)
-        except Exception as exc:
-            logger.warning("No se pudo cambiar el proveedor: %s", exc)
-            await self.send_message(chat_id, f"No se pudo cambiar el proveedor: {exc}")
-            return
-        await self.send_message(chat_id, f"Proveedor cambiado a {provider}.")
+        self._mode_data[chat_id] = {"provider": exact}
+        await self._cmd_modelo(chat_id, None, provider_override=exact)
 
-    async def _cmd_modelo(self, chat_id: int, model: str | None = None) -> None:
-        """Answer ``/modelo``: select the model of the current provider.
+    async def _cmd_modelo(self, chat_id: int, model: str | None = None, provider_override: str | None = None) -> None:
+        """Answer ``/modelo``: select the model via the real endpoint.
 
         Args:
             chat_id: Telegram chat id.
             model: Model to select; when None the bot asks for it.
+            provider_override: Provider from ``/proveedor`` flow, if any.
         """
-        from backend.agent.utils.model_resolver import get_ollama_models
-        from backend.agent.utils import model_catalog
+        from backend.instances import session_manager as _sm
+
         try:
             from backend.instances import agent
-            provider = (agent.provider or "LOCAL").strip()
+            provider = (provider_override or agent.provider or "LOCAL").strip()
         except Exception:
-            provider = "LOCAL"
-        if provider == 'LOCAL':
-            models = get_ollama_models()
-        else:
-            models = model_catalog.get_models(provider)
+            provider = (provider_override or "LOCAL").strip()
+        cached = _sm.get_providers() if _sm is not None else []
+        entry = next((p for p in cached if p["provider"] == provider), None)
+        models = list(entry.get("models", [])) if entry else []
         if not models:
             await self.send_message(chat_id, "No hay modelos disponibles.")
             return
         if not model:
             self._awaiting[chat_id] = "modelo"
+            if provider_override:
+                self._mode_data[chat_id] = {"provider": provider_override}
             lines = ["¿Qué modelo? (respondé con el número o 'cancelar')"]
             for i, m in enumerate(models, 1):
                 lines.append(f"{i}. {m}")
@@ -80,26 +75,73 @@ class ModelCommandsMixin:
         if not selected:
             await self.send_message(chat_id, f"No encontré el modelo '{model}'.")
             return
+        pending = self._mode_data.pop(chat_id, {}) if isinstance(self._mode_data.get(chat_id), dict) else {}
+        effective_provider = (provider_override or pending.get("provider") or provider).strip()
         try:
-            from backend.instances import agent
-            agent._resolved_model = selected
-            self.session_manager.set_config("selected_model", selected)
-            # Persist the model's context window at the same moment (same
-            # helper used by the web UI model selection).
-            from backend.routes.config import _detect_and_persist_context_window
-            provider = (agent.provider or "LOCAL").strip()
-            await asyncio.to_thread(_detect_and_persist_context_window, selected, provider)
+            from backend.routes.config.models import select_model
+
+            resp = await select_model({"model": selected, "provider": effective_provider})
+            body = resp.body.decode("utf-8") if hasattr(resp, "body") else ""
+            import json as _json
+
+            payload = _json.loads(body) if body else {}
+            if resp.status_code != 200 or payload.get("status") != "success":
+                await self.send_message(chat_id, payload.get("message") or "No se pudo cambiar el modelo.")
+                return
         except Exception as exc:
             logger.warning("No se pudo cambiar el modelo: %s", exc)
             await self.send_message(chat_id, f"No se pudo cambiar el modelo: {exc}")
             return
-        # Broadcast the model change so the frontend refreshes (Telegram is
-        # bidirectional: any persistence path must push the update).
+        await self.send_message(chat_id, f"Modelo cambiado a {selected} ({effective_provider}).")
+
+    async def _cmd_parametros(self, chat_id: int) -> None:
+        """Answer ``/parametros`` via the real parameters endpoint.
+
+        Args:
+            chat_id: Telegram chat id.
+        """
         try:
-            await event_bus.emit({
-                "type": "model_changed",
-                "content": {"model": selected, "provider": provider},
-            })
+            import json as _json
+
+            from backend.routes.config.parameters import get_parameters
+
+            resp = await get_parameters()
+            payload = _json.loads(resp.body.decode("utf-8")) if hasattr(resp, "body") else {}
+            data = payload.get("data") or payload
+            await self.send_message(chat_id, f"Parámetros: {_json.dumps(data, ensure_ascii=False)[:1500]}")
         except Exception as exc:
-            logger.warning("No se pudo emitir model_changed: %s", exc)
-        await self.send_message(chat_id, f"Modelo cambiado a {selected}.")
+            await self.send_message(chat_id, f"No se pudieron leer parámetros: {exc}")
+
+    async def _cmd_router(self, chat_id: int) -> None:
+        """Answer ``/router`` via the real router endpoint.
+
+        Args:
+            chat_id: Telegram chat id.
+        """
+        try:
+            import json as _json
+
+            from backend.routes.config.router_config import get_router
+
+            resp = await get_router()
+            payload = _json.loads(resp.body.decode("utf-8")) if hasattr(resp, "body") else {}
+            await self.send_message(chat_id, f"Router: {_json.dumps(payload, ensure_ascii=False)[:1500]}")
+        except Exception as exc:
+            await self.send_message(chat_id, f"No se pudo leer router: {exc}")
+
+    async def _cmd_decision(self, chat_id: int) -> None:
+        """Answer ``/decision`` via the real decision endpoint.
+
+        Args:
+            chat_id: Telegram chat id.
+        """
+        try:
+            import json as _json
+
+            from backend.routes.config.decision import list_decision_models
+
+            resp = await list_decision_models()
+            payload = _json.loads(resp.body.decode("utf-8")) if hasattr(resp, "body") else {}
+            await self.send_message(chat_id, f"Decision: {_json.dumps(payload, ensure_ascii=False)[:1500]}")
+        except Exception as exc:
+            await self.send_message(chat_id, f"No se pudo leer decision: {exc}")
