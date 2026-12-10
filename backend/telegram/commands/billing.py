@@ -196,25 +196,54 @@ class BillingCommandsMixin:
             await self._apply_billing_limit(chat_id, provider, model, limit)
 
     async def _apply_billing_limit(self, chat_id: int, provider: str, model: str | None, limit: float) -> None:
-        """Apply a billing limit for a provider/model.
+        """Apply a billing limit through the real billing route.
 
         Args:
             chat_id: Telegram chat id.
             provider: Provider the limit applies to.
             model: Model the limit applies to, or None for the whole provider.
             limit: Monthly limit in USD.
+
+        Returns:
+            None.
         """
+        if limit < 0:
+            self._awaiting[chat_id] = f"billing_limit_{provider}_{model or 'all'}"
+            await self.send_message(
+                chat_id, "Monto inválido. Pasame un número mayor o igual a 0 (ej.: 10.5), o 'c' para cancelar."
+            )
+            return
         try:
-            from backend.agent.utils.spend_handler import set_spend_limit
-            success = set_spend_limit(provider.strip(), model, limit)
-            if success:
-                msg = f"Límite configurado: {provider}"
-                if model:
-                    msg += f"/{model}"
-                msg += f" = ${limit:.2f}"
-                await self.send_message(chat_id, msg)
-            else:
-                await self.send_message(chat_id, "Error al configurar límite.")
+            from backend.routes.billing import create_billing_config
+
+            resp: dict = await create_billing_config(
+                provider=provider.strip(), model=model, limit_amount=limit
+            )
         except Exception as exc:
             logger.warning("Error setting billing limit: %s", exc)
-            await self.send_message(chat_id, f"Error: {exc}")
+            await self.send_message(chat_id, "Error al guardar.")
+            return
+        if not isinstance(resp, dict) or resp.get("status") != "success":
+            message: str = "Error al guardar."
+            try:
+                if isinstance(resp, dict) and resp.get("message"):
+                    message = str(resp.get("message"))
+            except Exception as exc:
+                logger.warning("Error reading billing route message: %s", exc)
+            await self.send_message(chat_id, message)
+            return
+        try:
+            from backend.event_bus import event_bus
+
+            await event_bus.emit({
+                "type": "telegram_command",
+                "command": "facturacion",
+                "chat_id": chat_id,
+            })
+        except Exception as exc:
+            logger.warning("No se pudo emitir telegram_command: %s", exc)
+        msg: str = f"Límite configurado: {provider}"
+        if model:
+            msg += f"/{model}"
+        msg += f" = ${limit:.2f}"
+        await self.send_message(chat_id, msg)

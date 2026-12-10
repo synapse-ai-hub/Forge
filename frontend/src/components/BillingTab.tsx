@@ -76,6 +76,16 @@ export function BillingTab() {
     fetchSpend();
   }, [fetchSpend]);
 
+  useEffect(() => {
+    const handler = (): void => {
+      void fetchSpend();
+    };
+    window.addEventListener("billing-updated", handler);
+    return (): void => {
+      window.removeEventListener("billing-updated", handler);
+    };
+  }, [fetchSpend]);
+
   const handleApply = async () => {
     if (!configProvider || limitAmount === "") return;
     setSaving(true);

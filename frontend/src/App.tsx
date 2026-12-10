@@ -544,6 +544,8 @@ const handleTelegramToggle = useCallback((val: boolean) => {
               console.error("Error recargando configuración tras cambio de Telegram:", err);
             });
           }
+        } else if (command === "facturacion") {
+          window.dispatchEvent(new CustomEvent("billing-updated"));
         } else if (command === "verbose") {
           configService.getVerbose().then((vm) => {
             setVerboseMode(vm);
