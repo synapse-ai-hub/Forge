@@ -34,23 +34,19 @@ class DispatchMixin:
             logger.warning("Telegram update from unauthorized chat_id=%s ignored", chat_id)
             return
 
-        # File attachment (document / photo) -> process like the backend does.
-        if message.get("document") or message.get("photo"):
-            await self._handle_attachment(chat_id, message)
+        # File attachment (document / photo / video / audio / voice) -> replica UI.
+        # Se descargan los bytes y se emiten como files (base64) para que el
+        # frontend llame al POST /api/chat real con multipart, igual que la UI.
+        if (
+            message.get("document")
+            or message.get("photo")
+            or message.get("video")
+            or message.get("video_note")
+            or message.get("audio")
+            or message.get("voice")
+        ):
+            await self._handle_chat_media(chat_id, message)
             return
-
-        # Voice / audio note -> transcribe locally and use as the message.
-        voice_file_id = (voice or {}).get("file_id") or (audio or {}).get("file_id")
-        if voice_file_id:
-            try:
-                content = await self._download_file(voice_file_id)
-                transcript = await self._transcribe(content)
-                text = f"{caption}\n{transcript}".strip() if caption else transcript
-                logger.info("Voice transcribed: %d chars", len(transcript))
-            except Exception as exc:
-                logger.warning("Failed to transcribe voice: %s", exc)
-                await self.send_message(chat_id, "No pude transcribir la nota de voz.")
-                return
 
         if not text:
             return
@@ -109,6 +105,92 @@ class DispatchMixin:
             "content": text,
             "session_id": self._active_session(chat_id),
             "chat_id": chat_id,
+        })
+
+    async def _handle_chat_media(self, chat_id: int, message: dict) -> None:
+        """Emit a Telegram media message as UI-equivalent chat files.
+
+        Downloads document/photo/video/video_note/audio/voice bytes and emits
+        a ``telegram_message`` with ``files`` (base64) so the frontend calls
+        the real ``POST /api/chat`` with multipart, same as the UI. No
+        transcription or text extraction here; the endpoint applies mime,
+        size and model-capability gates.
+
+        Args:
+            chat_id: Telegram chat id.
+            message: The Telegram message carrying media.
+        """
+        import base64
+
+        caption = message.get("caption") or message.get("text") or ""
+        # RAG mode keeps its upload path.
+        if chat_id in self._mode and self._mode[chat_id] == "rag":
+            await self._handle_attachment(chat_id, message)
+            return
+        items: list[dict] = []
+        document = message.get("document")
+        photo = message.get("photo")
+        video = message.get("video")
+        video_note = message.get("video_note")
+        audio = message.get("audio")
+        voice = message.get("voice")
+        candidates: list[tuple[str, str | None, str]] = []
+        if document:
+            candidates.append((
+                document.get("file_name") or "archivo",
+                document.get("mime_type"),
+                document.get("file_id"),
+            ))
+        if photo:
+            largest = photo[-1] if isinstance(photo, list) and photo else photo
+            if isinstance(largest, dict):
+                candidates.append(("foto.jpg", "image/jpeg", largest.get("file_id")))
+        if video and isinstance(video, dict):
+            candidates.append((
+                video.get("file_name") or "video.mp4",
+                video.get("mime_type") or "video/mp4",
+                video.get("file_id"),
+            ))
+        if video_note and isinstance(video_note, dict):
+            candidates.append((
+                "video_note.mp4",
+                "video/mp4",
+                video_note.get("file_id"),
+            ))
+        if audio and isinstance(audio, dict):
+            candidates.append((
+                audio.get("file_name") or "audio.mp3",
+                audio.get("mime_type"),
+                audio.get("file_id"),
+            ))
+        if voice and isinstance(voice, dict):
+            candidates.append((
+                "nota_de_voz.ogg",
+                voice.get("mime_type") or "audio/ogg",
+                voice.get("file_id"),
+            ))
+        for filename, mime, file_id in candidates:
+            if not file_id:
+                continue
+            try:
+                content = await self._download_file(file_id)
+            except Exception as exc:
+                logger.warning("No se pudo descargar el archivo de Telegram: %s", exc)
+                await self.send_message(chat_id, f"No pude descargar el archivo: {exc}")
+                return
+            items.append({
+                "name": filename,
+                "mime": mime or "application/octet-stream",
+                "b64": base64.b64encode(content).decode("ascii"),
+            })
+        if not items and not (caption or "").strip():
+            return
+        await event_bus.emit({
+            "type": "telegram_message",
+            "content": caption or "",
+            "session_id": self._active_session(chat_id),
+            "chat_id": chat_id,
+            "files": items,
         })
 
     async def _handle_command(self, chat_id: int, text: str) -> None:

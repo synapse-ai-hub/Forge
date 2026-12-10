@@ -485,8 +485,22 @@ const handleTelegramToggle = useCallback((val: boolean) => {
         const content: string = data.content || "";
         const chatId: string = data.chat_id != null ? String(data.chat_id) : "";
         const sessionId: string | null = data.session_id || null;
-        if (content) {
-          chatRef.current?.sendMessage(content, chatId, sessionId);
+        const rawFiles: any[] = Array.isArray((data as any).files) ? (data as any).files : [];
+        const files: File[] = [];
+        for (const f of rawFiles) {
+          try {
+            const b64: string = f?.b64 || "";
+            if (!b64) continue;
+            const bin = atob(b64);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            files.push(new File([bytes], f?.name || "archivo", { type: f?.mime || "application/octet-stream" }));
+          } catch {
+            continue;
+          }
+        }
+        if (content || files.length > 0) {
+          chatRef.current?.sendMessage(content, chatId, sessionId, files.length > 0 ? files : undefined);
         }
       } else if (data.type === "telegram_command") {
         const command: string = data.command || "";
