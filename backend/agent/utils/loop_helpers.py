@@ -522,11 +522,18 @@ def build_initial_messages(
         session_id,
         history_turn_numbers,
     )
+    load_text_fn = getattr(session_manager, "load_text_attachments", None)
+    if callable(load_text_fn):
+        text_attachments = load_text_fn(session_id, history_turn_numbers)
+    else:
+        text_attachments = {}
     from backend.agent.utils.media_inputs import (
         build_multimodal_user_content,
         decode_audio_data_url,
+        is_pdf_upload,
         model_supports_audio_input,
         model_supports_image_input,
+        model_supports_pdf_input,
     )
 
     for msg in history:
@@ -551,6 +558,11 @@ def build_initial_messages(
             )
             turn_images = (
                 image_attachments.get(int(turn_number), [])
+                if turn_number is not None
+                else []
+            )
+            turn_texts = (
+                text_attachments.get(int(turn_number), [])
                 if turn_number is not None
                 else []
             )
@@ -598,7 +610,20 @@ def build_initial_messages(
                 else:
                     image_fallbacks.append(f"[Imagen adjunta: {filename}]")
 
-            all_fallbacks = [*transcript_fallbacks, *image_fallbacks]
+            text_fallbacks: list[str] = []
+            for filename, _binary, transcription, mime_type in turn_texts:
+                text = (transcription or "").strip()
+                if not text:
+                    continue
+                if is_pdf_upload(filename, mime_type):
+                    if model_supports_pdf_input(provider, model):
+                        text_fallbacks.append(f"**Archivo PDF: {filename}**\n{text}")
+                    else:
+                        text_fallbacks.append(f"**Archivo: {filename}**\n{text}")
+                else:
+                    text_fallbacks.append(f"**Archivo: {filename}**\n{text}")
+
+            all_fallbacks = [*transcript_fallbacks, *image_fallbacks, *text_fallbacks]
             if native_audio or native_images:
                 if all_fallbacks:
                     content_text = "\n\n".join(
