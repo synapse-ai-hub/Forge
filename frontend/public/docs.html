@@ -714,7 +714,24 @@ synapseForge init d:/proyectos/nuevo    # también acepta rutas absolutas</code>
               <tr><td><code>/skills</code></td><td>Lista skills (solo dev).</td></tr>
               <tr><td><code>/tools</code></td><td>Lista tools (solo dev).</td></tr>
               <tr><td><code>/agentes</code></td><td>Lista agentes (solo dev).</td></tr>
-              <tr><td><code>/crear</code></td><td>Crea skill, tool o colección RAG (solo dev). Pregunta qué crear y guía el flujo.</td></tr>
+              <tr><td><code>/crear</code></td><td>Crea skill, tool, agente, servidor MCP o colección RAG (solo dev). Pregunta qué crear y guía el flujo.</td></tr>
+              <tr><td><code>/agente</code></td><td>Cambia el destino entre router y un agente (por sesión).</td></tr>
+              <tr><td><code>/recursos</code></td><td>Muestra/configura skills, tools, agentes, MCP y RAG del turno.</td></tr>
+              <tr><td><code>/workflows</code></td><td>Lista los workflows.</td></tr>
+              <tr><td><code>/workflow</code></td><td>Ejecuta, cancela, muestra historial o elimina un workflow.</td></tr>
+              <tr><td><code>/parametros</code></td><td>Muestra/configura los parámetros del turno.</td></tr>
+              <tr><td><code>/router</code></td><td>Muestra/configura el router.</td></tr>
+              <tr><td><code>/decision</code></td><td>Muestra/configura la decisión del turno.</td></tr>
+              <tr><td><code>/verbose</code></td><td>Activa/desactiva el modo verbose.</td></tr>
+              <tr><td><code>/limite</code></td><td>Muestra/configura el límite de la ventana de contexto.</td></tr>
+              <tr><td><code>/feedback</code></td><td>Envía feedback del último turno.</td></tr>
+              <tr><td><code>/exportar</code></td><td>Exporta la sesión a md o txt.</td></tr>
+              <tr><td><code>/historial</code></td><td>Muestra los últimos turnos.</td></tr>
+              <tr><td><code>/renombrar</code></td><td>Renombra la sesión actual.</td></tr>
+              <tr><td><code>/mcp</code></td><td>Lista los servidores MCP.</td></tr>
+              <tr><td><code>/rag</code></td><td>Lista las colecciones RAG.</td></tr>
+              <tr><td><code>/notificaciones</code></td><td>Muestra las notificaciones (con "leer" las marca como leídas).</td></tr>
+              <tr><td><code>/metricas</code></td><td>Muestra las métricas de uso.</td></tr>
               <tr><td><code>/archivo</code></td><td>Pide un archivo generado por nombre (pregunta y espera respuesta). No se envían rutas del servidor.</td></tr>
               <tr><td><code>/agenda</code></td><td>Lista las tareas programadas.</td></tr>
               <tr><td><code>/agendar</code></td><td>Agrega una tarea programada (pregunta la tarea y el horario).</td></tr>
@@ -724,15 +741,18 @@ synapseForge init d:/proyectos/nuevo    # también acepta rutas absolutas</code>
             </tbody>
           </table>
           <p>Los comandos que necesitan un argumento (<code>/usar</code>, <code>/borrar</code>, <code>/proveedor</code>, <code>/modelo</code>, <code>/crear</code>, <code>/archivo</code>, <code>/agendar</code>, <code>/horario</code>, <code>/eliminar_tarea</code>, <code>/facturacion</code>) usan un sistema de <strong>pregunta y respuesta</strong>: el bot muestra la lista de opciones y espera que el usuario responda con el texto. <code>/cancelar</code> (o la palabra "cancelar") aborta la espera.</p>
-          <h3>Creación de skills y RAG por Telegram</h3>
-          <p>El bot detecta la intención de crear una skill o un RAG (por ejemplo, "crear skill" o "crear rag") y entra en un <strong>modo de creación</strong>:</p>
+          <h3>Creación de skills, tools, agentes, MCP y RAG por Telegram</h3>
+          <p>El bot detecta la intención de crear (por ejemplo, "crear skill", "crear tool", "crear agente", "crear mcp" o "crear rag") y entra en un <strong>modo de creación</strong>:</p>
           <ul>
             <li><strong>Skill</strong>: abre la página de creación de skills en el frontend y guía la entrevista. Al crear la skill, la ventana se cierra.</li>
+            <li><strong>Tool</strong>: igual que la skill, con la página de creación de tools.</li>
+            <li><strong>Agente</strong>: igual, con la página de creación de agentes.</li>
+            <li><strong>MCP</strong>: pregunta etiqueta, comando y argumentos, y guarda el servidor.</li>
             <li><strong>RAG</strong>: abre la página de gestión de RAG en el frontend. Tras cada acción (crear colección, subir archivo, agregar URL) pregunta en Telegram si querés terminar; respondé "sí" para cerrar la ventana o "no" para seguir. El comando <code>terminar</code> también cierra la ventana.</li>
           </ul>
           <h3>Funcionalidades</h3>
           <ul>
-            <li><strong>Notas de voz</strong>: se transcriben a través de Groq Whisper (whisper-large-v3-turbo) y se envían como mensaje. Requiere API key de Groq (free tier). Sin ella, Telegram funciona solo por texto y comandos.</li>
+            <li><strong>Notas de voz</strong>: si el modelo del turno acepta audio, se le envían directamente; si no, se transcriben a través de Groq Whisper (whisper-large-v3-turbo, requiere su API key) y se envían como texto.</li>
             <li><strong>Adjuntos</strong>: los archivos enviados con el botón de adjuntar de Telegram se descargan y procesan igual que el backend (extracción de texto con <code>extract_text_from_bytes</code>).</li>
             <li><strong>Multimedia generada</strong>: las imágenes que genera el agente llegan a Telegram como foto, y el audio y el video como adjuntos.</li>
             <li><strong>Toggle en el frontend</strong>: el header tiene un toggle para activar/desactivar el bot (persistido en SQLite).</li>
