@@ -516,7 +516,7 @@ const handleTelegramToggle = useCallback((val: boolean) => {
           }
         } else if (command === "borrar" || command === "renombrar") {
           setRefreshTrigger((t) => t + 1);
-        } else if (command === "recursos" || command === "agente" || command === "limite") {
+        } else if (command === "recursos" || command === "agente" || command === "limite" || command === "modelo" || command === "proveedor" || command === "parametros") {
           // Telegram changed the session chat_config through the real
           // PUT /api/sessions/{id}/config route: reload it like a human
           // reselecting the session, so the panels update without refresh.
@@ -524,8 +524,22 @@ const handleTelegramToggle = useCallback((val: boolean) => {
           if (changedSessionId && changedSessionId === currentSessionIdRef.current) {
             sessionService.getSession(changedSessionId).then((sessionData) => {
               if (currentSessionIdRef.current !== changedSessionId) return;
-              setChatConfig(sessionData.chat_config || DEFAULT_SESSION_CHAT_CONFIG);
+              const nextConfig = sessionData.chat_config || DEFAULT_SESSION_CHAT_CONFIG;
+              setChatConfig(nextConfig);
               setConfigPersistedSessionId(changedSessionId);
+              // Same CustomEvent the config-tab path dispatches when a human
+              // applies a model, so the gauge and the capabilities refresh
+              // without a manual reload (a source other than "config-tab" so
+              // ConfigTab does not ignore it as its own echo).
+              const nextModel: unknown = nextConfig.model?.model;
+              const nextProvider: unknown = nextConfig.model?.provider;
+              if (typeof nextModel === "string" && typeof nextProvider === "string") {
+                window.dispatchEvent(
+                  new CustomEvent("model-changed", {
+                    detail: { model: nextModel, provider: nextProvider, source: "telegram" },
+                  }),
+                );
+              }
             }).catch((err: unknown) => {
               console.error("Error recargando configuración tras cambio de Telegram:", err);
             });

@@ -52,34 +52,44 @@ class SettingsCommandsMixin:
     """``/parametros``, ``/router``, ``/decision``, ``/verbose`` and ``/limite``."""
 
     async def _cmd_parametros(self, chat_id: int, arg: str | None = None) -> None:
-        """Answer ``/parametros``: show or set advanced model parameters.
+        """Answer ``/parametros``: show or set the session model parameters.
+
+        Same storage as the UI config panel: ``model.parameters`` of the
+        active session, persisted with ``PUT /api/sessions/{id}/config``
+        via ``update_session_config``.
 
         Args:
             chat_id: Telegram chat id.
             arg: Optional ``"<campo>=<valor>"``; when None the current
-                parameters are shown.
-        """
-        try:
-            from backend.routes.config.parameters import get_parameters
+                session parameters are shown.
 
-            payload = _payload(await get_parameters())
+        Returns:
+            Nothing.
+        """
+        from backend.agent.utils.chat_helpers import read_chat_config
+
+        sid = self._active_session(chat_id)
+        if not sid:
+            await self.send_message(chat_id, "No hay sesión activa.")
+            return
+        try:
+            cfg = read_chat_config(sid, None)
         except Exception as exc:
-            await self.send_message(chat_id, f"No se pudieron leer parámetros: {exc}")
+            logger.warning("No se pudo leer chat_config: %s", exc)
+            await self.send_message(chat_id, "No se pudo leer la configuración de la sesión.")
             return
         if not arg:
-            data = payload.get("data") or payload
-            await self.send_message(chat_id, f"Parámetros: {json.dumps(data, ensure_ascii=False)[:1500]}")
+            params = cfg.model.parameters.model_dump(mode="json")
+            await self.send_message(
+                chat_id,
+                f"Parámetros ({cfg.model.model} / {cfg.model.provider}): "
+                f"{json.dumps(params, ensure_ascii=False)[:1500]}",
+            )
             return
         field, _, value = arg.partition("=")
         field, value = field.strip(), value.strip()
         if field not in _PARAM_FIELDS:
             await self.send_message(chat_id, f"Campo inválido. Usá: {', '.join(_PARAM_FIELDS)}.")
-            return
-        current = payload.get("data") or payload
-        model = current.get("model")
-        provider = current.get("provider")
-        if not model or not provider:
-            await self.send_message(chat_id, "No hay modelo seleccionado.")
             return
         parsed: object = value
         if field in ("temperature", "top_p"):
@@ -95,9 +105,15 @@ class SettingsCommandsMixin:
                 await self.send_message(chat_id, f"Valor inválido para {field}.")
                 return
         try:
-            from backend.routes.config.models import select_model
+            setattr(cfg.model.parameters, field, parsed)
+        except Exception as exc:
+            logger.warning("No se pudo asignar el parámetro: %s", exc)
+            await self.send_message(chat_id, f"Valor inválido para {field}.")
+            return
+        try:
+            from backend.routes.sessions import update_session_config
 
-            result = _payload(await select_model({"model": model, "provider": provider, field: parsed}))
+            result = _payload(await update_session_config(sid, cfg))
         except Exception as exc:
             logger.warning("No se pudo guardar el parámetro: %s", exc)
             await self.send_message(chat_id, f"No se pudo guardar el parámetro: {exc}")
@@ -105,6 +121,17 @@ class SettingsCommandsMixin:
         if result.get("status") != "success":
             await self.send_message(chat_id, result.get("message") or "No se pudo guardar el parámetro.")
             return
+        try:
+            from backend.event_bus import event_bus
+
+            await event_bus.emit({
+                "type": "telegram_command",
+                "command": "parametros",
+                "session_id": sid,
+                "chat_id": chat_id,
+            })
+        except Exception as exc:
+            logger.warning("No se pudo emitir telegram_command: %s", exc)
         await self.send_message(chat_id, f"Parámetro {field} = {value}.")
 
     async def _cmd_router(self, chat_id: int, arg: str | None = None) -> None:
