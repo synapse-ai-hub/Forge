@@ -69,6 +69,56 @@ MAX_AUDIO_FILE_SIZE_BYTES = 25_000_000
 MAX_AUDIO_TRANSCRIPTION_FILE_SIZE_BYTES = 25_000_000
 
 
+def _split_telegram_media(final_text: str) -> tuple[str, list[tuple[str, str, bytes]]]:
+    """Split data-URI media from the final text for Telegram delivery.
+
+    Args:
+        final_text: The assistant text with embedded data URIs.
+
+    Returns:
+        The text without media tags and the media list as kind, mime, bytes.
+    """
+    import base64
+    import re
+
+    media: list[tuple[str, str, bytes]] = []
+    pattern = re.compile(r"data:(image|audio|video)/([a-zA-Z0-9.+-]+);base64,([A-Za-z0-9+/=]+)")
+    for match in pattern.finditer(final_text or ""):
+        kind, subtype, b64 = match.group(1), match.group(2), match.group(3)
+        try:
+            media.append((kind, f"{kind}/{subtype}", base64.b64decode(b64)))
+        except Exception:
+            continue
+    text = pattern.sub("[archivo adjunto]", final_text or "")
+    text = re.sub(r"<img[^>]*>", "[imagen adjunta]", text)
+    text = re.sub(r"<audio[^>]*>.*?</audio>", "[audio adjunto]", text, flags=re.DOTALL)
+    text = re.sub(r"<video[^>]*>.*?</video>", "[video adjunto]", text, flags=re.DOTALL)
+    return text.strip(), media
+
+
+async def _send_final_to_telegram(bot: object, chat_id: int, final_text: str) -> None:
+    """Send the final answer to Telegram with native media when present.
+
+    Args:
+        bot: The Telegram bot with send_* methods.
+        chat_id: The Telegram chat id.
+        final_text: The assistant text, possibly with data-URI media.
+    """
+    text, media = _split_telegram_media(final_text)
+    for kind, mime, data in media:
+        try:
+            if kind == "image":
+                await bot.send_photo_bytes(chat_id, f"imagen.{mime.split('/')[-1]}", data)  # type: ignore[attr-defined]
+            elif kind == "audio":
+                await bot.send_audio_bytes(chat_id, f"audio.{mime.split('/')[-1]}", data)  # type: ignore[attr-defined]
+            elif kind == "video":
+                await bot.send_video_bytes(chat_id, f"video.{mime.split('/')[-1]}", data)  # type: ignore[attr-defined]
+        except Exception as exc:
+            logger.warning("Failed to send Telegram media %s: %s", kind, exc)
+    if text:
+        await bot.send_message(chat_id, text)  # type: ignore[attr-defined]
+
+
 @router.post("/chat/transcribe-audio")
 async def transcribe_chat_audio(audio: UploadFile = File(...)) -> JSONResponse:
     """Transcribe a browser recording for direct submission to chat.
@@ -651,7 +701,7 @@ async def chat_endpoint(
                         final_text = get_last_assistant_text(session_id, turn_number)
 
                         if final_text:
-                            await telegram_bot.send_message(int(telegram_chat_id), final_text)
+                            await _send_final_to_telegram(telegram_bot, int(telegram_chat_id), final_text)
                         else:
                             # The agent finished without producing output (e.g. it
                             # failed silently). Notify Telegram so the user knows,
