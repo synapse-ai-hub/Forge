@@ -6,11 +6,9 @@ import asyncio
 import json
 import logging
 import os
-import sqlite3
 import sys
 import time as _time
 import uuid
-from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Optional
 
 import httpx
@@ -31,14 +29,13 @@ if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
 from backend.agent.loop import AgentLoop
-from backend.agent.permissions import (
-    get_agent_parameters,
-    get_agent_prompt,
-    get_skill_permissions,
-    get_tool_permissions,
+from backend.agent.permissions import get_agent_prompt
+from backend.agent.utils.chat_helpers import (
+    get_last_assistant_text,
+    read_chat_config,
+    resolve_direct_agent_config,
+    save_attachments,
 )
-from backend.agent.session_config import SessionChatConfig, default_chat_config
-from backend.agent.utils.db import db_transaction, get_connection
 from backend.agent.utils.error_logger import log_error, reset_error_context, set_error_context
 from backend.agent.utils.media_inputs import (
     get_audio_mime_type,
@@ -51,7 +48,6 @@ from backend.agent.utils.media_inputs import (
     model_supports_image_input,
     model_supports_video_input,
 )
-from backend.agent.utils.queries import load_query
 from backend.agent.utils.contract import make_error_response
 from backend.instances import agent, session_manager
 from backend.routes.file_text_extractor import (
@@ -70,108 +66,6 @@ MAX_TOTAL_SIZE_BYTES = MAX_TOTAL_SIZE_MB * 1024 * 1024
 MAX_FILE_SIZE_BYTES = 10 * 1024 * 1024
 MAX_VIDEO_FILE_SIZE_BYTES = 100 * 1024 * 1024
 MAX_AUDIO_FILE_SIZE_BYTES = 25_000_000
-
-
-def _read_chat_config(
-    session_id: str,
-    raw_config: str | None,
-) -> SessionChatConfig:
-    """Resolve the persisted or submitted chat configuration for a session.
-
-    Args:
-        session_id: The session identifier.
-        raw_config: JSON configuration submitted for this chat turn, if any.
-
-    Returns:
-        A validated session configuration.
-
-    Raises:
-        ValueError: If stored or submitted configuration is invalid.
-    """
-    metadata = session_manager.get_session_metadata(session_id)
-    if raw_config:
-        return SessionChatConfig.model_validate_json(raw_config)
-    persisted = metadata.get("chat_config")
-    if persisted is not None:
-        return SessionChatConfig.model_validate(persisted)
-    return SessionChatConfig.model_validate(default_chat_config())
-
-
-def _agent_config_data(result: dict[str, Any], label: str) -> dict[str, Any]:
-    """Decode a permission resolver's contract data as a dictionary.
-
-    Args:
-        result: Contract response from an agent permission resolver.
-        label: Human-readable name of the resolved configuration.
-
-    Returns:
-        The decoded configuration dictionary.
-
-    Raises:
-        ValueError: If resolution failed or returned invalid JSON data.
-    """
-    if result.get("status") != "success":
-        raise ValueError(str(result.get("message") or f"Could not resolve {label}."))
-    value = result.get("data", "{}")
-    try:
-        decoded = json.loads(value) if isinstance(value, str) else value
-    except (json.JSONDecodeError, TypeError) as exc:
-        raise ValueError(f"Invalid {label} configuration.") from exc
-    if not isinstance(decoded, dict):
-        raise ValueError(f"Invalid {label} configuration.")
-    return decoded
-
-
-def _resolve_direct_agent_config(
-    agent_name: str,
-    resources: dict[str, Any],
-) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
-    """Resolve YAML permissions or the session's explicit direct-agent allowlist.
-
-    Args:
-        agent_name: Name of the selected agent.
-        resources: Session resource selections.
-
-    Returns:
-        A tuple of tool permissions, skill permissions, and model parameters.
-
-    Raises:
-        ValueError: If the agent's YAML configuration cannot be resolved.
-    """
-    parameters = _agent_config_data(get_agent_parameters(agent_name), "agent parameters")
-    selected = any(resources.get(key) for key in ("agentes", "tools", "skills", "rag"))
-    if not selected:
-        tool_permissions = _agent_config_data(
-            get_tool_permissions(agent_name), "agent tool permissions"
-        )
-        skill_permissions = _agent_config_data(
-            get_skill_permissions(agent_name), "agent skill permissions"
-        )
-        return tool_permissions, skill_permissions, parameters
-
-    tool_permissions: dict[str, Any] = {
-        name: "allow"
-        for name in resources.get("tools", [])
-        if isinstance(name, str) and name not in ("task", "rag")
-    }
-    agentes_list = [
-        name for name in resources.get("agentes", [])
-        if isinstance(name, str) and name != agent_name
-    ]
-    if agentes_list:
-        tool_permissions["task"] = {
-            name: "allow" for name in agentes_list
-        }
-    if resources.get("rag"):
-        tool_permissions["rag"] = {
-            name: "allow" for name in resources["rag"] if isinstance(name, str)
-        }
-    if resources.get("skills"):
-        tool_permissions["skill"] = "allow"
-    skill_permissions = {
-        name: "allow" for name in resources.get("skills", []) if isinstance(name, str)
-    }
-    return tool_permissions, skill_permissions, parameters
 MAX_AUDIO_TRANSCRIPTION_FILE_SIZE_BYTES = 25_000_000
 
 
@@ -241,78 +135,6 @@ async def transcribe_chat_audio(audio: UploadFile = File(...)) -> JSONResponse:
     )
 
 
-def _save_attachments(
-    session_id: str,
-    turn_number: int,
-    files_data: list[tuple[str, bytes, str, str | None, str | None]],
-) -> None:
-    """Save file attachments to the database.
-
-    Args:
-        session_id: The session identifier.
-        turn_number: The turn number for this conversation turn.
-        files_data: List of (filename, binary_content, extracted_text,
-            transcription, MIME type) tuples.
-
-    Raises:
-        Exception: If the attachment data cannot be saved.
-    """
-    if not files_data:
-        return
-    try:
-        with db_transaction() as conn:
-            now = datetime.now().isoformat()
-            for (
-                filename,
-                binary_content,
-                _extracted_text,
-                transcription,
-                mime_type,
-            ) in files_data:
-                conn.execute(
-                    load_query("attachments/insert_with_transcription.sql"),
-                    (
-                        session_id,
-                        turn_number,
-                        filename,
-                        len(binary_content),
-                        binary_content,
-                        transcription,
-                        mime_type,
-                        now,
-                    ),
-                )
-    except Exception as exc:
-        log_error(str(exc), source="backend/routes/chat.py:_save_attachments")
-        logger.exception("Failed to save attachments.")
-        raise
-
-
-def _get_last_assistant_text(session_id: str, turn_number: int) -> str:
-    """Return the content of the last assistant message of the given turn.
-
-    Reads from the DB (single source of truth) so the Telegram reply matches
-    exactly what was persisted, avoiding intermediate tool-calling content
-    that the raw SSE ``chunk`` events would include.
-
-    Args:
-        session_id: The session identifier.
-        turn_number: The turn number to look for.
-
-    Returns:
-        The last assistant message content of that turn, or ``""`` if none.
-    """
-    try:
-        msg = session_manager.get_last_assistant_message(session_id, turn_number)
-        if msg:
-            return (msg.get("content") or "").strip()
-    except Exception as exc:
-        log_error(str(exc), source="backend/routes/chat.py:_get_last_assistant_text")
-        logger.warning("Failed to load last assistant message: %s", exc)
-
-    return ""
-
-
 @router.post("/chat", response_model=None)
 async def chat_endpoint(
     request: Request,
@@ -363,7 +185,7 @@ async def chat_endpoint(
         session_id = uuid.uuid4().hex
 
     try:
-        effective_chat_config = _read_chat_config(session_id, chat_config)
+        effective_chat_config = read_chat_config(session_id, chat_config)
     except Exception as exc:
         log_error(str(exc), source="chat.py:chat_endpoint:session_config")
         return JSONResponse(
@@ -400,7 +222,7 @@ async def chat_endpoint(
             else:
                 resolved_res = agent_res_dict.model_dump(mode="json")
             direct_tool_permissions, direct_skill_permissions, direct_parameters = (
-                _resolve_direct_agent_config(
+                resolve_direct_agent_config(
                     direct_agent_name,
                     resolved_res,
                 )
@@ -593,7 +415,7 @@ async def chat_endpoint(
                 placeholder = "[Video adjunto; contenido audiovisual disponible para el modelo.]"
                 file_contents.append((filename, placeholder))
                 guardrail_file_contents.append((filename, placeholder))
-                files_data.append((filename, content, placeholder, None, video_mimes[i]))
+                files_data.append((filename, content, placeholder, placeholder, video_mimes[i]))
                 continue
 
             if i in audio_mimes:
@@ -673,7 +495,7 @@ async def chat_endpoint(
                 extracted_text = result.text or f"[Error al procesar {filename}]"
                 file_contents.append((filename, extracted_text))
                 guardrail_file_contents.append((filename, extracted_text))
-                files_data.append((filename, content, extracted_text, None, None))
+                files_data.append((filename, content, extracted_text, extracted_text, None))
                 continue
             text = (result.text or "").strip()
             if not text:
@@ -682,11 +504,11 @@ async def chat_endpoint(
                     (filename, extracted_text)
                 )
                 guardrail_file_contents.append((filename, extracted_text))
-                files_data.append((filename, content, extracted_text, None, None))
+                files_data.append((filename, content, extracted_text, extracted_text, None))
                 continue
             file_contents.append((filename, text))
             guardrail_file_contents.append((filename, text))
-            files_data.append((filename, content, text, None, None))
+            files_data.append((filename, content, text, text, None))
 
     session_result = session_manager.create_session(
         session_id,
@@ -719,7 +541,7 @@ async def chat_endpoint(
     # Get the next turn number and save attachments
     turn_number = session_manager.get_last_turn_number(session_id) + 1
     if files_data:
-        _save_attachments(session_id, turn_number, files_data)
+        save_attachments(session_id, turn_number, files_data)
 
 
     logger.info("Processing chat request for session_id=%s, turn_number=%d", session_id, turn_number)
@@ -824,7 +646,7 @@ async def chat_endpoint(
                             int(telegram_chat_id), "*Transmisión cancelada.*"
                         )
                     else:
-                        final_text = _get_last_assistant_text(session_id, turn_number)
+                        final_text = get_last_assistant_text(session_id, turn_number)
 
                         if final_text:
                             await telegram_bot.send_message(int(telegram_chat_id), final_text)
