@@ -1,8 +1,8 @@
 """Singleton Telegram bot instance.
 
-Created at import time from environment variables so it can be referenced
-both by the routes (``/api/telegram/*``) and by ``chat.py`` (to deliver the
-final answer to Telegram).
+Created at import time from the encrypted secrets storage so it can be
+referenced both by the routes (``/api/telegram/*``) and by ``chat.py``
+(to deliver the final answer to Telegram).
 """
 
 from __future__ import annotations
@@ -23,16 +23,24 @@ from backend.telegram.bot import TelegramBot
 
 
 def _create_bot() -> TelegramBot:
-    """Create the bot from the environment.
+    """Create the bot from the encrypted secrets storage.
 
-    Reads ``TELEGRAM_BOT_TOKEN`` and ``TELEGRAM_ALLOWED_CHAT_IDS`` (comma-separated).
+    Reads ``TELEGRAM_BOT_TOKEN`` and ``TELEGRAM_ALLOWED_CHAT_IDS``
+    (comma-separated) from the secrets/environment store (database),
+    not from process environment variables.
 
     Returns:
         The bot, not started.
     """
-    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    try:
+        from backend.agent.utils.environment_store import get_runtime_environment
+
+        runtime_values = get_runtime_environment()
+    except Exception:
+        runtime_values = {}
+    token = (runtime_values.get("TELEGRAM_BOT_TOKEN") or "").strip()
     allowed_chat_ids: set[int] = set()
-    for part in os.getenv("TELEGRAM_ALLOWED_CHAT_IDS", "").split(","):
+    for part in (runtime_values.get("TELEGRAM_ALLOWED_CHAT_IDS") or "").split(","):
         part = part.strip()
         if not part:
             continue
