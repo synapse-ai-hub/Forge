@@ -195,7 +195,8 @@ class MiscCommandsMixin:
         """Switch an MCP server on or off through the real UI route.
 
         Calls the same ``PUT /api/agent/mcp/{label}/enabled`` route the
-        McpPanel switch uses, then emits the refresh event.
+        McpPanel switch uses, then emits the refresh event. On failure the
+        action is asked again (``'c'`` cancels) keeping the server selected.
 
         Args:
             chat_id: Telegram chat id.
@@ -208,10 +209,13 @@ class MiscCommandsMixin:
             payload = _payload(await set_mcp_enabled(label, {"enabled": enabled}))
         except Exception as exc:
             logger.warning("No se pudo cambiar el servidor MCP: %s", exc)
-            self._mode_data.pop(chat_id, None)
-            await self.send_message(chat_id, "No se pudo cambiar el servidor MCP.")
+            self._awaiting[chat_id] = "mcp_action"
+            await self.send_message(
+                chat_id,
+                "No se pudo cambiar el servidor MCP. Probá de nuevo.\n"
+                + numbered(f"¿Qué hacés con '{label}'?", list(_MCP_ACTIONS)),
+            )
             return
-        self._mode_data.pop(chat_id, None)
         if not isinstance(payload, dict) or payload.get("status") != "success":
             message = "No se pudo cambiar el servidor MCP."
             try:
@@ -219,8 +223,14 @@ class MiscCommandsMixin:
                     message = str(payload.get("message"))
             except Exception as exc:
                 logger.warning("No se pudo leer el mensaje de la ruta MCP: %s", exc)
-            await self.send_message(chat_id, message)
+            self._awaiting[chat_id] = "mcp_action"
+            await self.send_message(
+                chat_id,
+                f"{message} Probá de nuevo.\n"
+                + numbered(f"¿Qué hacés con '{label}'?", list(_MCP_ACTIONS)),
+            )
             return
+        self._mode_data.pop(chat_id, None)
         await self._mcp_emit(chat_id)
         state = "activado" if enabled else "desactivado"
         await self.send_message(chat_id, f"Servidor MCP '{label}' {state}.")
@@ -229,7 +239,8 @@ class MiscCommandsMixin:
         """Delete an MCP server through the real UI route.
 
         Calls the same ``DELETE /api/agent/mcp/{label}`` route the McpPanel
-        delete button uses, then emits the refresh event.
+        delete button uses, then emits the refresh event. On failure the
+        action is asked again (``'c'`` cancels) keeping the server selected.
 
         Args:
             chat_id: Telegram chat id.
@@ -241,10 +252,13 @@ class MiscCommandsMixin:
             payload = _payload(await delete_mcp_server(label))
         except Exception as exc:
             logger.warning("No se pudo eliminar el servidor MCP: %s", exc)
-            self._mode_data.pop(chat_id, None)
-            await self.send_message(chat_id, "No se pudo eliminar el servidor MCP.")
+            self._awaiting[chat_id] = "mcp_action"
+            await self.send_message(
+                chat_id,
+                "No se pudo eliminar el servidor MCP. Probá de nuevo.\n"
+                + numbered(f"¿Qué hacés con '{label}'?", list(_MCP_ACTIONS)),
+            )
             return
-        self._mode_data.pop(chat_id, None)
         if not isinstance(payload, dict) or payload.get("status") != "success":
             message = "No se pudo eliminar el servidor MCP."
             try:
@@ -252,8 +266,14 @@ class MiscCommandsMixin:
                     message = str(payload.get("message"))
             except Exception as exc:
                 logger.warning("No se pudo leer el mensaje de la ruta MCP: %s", exc)
-            await self.send_message(chat_id, message)
+            self._awaiting[chat_id] = "mcp_action"
+            await self.send_message(
+                chat_id,
+                f"{message} Probá de nuevo.\n"
+                + numbered(f"¿Qué hacés con '{label}'?", list(_MCP_ACTIONS)),
+            )
             return
+        self._mode_data.pop(chat_id, None)
         await self._mcp_emit(chat_id)
         await self.send_message(chat_id, f"Servidor MCP '{label}' eliminado.")
 

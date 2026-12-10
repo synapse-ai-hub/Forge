@@ -705,7 +705,7 @@ async def chat_endpoint(
                         # response that was persisted to the DB.
 
                         await telegram_bot.send_message(
-                            int(telegram_chat_id), "*Transmisión cancelada.*"
+                            int(telegram_chat_id), "Transmisión cancelada."
                         )
                     else:
                         final_text = get_last_assistant_text(session_id, turn_number)

@@ -94,6 +94,7 @@ const MAX_VIDEO_FILE_SIZE = 100 * 1024 * 1024; // 100 MB per video
 const MAX_AUDIO_INPUT_SIZE = 25_000_000;
 const MAX_FILES = 10;
 const MAX_TOTAL_SIZE = 100 * 1024 * 1024; // 100 MB total
+const MAX_TELEGRAM_QUEUE = 5;
 const CHAT_DOCUMENT_ACCEPT = ".csv,.xlsx,.xls,.pdf,.docx,.doc,.txt,.md,.json,.xml";
 const CHAT_INPUT_MAX_HEIGHT = 180;
 
@@ -814,6 +815,12 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
         // stream instead of dropping the message silently. The human path
         // (no chatId) keeps the early-return behavior unchanged.
         if (telegramChatId) {
+          if (telegramQueueRef.current.length >= MAX_TELEGRAM_QUEUE) {
+            telegramQueueRef.current.shift();
+            console.warn(
+              "Cola de Telegram llena: se descartó el mensaje más viejo sin enviar.",
+            );
+          }
           telegramQueueRef.current.push({
             content: text,
             chatId: telegramChatId,

@@ -86,12 +86,21 @@ class SchedulerCommandsMixin:
     async def _cmd_agenda(self, chat_id: int) -> None:
         """Handle ``/agenda``: list every scheduled task.
 
+        Lists through the real ``GET /scheduler/tasks`` route (same tasks
+        as ``scheduler_helpers.list_tasks``).
+
         Args:
             chat_id: Telegram chat id.
         """
-        from backend.agent.utils import scheduler_helpers as scheduler_db
+        try:
+            from backend.routes.scheduler import get_scheduled_tasks
 
-        tasks = scheduler_db.list_tasks()
+            payload = _route_payload(await get_scheduled_tasks())
+            tasks = payload.get("tasks") or []
+        except Exception as exc:
+            logger.warning("No se pudo listar la agenda: %s", exc)
+            await self.send_message(chat_id, "No se pudieron listar las tareas programadas.")
+            return
         if not tasks:
             await self.send_message(chat_id, "No hay tareas programadas. Usá /agendar para crear una.")
             return

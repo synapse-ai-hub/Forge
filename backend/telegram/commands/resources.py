@@ -269,10 +269,12 @@ class ResourceCommandsMixin:
             result = _route_payload(resp)
         except Exception as exc:
             logger.warning("No se pudieron guardar recursos: %s", exc)
-            await self.send_message(chat_id, f"No se pudieron guardar recursos: {exc}")
+            await self._retry_recursos(chat_id, raw, fields, "No se pudieron guardar recursos.")
             return
         if result.get("status") != "success":
-            await self.send_message(chat_id, result.get("message") or "No se pudieron guardar recursos.")
+            await self._retry_recursos(
+                chat_id, raw, fields, result.get("message") or "No se pudieron guardar recursos."
+            )
             return
         try:
             await event_bus.emit({
@@ -288,3 +290,51 @@ class ResourceCommandsMixin:
         else:
             summary = ", ".join(f"{f}={','.join(v)}" for f, v in fields.items())
             await self.send_message(chat_id, f"Recursos actualizados ({scope}): {summary}.")
+
+    async def _retry_recursos(
+        self, chat_id: int, raw: str, fields: dict[str, list[str]], error: str
+    ) -> None:
+        """Re-ask the ``/recursos`` question after a save failure.
+
+        Restores the value question (``recursos_valor``) when the failed
+        change targeted a single field, or the field question
+        (``recursos_campo``) for ``"limpiar"``, so the user can retry
+        (``'c'`` cancels) instead of ending the flow.
+
+        Args:
+            chat_id: Telegram chat id.
+            raw: Field assignment or ``"limpiar"`` that failed.
+            fields: Parsed fields of the failed change.
+            error: What went wrong.
+        """
+        if raw.strip().lower() != "limpiar" and len(fields) == 1:
+            field = next(iter(fields))
+            try:
+                available = self._available_resources().get(field, [])
+            except Exception as exc:
+                logger.warning("No se pudieron listar recursos: %s", exc)
+                available = []
+            self._mode_data[chat_id] = {"recursos_field": field}
+            self._awaiting[chat_id] = "recursos_valor"
+            lines = [
+                f"{error} Probá de nuevo.",
+                numbered(f"¿Qué {field} usás? (separados por coma)", available[:60]),
+            ]
+            if len(available) > 60:
+                lines.append(f"... y {len(available) - 60} más")
+            await self.send_message(chat_id, "\n".join(lines))
+            return
+        try:
+            pair = self._current_resources(chat_id)
+        except Exception as exc:
+            logger.warning("No se pudo leer recursos: %s", exc)
+            pair = None
+        if pair is None:
+            await self.send_message(chat_id, f"{error} Empezá de nuevo con /recursos.")
+            return
+        scope, current = pair
+        self._awaiting[chat_id] = "recursos_campo"
+        await self.send_message(
+            chat_id,
+            f"{error} Probá de nuevo.\n{self._recursos_campo_question(scope, current)}",
+        )

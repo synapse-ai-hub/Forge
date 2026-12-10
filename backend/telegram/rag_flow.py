@@ -64,6 +64,9 @@ class RagFlowMixin:
         """
         name = self._mode_data.get(chat_id, {}).get("collection")
         if not name:
+            await self.send_message(
+                chat_id, "No se pudo determinar la colección. Empezá de nuevo con /crear."
+            )
             return
         try:
             from backend.routes.rag import AddUrlRequest, add_url
@@ -98,6 +101,9 @@ class RagFlowMixin:
         """
         name = self._mode_data.get(chat_id, {}).get("collection")
         if not name:
+            await self.send_message(
+                chat_id, "No se pudo determinar la colección. Empezá de nuevo con /crear."
+            )
             return
         try:
             from fastapi import UploadFile

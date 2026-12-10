@@ -38,7 +38,7 @@ COMMAND_HELP: tuple[tuple[str, str], ...] = (
     ("/tools", "Ver tools (dev)"),
     ("/agentes", "Ver agentes (dev)"),
     ("/crear", "Crear skill, tool, agente, MCP o RAG (dev)"),
-    ("/archivo", "Enviar un archivo por path"),
+    ("/archivo", "Enviar un archivo de la sesión por número o nombre"),
     ("/agenda", "Ver tareas programadas"),
     ("/agendar", "Crear una tarea programada"),
     ("/horario", "Editar horario de una tarea"),

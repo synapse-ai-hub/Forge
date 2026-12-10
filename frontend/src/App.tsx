@@ -631,7 +631,9 @@ const handleTelegramToggle = useCallback((val: boolean) => {
                 ? "skill.html"
                 : kind === "tool"
                   ? "tool.html"
-                  : null;
+                  : kind === "agent"
+                    ? "agent.html"
+                    : null;
           if (page) {
             if (createWindowRef.current) {
               createWindowRef.current.close();

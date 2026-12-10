@@ -207,7 +207,8 @@ class BillingCommandsMixin:
             )
         elif cmd.startswith("billing_model_"):
             provider = cmd.replace("billing_model_", "")
-            model = text.strip() if text.strip() != "-" else None
+            raw_model = text.strip()
+            model = None if raw_model in ("", "-") else raw_model
             self._awaiting[chat_id] = f"billing_limit_{provider}_{model or 'all'}"
             await self.send_message(
                 chat_id,
@@ -230,6 +231,9 @@ class BillingCommandsMixin:
     async def _apply_billing_limit(self, chat_id: int, provider: str, model: str | None, limit: float) -> None:
         """Apply a billing limit through the real billing route.
 
+        On route failure the limit value is asked again (``'c'`` cancels)
+        instead of ending the flow.
+
         Args:
             chat_id: Telegram chat id.
             provider: Provider the limit applies to.
@@ -245,6 +249,7 @@ class BillingCommandsMixin:
                 chat_id, "Monto inválido. Pasame un número mayor o igual a 0 (ej.: 10.5), o 'c' para cancelar."
             )
             return
+        scope = f"{provider}{('/' + model) if model else ''}"
         try:
             from backend.routes.billing import create_billing_config
 
@@ -253,7 +258,11 @@ class BillingCommandsMixin:
             )
         except Exception as exc:
             logger.warning("Error setting billing limit: %s", exc)
-            await self.send_message(chat_id, "Error al guardar.")
+            self._awaiting[chat_id] = f"billing_limit_{provider}_{model or 'all'}"
+            await self.send_message(
+                chat_id,
+                f"Error al guardar. Pasame de nuevo el límite en USD para {scope} (número o 'c' para cancelar).",
+            )
             return
         if not isinstance(resp, dict) or resp.get("status") != "success":
             message: str = "Error al guardar."
@@ -262,7 +271,11 @@ class BillingCommandsMixin:
                     message = str(resp.get("message"))
             except Exception as exc:
                 logger.warning("Error reading billing route message: %s", exc)
-            await self.send_message(chat_id, message)
+            self._awaiting[chat_id] = f"billing_limit_{provider}_{model or 'all'}"
+            await self.send_message(
+                chat_id,
+                f"{message} Pasame de nuevo el límite en USD para {scope} (número o 'c' para cancelar).",
+            )
             return
         try:
             from backend.event_bus import event_bus
