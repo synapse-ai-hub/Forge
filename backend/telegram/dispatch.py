@@ -347,7 +347,7 @@ class DispatchMixin:
         elif cmd == "/historial":
             await self._cmd_historial(chat_id, arg or None)
         elif cmd == "/mcp":
-            await self._cmd_mcp(chat_id)
+            await self._cmd_mcp(chat_id, arg or None)
         elif cmd == "/rag":
             await self._cmd_rag(chat_id)
         elif cmd == "/notificaciones":
@@ -393,6 +393,7 @@ class DispatchMixin:
             return
 
         if text.strip().lower() in ("cancelar", "/cancelar", "c"):
+            self._mode_data.pop(chat_id, None)
             await self.send_message(chat_id, "Cancelado.")
             return
         if cmd == "usar":
@@ -433,5 +434,7 @@ class DispatchMixin:
             await self._eliminar_tarea_num(chat_id, text)
         elif cmd == "feedback":
             await self._process_feedback(chat_id, text)
+        elif cmd in ("mcp_server", "mcp_action", "mcp_confirm"):
+            await self._process_mcp_awaiting(chat_id, cmd, text)
         elif cmd.startswith("billing_"):
             await self._process_billing_awaiting(chat_id, cmd, text)

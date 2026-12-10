@@ -31,6 +31,20 @@ export function AgentInfoTab() {
 
   useEffect(() => { loadMcp(); }, [loadMcp]);
 
+  useEffect(() => {
+    const onMcpChanged = (event: Event): void => {
+      try {
+        const kind = (event as CustomEvent).detail?.kind as string | null;
+        if (kind !== "mcp") return;
+        loadMcp().catch(() => {});
+      } catch {
+        return;
+      }
+    };
+    window.addEventListener("agent-items-changed", onMcpChanged);
+    return () => window.removeEventListener("agent-items-changed", onMcpChanged);
+  }, [loadMcp]);
+
   const refreshAll = async () => {
     setRefreshing(true);
     try {
@@ -400,20 +414,6 @@ function McpPanel({ servers, loading, error, onRefresh }: { servers: McpServerSt
   const [msg, setMsg] = useState("");
   const [errMsg, setErrMsg] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
-
-  useEffect(() => {
-    const onCreated = (event: Event): void => {
-      try {
-        const kind = (event as CustomEvent).detail?.kind as string | null;
-        if (kind !== "mcp") return;
-        onRefresh().catch(() => {});
-      } catch {
-        return;
-      }
-    };
-    window.addEventListener("agent-items-changed", onCreated);
-    return () => window.removeEventListener("agent-items-changed", onCreated);
-  }, [onRefresh]);
 
   const toggle = async (s: McpServerStatus) => {
     const enable = s.status === "disabled";

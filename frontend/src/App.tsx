@@ -565,6 +565,12 @@ const handleTelegramToggle = useCallback((val: boolean) => {
               detail: { kind: data.kind },
             }),
           );
+        } else if (command === "mcp") {
+          window.dispatchEvent(
+            new CustomEvent("agent-items-changed", {
+              detail: { kind: "mcp" },
+            }),
+          );
         } else if (command === "verbose") {
           configService.getVerbose().then((vm) => {
             setVerboseMode(vm);
