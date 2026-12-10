@@ -162,6 +162,7 @@ async def process_creator_attachments(
     image_contents: list[tuple[str, str, bytes]] = []
     video_contents: list[tuple[str, str, bytes]] = []
     audio_contents: list[tuple[str, str, bytes]] = []
+    mime_map: dict[str, str | None] = {}
     if not files:
         return file_contents, raw_files, image_contents, video_contents, audio_contents
 
@@ -208,6 +209,7 @@ async def process_creator_attachments(
             if total_bytes > _CREATOR_MAX_TOTAL_BYTES:
                 raise ValueError("Los adjuntos superan 25 MB en total.")
             raw_files.append((filename, content, None))
+            mime_map[filename] = None
             content_type = getattr(file, "content_type", None)
             if is_image_upload(filename, content_type):
                 if not content:
@@ -221,6 +223,7 @@ async def process_creator_attachments(
                         f"Formato de imagen no compatible: {filename}. "
                         "Usá GIF, JPEG, PNG o WebP."
                     )
+                mime_map[filename] = mime_type
                 effective_model = model or getattr(agent, "_resolved_model", None)
                 effective_provider = provider or getattr(agent, "provider", None)
                 supports_img = await asyncio.to_thread(
@@ -257,8 +260,14 @@ async def process_creator_attachments(
                     raise ValueError(
                         f"Formato de video no compatible: {filename}. Usá MP4 o MOV."
                     )
+                mime_map[filename] = mime_type
                 file_contents.append(
                     (filename, "[Video adjunto; contenido audiovisual disponible para el modelo.]")
+                )
+                raw_files[-1] = (
+                    filename,
+                    content,
+                    "[Video adjunto; contenido audiovisual disponible para el modelo.]",
                 )
                 video_contents.append((filename, mime_type, content))
                 continue
@@ -273,6 +282,7 @@ async def process_creator_attachments(
                     raise ValueError(
                         f"Formato de audio no compatible o ambiguo: {filename}."
                     )
+                mime_map[filename] = mime_type
                 effective_model = model or getattr(agent, "_resolved_model", None)
                 effective_provider = provider or getattr(agent, "provider", None)
                 supports_audio = await asyncio.to_thread(
@@ -285,6 +295,11 @@ async def process_creator_attachments(
                 if supports_audio:
                     file_contents.append(
                         (filename, "[Audio adjunto; contenido de audio disponible para el modelo.]")
+                    )
+                    raw_files[-1] = (
+                        filename,
+                        content,
+                        "[Audio adjunto; contenido de audio disponible para el modelo.]",
                     )
                     audio_contents.append((filename, mime_type, content))
                     continue
@@ -345,7 +360,7 @@ async def process_creator_attachments(
                             len(blob),
                             blob,
                             transcription,
-                            None,
+                            mime_map.get(filename),
                             now,
                         ),
                     )

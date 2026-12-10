@@ -317,6 +317,105 @@ class CreatorSessionManager:
         finally:
             conn.close()
 
+    def load_image_attachments(
+        self,
+        session_id: str,
+        turn_numbers: set[int],
+    ) -> dict[int, list[tuple[str, bytes, str | None, str]]]:
+        """Load image attachment bytes and descriptions for selected turns.
+
+        Args:
+            session_id: The creator conversation identifier.
+            turn_numbers: User-message turns whose image attachments are needed.
+
+        Returns:
+            Image filename, bytes, optional description/OCR, and MIME type grouped
+            by turn number.
+
+        Raises:
+            sqlite3.Error: If the database query fails.
+        """
+        from backend.agent.session import query_image_attachments
+
+        conn = self._get_connection()
+        try:
+            return query_image_attachments(conn, session_id, turn_numbers)
+        except sqlite3.Error as exc:
+            log_error(str(exc), source="backend/agent/creator_session.py:load_image_attachments")
+            logger.exception(
+                "Failed to load image attachments for creator '%s'",
+                session_id,
+            )
+            raise
+        finally:
+            conn.close()
+
+    def load_text_attachments(
+        self,
+        session_id: str,
+        turn_numbers: set[int],
+    ) -> dict[int, list[tuple[str, bytes, str | None, str]]]:
+        """Load text-like attachment content and transcription for turns.
+
+        Args:
+            session_id: The creator conversation identifier.
+            turn_numbers: User-message turns whose text attachments are needed.
+
+        Returns:
+            Text filename, bytes, optional transcription, and MIME type grouped
+            by turn number.
+
+        Raises:
+            sqlite3.Error: If the database query fails.
+        """
+        from backend.agent.session import query_text_attachments
+
+        conn = self._get_connection()
+        try:
+            return query_text_attachments(conn, session_id, turn_numbers)
+        except sqlite3.Error as exc:
+            log_error(str(exc), source="backend/agent/creator_session.py:load_text_attachments")
+            logger.exception(
+                "Failed to load text attachments for creator '%s'",
+                session_id,
+            )
+            raise
+        finally:
+            conn.close()
+
+    def load_video_attachments(
+        self,
+        session_id: str,
+        turn_numbers: set[int],
+    ) -> dict[int, list[tuple[str, bytes, str | None, str]]]:
+        """Load video attachment bytes and placeholders for selected turns.
+
+        Args:
+            session_id: The creator conversation identifier.
+            turn_numbers: User-message turns whose video attachments are needed.
+
+        Returns:
+            Video filename, bytes, optional transcription, and MIME type grouped
+            by turn number.
+
+        Raises:
+            sqlite3.Error: If the database query fails.
+        """
+        from backend.agent.session import query_video_attachments
+
+        conn = self._get_connection()
+        try:
+            return query_video_attachments(conn, session_id, turn_numbers)
+        except sqlite3.Error as exc:
+            log_error(str(exc), source="backend/agent/creator_session.py:load_video_attachments")
+            logger.exception(
+                "Failed to load video attachments for creator '%s'",
+                session_id,
+            )
+            raise
+        finally:
+            conn.close()
+
     def get_last_assistant_message(self, session_id: str, turn_number: int) -> dict | None:
         """Return the last assistant message dict of the given turn.
 

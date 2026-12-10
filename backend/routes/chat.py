@@ -464,6 +464,8 @@ async def chat_endpoint(
                         },
                     )
                 audio_contents.append((filename, mime_type, content))
+                audio_placeholder = "[Audio adjunto; contenido de audio disponible para el modelo.]"
+                file_contents.append((filename, audio_placeholder))
                 guardrail_file_contents.append(
                     (
                         filename,
