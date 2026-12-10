@@ -1,0 +1,215 @@
+"""Session resources command: view and set skills/tools/agents/RAG of the turn."""
+
+from __future__ import annotations
+
+import logging
+
+from backend.event_bus import event_bus
+
+logger = logging.getLogger(__name__)
+
+_RESOURCE_FIELDS = ("agentes", "tools", "skills", "rag")
+
+
+class ResourceCommandsMixin:
+    """``/recursos``."""
+
+    def _available_resources(self) -> dict[str, list[str]]:
+        """List the selectable names for each resource field.
+
+        Returns:
+            Mapping of field to available names.
+        """
+        available: dict[str, list[str]] = {f: [] for f in _RESOURCE_FIELDS}
+        try:
+            from backend.agent.utils.agent_helpers import (
+                get_agents_list,
+                get_skills_list,
+                get_tools_list,
+            )
+
+            available["skills"] = [str(s.get("name")) for s in (get_skills_list() or []) if s.get("name")]
+            available["tools"] = [str(t.get("name")) for t in (get_tools_list() or []) if t.get("name")]
+            available["agentes"] = [str(a.get("name")) for a in (get_agents_list() or []) if a.get("name")]
+        except Exception as exc:
+            logger.warning("No se pudieron listar recursos: %s", exc)
+        try:
+            from backend.agent.utils.rag_helpers import list_collections
+
+            available["rag"] = [str(c) for c in (list_collections() or [])]
+        except Exception as exc:
+            logger.warning("No se pudieron listar colecciones RAG: %s", exc)
+        return available
+
+    def _current_resources(self, chat_id: int) -> tuple[str, dict[str, list[str]]] | None:
+        """Read the effective resources of the active session.
+
+        Args:
+            chat_id: Telegram chat id.
+
+        Returns:
+            The scope label and the resources dict, or None without session.
+        """
+        from backend.agent.utils.chat_helpers import read_chat_config
+
+        sid = self._active_session(chat_id)
+        if not sid:
+            return None
+        cfg = read_chat_config(sid, None)
+        if cfg.target.type == "agent" and cfg.target.name:
+            scope = f"agente {cfg.target.name}"
+            res = cfg.agent_resources.get(cfg.target.name)
+            current = res.model_dump(mode="json") if res is not None else {f: [] for f in _RESOURCE_FIELDS}
+        else:
+            scope = "router"
+            current = cfg.resources.model_dump(mode="json")
+        return scope, {f: list(current.get(f) or []) for f in _RESOURCE_FIELDS}
+
+    async def _cmd_recursos(self, chat_id: int, arg: str | None = None) -> None:
+        """Answer ``/recursos``: show and edit the turn resources.
+
+        Same storage as the UI resources panel: ``resources`` when the
+        target is the router, ``agent_resources[name]`` when the target is
+        an agent. Persisted via
+        ``SessionManager.update_session_chat_config`` (same storage used by
+        ``PUT /api/sessions/{id}/config``).
+
+        Args:
+            chat_id: Telegram chat id.
+            arg: Optional ``"<campo>=<n1,n2>"`` or ``"limpiar"``; when None
+                the bot asks for the field first.
+        """
+        sid = self._active_session(chat_id)
+        if not sid:
+            await self.send_message(chat_id, "No hay sesión activa.")
+            return
+        try:
+            scope, current = self._current_resources(chat_id) or ("router", {})
+        except Exception as exc:
+            logger.warning("No se pudo leer recursos: %s", exc)
+            await self.send_message(chat_id, "No se pudo leer la configuración de la sesión.")
+            return
+
+        if not arg:
+            self._awaiting[chat_id] = "recursos_campo"
+            lines = [f"Recursos actuales ({scope}):"]
+            for f in _RESOURCE_FIELDS:
+                vals = current.get(f) or []
+                lines.append(f"- {f}: {', '.join(vals) if vals else '—'}")
+            lines.append("¿Qué campo cambiás? (agentes, tools, skills, rag, limpiar, o 'cancelar')")
+            await self.send_message(chat_id, "\n".join(lines))
+            return
+        await self._apply_recursos(chat_id, arg)
+
+    async def _process_recursos_campo(self, chat_id: int, text: str) -> None:
+        """Process the field answer of the ``/recursos`` question flow.
+
+        Args:
+            chat_id: Telegram chat id.
+            text: Field name or ``"limpiar"``.
+        """
+        field = text.strip().lower()
+        if field == "limpiar":
+            await self._apply_recursos(chat_id, "limpiar")
+            return
+        if field not in _RESOURCE_FIELDS:
+            await self.send_message(chat_id, f"Campo inválido. Usá: {', '.join(_RESOURCE_FIELDS)}.")
+            return
+        available = self._available_resources().get(field, [])
+        self._mode_data[chat_id] = {"recursos_field": field}
+        self._awaiting[chat_id] = "recursos_valor"
+        lines = [f"¿Qué {field} usás? (separados por coma, o 'cancelar')"]
+        lines.extend(f"- {n}" for n in available[:60])
+        if len(available) > 60:
+            lines.append(f"... y {len(available) - 60} más")
+        await self.send_message(chat_id, "\n".join(lines))
+
+    async def _process_recursos_valor(self, chat_id: int, text: str) -> None:
+        """Process the value answer of the ``/recursos`` question flow.
+
+        Args:
+            chat_id: Telegram chat id.
+            text: Comma-separated resource names.
+        """
+        pending = self._mode_data.pop(chat_id, {}) if isinstance(self._mode_data.get(chat_id), dict) else {}
+        field = pending.get("recursos_field")
+        if field not in _RESOURCE_FIELDS:
+            await self.send_message(chat_id, "Flujo inválido, empezá de nuevo con /recursos.")
+            return
+        await self._apply_recursos(chat_id, f"{field}={text.strip()}")
+
+    async def _apply_recursos(self, chat_id: int, text: str) -> None:
+        """Apply a resource change from ``"<campo>=<n1,n2>"`` or ``"limpiar"``.
+
+        Args:
+            chat_id: Telegram chat id.
+            text: Field assignment or ``"limpiar"``.
+        """
+        from backend.agent.session_config import SessionResources
+        from backend.agent.utils.chat_helpers import read_chat_config
+
+        sid = self._active_session(chat_id)
+        if not sid:
+            await self.send_message(chat_id, "No hay sesión activa.")
+            return
+        raw = text.strip()
+        if raw.lower() == "limpiar":
+            fields = {f: [] for f in _RESOURCE_FIELDS}
+        elif "=" in raw:
+            field, _, names = raw.partition("=")
+            field = field.strip().lower()
+            if field not in _RESOURCE_FIELDS:
+                await self.send_message(chat_id, f"Campo inválido. Usá: {', '.join(_RESOURCE_FIELDS)}.")
+                return
+            wanted = [n.strip() for n in names.split(",") if n.strip()]
+            available = self._available_resources().get(field, [])
+            unknown = [n for n in wanted if n not in available]
+            if unknown:
+                await self.send_message(chat_id, f"No existen en {field}: {', '.join(unknown)}.")
+                return
+            fields = {field: wanted}
+        else:
+            await self.send_message(chat_id, "Formato: <campo>=<n1,n2> o 'limpiar'.")
+            return
+
+        try:
+            cfg = read_chat_config(sid, None)
+        except Exception as exc:
+            logger.warning("No se pudo leer chat_config: %s", exc)
+            await self.send_message(chat_id, "No se pudo leer la configuración de la sesión.")
+            return
+        if cfg.target.type == "agent" and cfg.target.name:
+            res = cfg.agent_resources.get(cfg.target.name)
+            data = res.model_dump(mode="json") if res is not None else {f: [] for f in _RESOURCE_FIELDS}
+            for f, vals in fields.items():
+                data[f] = vals
+            cfg.agent_resources[cfg.target.name] = SessionResources.model_validate(data)
+            scope = f"agente {cfg.target.name}"
+        else:
+            data = cfg.resources.model_dump(mode="json")
+            for f, vals in fields.items():
+                data[f] = vals
+            cfg.resources = SessionResources.model_validate(data)
+            scope = "router"
+        try:
+            result = self.session_manager.update_session_chat_config(
+                sid, cfg.model_dump(mode="json")
+            )
+        except Exception as exc:
+            logger.warning("No se pudieron guardar recursos: %s", exc)
+            await self.send_message(chat_id, f"No se pudieron guardar recursos: {exc}")
+            return
+        if result.get("status") != "success":
+            await self.send_message(chat_id, result.get("message") or "No se pudieron guardar recursos.")
+            return
+        await event_bus.emit({
+            "type": "telegram_command",
+            "command": "recursos",
+            "session_id": sid,
+            "chat_id": chat_id,
+        })
+        if raw.lower() == "limpiar":
+            await self.send_message(chat_id, f"Recursos limpiados ({scope}).")
+        else:
+            summary = ", ".join(f"{f}={','.join(v)}" for f, v in fields.items())
+            await self.send_message(chat_id, f"Recursos actualizados ({scope}): {summary}.")

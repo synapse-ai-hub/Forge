@@ -33,6 +33,7 @@ from backend.telegram.rag_flow import RagFlowMixin
 from backend.telegram.downloads import DownloadsMixin
 from backend.telegram.commands.sessions import SessionCommandsMixin
 from backend.telegram.commands.target import TargetCommandsMixin
+from backend.telegram.commands.resources import ResourceCommandsMixin
 from backend.telegram.commands.models import ModelCommandsMixin
 from backend.telegram.commands.listings import ListingCommandsMixin
 from backend.telegram.commands.billing import BillingCommandsMixin
@@ -58,6 +59,7 @@ class TelegramBot(
     DownloadsMixin,
     SessionCommandsMixin,
     TargetCommandsMixin,
+    ResourceCommandsMixin,
     ModelCommandsMixin,
     ListingCommandsMixin,
     BillingCommandsMixin,

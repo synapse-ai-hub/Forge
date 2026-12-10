@@ -309,6 +309,8 @@ class DispatchMixin:
             await self._cmd_actual(chat_id)
         elif cmd == "/agente":
             await self._cmd_agente(chat_id, arg or None)
+        elif cmd == "/recursos":
+            await self._cmd_recursos(chat_id, arg or None)
         elif cmd == "/contexto":
             await self._cmd_contexto(chat_id)
         elif cmd == "/borrar":
@@ -374,6 +376,10 @@ class DispatchMixin:
             await self._cmd_renombrar(chat_id, text)
         elif cmd == "agente":
             await self._cmd_agente(chat_id, text)
+        elif cmd == "recursos_campo":
+            await self._process_recursos_campo(chat_id, text)
+        elif cmd == "recursos_valor":
+            await self._process_recursos_valor(chat_id, text)
         elif cmd == "proveedor":
             await self._cmd_proveedor(chat_id, text)
         elif cmd == "modelo":
