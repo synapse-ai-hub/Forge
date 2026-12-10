@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 
+from backend.telegram.commands.formatting import format_int_es, format_usd
 from backend.telegram.commands.selection import numbered, pick
 
 logger = logging.getLogger(__name__)
@@ -14,6 +15,9 @@ class BillingCommandsMixin:
     async def _cmd_usage(self, chat_id: int) -> None:
         """Show usage metrics per provider.
 
+        Numbers reuse the web UI format (BillingTab.tsx: tokens with
+        ``toLocaleString()``, costs with ``$`` + ``toFixed(2)``).
+
         Args:
             chat_id: Telegram chat id.
         """
@@ -23,16 +27,27 @@ class BillingCommandsMixin:
             if not spend:
                 await self.send_message(chat_id, "No hay datos de uso aún.")
                 return
-            lines = ["**Uso por proveedor/modelo:**\n"]
+            lines = ["Uso por proveedor/modelo:"]
+            total_cost = 0.0
+            total_tokens = 0
             for s in spend:
-                provider = s.get("provider", "?")
-                model = s.get("model", "?")
-                tokens = s.get("total_tokens", 0)
-                cost = s.get("cost_total", 0.0)
-                lines.append(f"- {provider}/{model}: {tokens} tokens, ${cost:.4f}")
-            total_cost = sum(s.get("cost_total", 0.0) for s in spend)
-            total_tokens = sum(s.get("total_tokens", 0) for s in spend)
-            lines.append(f"\n**Total:** {total_tokens} tokens, ${total_cost:.4f}")
+                if not isinstance(s, dict):
+                    continue
+                provider = s.get("provider") or "?"
+                model = s.get("model") or "?"
+                try:
+                    tokens = int(s.get("total_tokens", 0) or 0)
+                except (ValueError, TypeError, OverflowError):
+                    tokens = 0
+                try:
+                    cost = float(s.get("cost_total", 0.0) or 0.0)
+                except (ValueError, TypeError):
+                    cost = 0.0
+                lines.append(f"- {provider}/{model}: {format_int_es(tokens)} tokens, {format_usd(cost)}")
+                total_tokens += tokens
+                total_cost += cost
+            # Plain-text condensation of the _cmd_usage total, not a literal copy of the BillingTab breakdown.
+            lines.append(f"\nTotal: {format_int_es(total_tokens)} tokens, {format_usd(total_cost)}")
             await self.send_message(chat_id, "\n".join(lines))
         except Exception as exc:
             logger.warning("Error in /usage: %s", exc)
@@ -55,26 +70,31 @@ class BillingCommandsMixin:
             providers_with_keys = [p["provider"] for p in configured if p.get("configured")]
 
             if not providers_with_keys:
-                await self.send_message(chat_id, "No hay providers configurados.")
+                await self.send_message(chat_id, "No hay proveedores configurados.")
                 return
 
             # Show current limits
-            lines = ["**Configuración de billing:**\n"]
+            lines = ["Configuración de facturación:"]
             has_limits = False
             for p in providers_with_keys:
                 config = get_spend_config(p, None)
-                if config and config.get("limit_amount", 0) > 0:
+                try:
+                    limit_raw = config.get("limit_amount", 0) if isinstance(config, dict) else 0
+                    limit_amount = float(limit_raw or 0.0)
+                except (ValueError, TypeError):
+                    limit_amount = 0.0
+                if limit_amount > 0:
                     has_limits = True
-                    lines.append(f"- {p}: ${config['limit_amount']:.2f}")
+                    lines.append(f"- {p}: {format_usd(limit_amount)}")
 
             if not has_limits:
-                lines.append("Sin límites configurados.")
+                lines.append("Sin límites configurados")
 
             await self.send_message(chat_id, "\n".join(lines))
             await self._billing_menu(chat_id)
         except Exception as exc:
             logger.warning("Error in /billing: %s", exc)
-            await self.send_message(chat_id, "Error al obtener billing.")
+            await self.send_message(chat_id, "Error al obtener facturación.")
 
     _BILLING_OPTIONS = ("Ver gasto actual", "Configurar límite")
 
@@ -103,7 +123,7 @@ class BillingCommandsMixin:
             configured = list_configured()
             providers = [p["provider"] for p in configured if p.get("configured")]
             if not providers:
-                await self.send_message(chat_id, "No hay providers configurados.")
+                await self.send_message(chat_id, "No hay proveedores configurados.")
                 return
             self._awaiting[chat_id] = "billing_provider"
             message = numbered("¿Proveedor?", providers)
@@ -111,8 +131,8 @@ class BillingCommandsMixin:
                 message = f"{error} Probá de nuevo.\n{message}"
             await self.send_message(chat_id, message)
         except Exception as exc:
-            logger.warning("Error al obtener providers: %s", exc)
-            await self._billing_menu(chat_id, error="Error al obtener providers.")
+            logger.warning("Error al obtener proveedores: %s", exc)
+            await self._billing_menu(chat_id, error="Error al obtener proveedores.")
 
     async def _process_billing_awaiting(self, chat_id: int, cmd: str, text: str) -> None:
         """Process billing awaiting responses.
@@ -136,15 +156,27 @@ class BillingCommandsMixin:
                     if not spend:
                         await self.send_message(chat_id, "No hay datos de gasto.")
                     else:
-                        lines = ["**Gasto actual:**\n"]
+                        lines = ["Gasto actual:"]
+                        total_cost = 0.0
+                        total_tokens = 0
                         for s in spend:
-                            provider = s.get("provider", "?")
-                            model = s.get("model", "?")
-                            tokens = s.get("total_tokens", 0)
-                            cost = s.get("cost_total", 0.0)
-                            lines.append(f"- {provider}/{model}: {tokens} tokens, ${cost:.4f}")
-                        total_cost = sum(s.get("cost_total", 0.0) for s in spend)
-                        lines.append(f"\n**Total:** ${total_cost:.4f}")
+                            if not isinstance(s, dict):
+                                continue
+                            provider = s.get("provider") or "?"
+                            model = s.get("model") or "?"
+                            try:
+                                tokens = int(s.get("total_tokens", 0) or 0)
+                            except (ValueError, TypeError, OverflowError):
+                                tokens = 0
+                            try:
+                                cost = float(s.get("cost_total", 0.0) or 0.0)
+                            except (ValueError, TypeError):
+                                cost = 0.0
+                            lines.append(f"- {provider}/{model}: {format_int_es(tokens)} tokens, {format_usd(cost)}")
+                            total_tokens += tokens
+                            total_cost += cost
+                        # Plain-text condensation of the _cmd_usage total, not a literal copy of the BillingTab breakdown.
+                        lines.append(f"\nTotal: {format_int_es(total_tokens)} tokens, {format_usd(total_cost)}")
                         await self.send_message(chat_id, "\n".join(lines))
                 except Exception as exc:
                     logger.warning("Error al obtener gasto: %s", exc)
@@ -245,5 +277,5 @@ class BillingCommandsMixin:
         msg: str = f"Límite configurado: {provider}"
         if model:
             msg += f"/{model}"
-        msg += f" = ${limit:.2f}"
+        msg += f" = {format_usd(limit)}"
         await self.send_message(chat_id, msg)

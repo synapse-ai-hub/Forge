@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 
+from backend.telegram.commands.formatting import format_int_es, format_usd
 from backend.telegram.commands.selection import numbered, pick
 
 logger = logging.getLogger(__name__)
@@ -345,6 +346,10 @@ class MiscCommandsMixin:
     async def _cmd_metricas(self, chat_id: int) -> None:
         """Answer ``/metricas``: show billing statistics as plain text.
 
+        Numbers reuse the web UI format (MetricsModal.tsx ``formatNumber``
+        with ``toLocaleString("es-AR")`` for counts and ``$`` + ``toFixed(2)``
+        for costs).
+
         Args:
             chat_id: Telegram chat id.
         """
@@ -356,14 +361,28 @@ class MiscCommandsMixin:
             logger.warning("No se pudieron leer métricas: %s", exc)
             await self.send_message(chat_id, "No se pudieron leer las métricas.")
             return
-        data = (result.get("data") if isinstance(result, dict) else {}) or {}
-        totals = data.get("totals") or {}
-        lines = [
-            "Métricas:",
-            f"Solicitudes: {totals.get('requests', 0)}",
-            f"Tokens: {totals.get('total_tokens', 0)}",
-            f"Costo: {totals.get('cost', 0)}",
-        ]
-        for p in data.get("by_provider") or []:
-            lines.append(f"- {p.get('provider')}: {p.get('total_tokens', 0)} tokens, {p.get('cost', 0)}")
-        await self.send_message(chat_id, "\n".join(lines))
+        try:
+            data = (result.get("data") if isinstance(result, dict) else {}) or {}
+            if not isinstance(data, dict):
+                data = {}
+            totals = data.get("totals") or {}
+            if not isinstance(totals, dict):
+                totals = {}
+            lines = [
+                "Métricas:",
+                f"Solicitudes: {format_int_es(totals.get('requests', 0))}",
+                f"Tokens: {format_int_es(totals.get('total_tokens', 0))}",
+                f"Costo: {format_usd(totals.get('cost', 0))}",
+            ]
+            by_provider = data.get("by_provider") or []
+            if not isinstance(by_provider, list):
+                by_provider = []
+            for p in by_provider:
+                if not isinstance(p, dict):
+                    continue
+                provider = p.get("provider") or "?"
+                lines.append(f"- {provider}: {format_int_es(p.get('total_tokens', 0))} tokens, {format_usd(p.get('cost', 0))}")
+            await self.send_message(chat_id, "\n".join(lines))
+        except Exception as exc:
+            logger.warning("No se pudieron mostrar métricas: %s", exc)
+            await self.send_message(chat_id, "No se pudieron leer las métricas.")
