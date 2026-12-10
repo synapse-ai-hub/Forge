@@ -122,12 +122,37 @@ class DispatchMixin:
         format they go native; otherwise they are transcribed with Groq
         Whisper like the UI without native audio support.
 
+        Before emitting, the attachments are pre-validated with the same
+        limits and model capabilities as ``POST /api/chat`` (single source
+        of truth in ``backend.routes.chat`` and
+        ``backend.agent.utils.media_inputs``). Rejected files are answered
+        in Telegram with the reason in Spanish and the event is not emitted,
+        so nothing is lost silently.
+
         Args:
             chat_id: Telegram chat id.
             message: The Telegram message carrying media.
         """
         import asyncio
         import base64
+
+        from backend.agent.utils.media_inputs import (
+            get_audio_mime_type,
+            get_image_mime_type,
+            get_video_mime_type,
+            is_audio_upload,
+            is_image_upload,
+            is_video_upload,
+            model_supports_video_input,
+        )
+        from backend.routes.chat import (
+            MAX_ATTACHMENTS,
+            MAX_AUDIO_FILE_SIZE_BYTES,
+            MAX_FILE_SIZE_BYTES,
+            MAX_TOTAL_SIZE_BYTES,
+            MAX_TOTAL_SIZE_MB,
+            MAX_VIDEO_FILE_SIZE_BYTES,
+        )
 
         caption = message.get("caption") or message.get("text") or ""
         # RAG mode keeps its upload path.
@@ -136,8 +161,9 @@ class DispatchMixin:
             return
         session_id = self._active_session(chat_id)
         runtime_provider, runtime_model = self._resolve_runtime_model(session_id)
-        items: list[dict] = []
+        raw_items: list[tuple[str, str, bytes]] = []
         fallback_texts: list[str] = []
+        downloaded_any = False
         document = message.get("document")
         photo = message.get("photo")
         video = message.get("video")
@@ -184,6 +210,12 @@ class DispatchMixin:
                 voice.get("file_id"),
                 True,
             ))
+        if len([c for c in candidates if c[2]]) > MAX_ATTACHMENTS:
+            await self.send_message(
+                chat_id,
+                f"Se permiten hasta {MAX_ATTACHMENTS} archivos por mensaje.",
+            )
+            return
         for filename, mime, file_id, is_audio in candidates:
             if not file_id:
                 continue
@@ -193,29 +225,137 @@ class DispatchMixin:
                 logger.warning("No se pudo descargar el archivo de Telegram: %s", exc)
                 await self.send_message(chat_id, f"No pude descargar el archivo: {exc}")
                 return
-            if is_audio and not await asyncio.to_thread(
-                self._model_supports_audio,
-                runtime_provider,
-                runtime_model,
-                mime or "application/octet-stream",
-                len(content),
-            ):
-                try:
-                    transcript = await self._transcribe(content)
-                except Exception as exc:
-                    logger.warning("Failed to transcribe voice: %s", exc)
-                    await self.send_message(chat_id, "No pude transcribir la nota de voz.")
-                    return
-                if transcript.strip():
-                    fallback_texts.append(transcript.strip())
-                continue
-            items.append({
+            downloaded_any = True
+            declared = mime or "application/octet-stream"
+            try:
+                if is_audio or is_audio_upload(filename, declared):
+                    audio_mime = get_audio_mime_type(filename, declared, content)
+                    if audio_mime is None:
+                        await self.send_message(
+                            chat_id,
+                            f"Formato de audio no compatible o ambiguo: {filename}.",
+                        )
+                        return
+                    if not content:
+                        await self.send_message(chat_id, f"El audio {filename} está vacío.")
+                        return
+                    if len(content) > MAX_AUDIO_FILE_SIZE_BYTES:
+                        await self.send_message(
+                            chat_id,
+                            f"El audio {filename} supera el límite de 25 MB.",
+                        )
+                        return
+                    if not await asyncio.to_thread(
+                        self._model_supports_audio,
+                        runtime_provider,
+                        runtime_model,
+                        audio_mime,
+                        len(content),
+                    ):
+                        try:
+                            transcript = await self._transcribe(content)
+                        except Exception as exc:
+                            logger.warning("Failed to transcribe voice: %s", exc)
+                            await self.send_message(chat_id, "No pude transcribir la nota de voz.")
+                            return
+                        if transcript.strip():
+                            fallback_texts.append(transcript.strip())
+                        continue
+                    raw_items.append((filename, audio_mime, content))
+                elif is_image_upload(filename, declared):
+                    image_mime = get_image_mime_type(filename, declared)
+                    if image_mime is None:
+                        await self.send_message(
+                            chat_id,
+                            f"Formato de imagen no compatible: {filename}. Usá GIF, JPEG, PNG o WebP.",
+                        )
+                        return
+                    if not content:
+                        await self.send_message(chat_id, f"La imagen {filename} está vacía.")
+                        return
+                    if len(content) > MAX_FILE_SIZE_BYTES:
+                        await self.send_message(
+                            chat_id,
+                            f"El archivo {filename} supera el límite de 10 MB.",
+                        )
+                        return
+                    raw_items.append((filename, image_mime, content))
+                elif is_video_upload(filename, declared):
+                    video_mime = get_video_mime_type(filename, declared)
+                    if video_mime is None:
+                        await self.send_message(
+                            chat_id,
+                            f"Formato de video no compatible: {filename}. Usá MP4 o MOV.",
+                        )
+                        return
+                    if not content:
+                        await self.send_message(chat_id, f"El video {filename} está vacío.")
+                        return
+                    if len(content) > MAX_VIDEO_FILE_SIZE_BYTES:
+                        await self.send_message(
+                            chat_id,
+                            f"El video {filename} supera el límite de 100 MB.",
+                        )
+                        return
+                    raw_items.append((filename, video_mime, content))
+                else:
+                    raw_items.append((filename, declared, content))
+            except Exception as exc:
+                logger.warning("No se pudo validar el archivo de Telegram %s: %s", filename, exc)
+                await self.send_message(chat_id, f"No pude procesar el archivo {filename}: {exc}")
+                return
+        if sum(len(content) for _, _, content in raw_items) > MAX_TOTAL_SIZE_BYTES:
+            await self.send_message(
+                chat_id,
+                f"Los archivos superan el límite total de {MAX_TOTAL_SIZE_MB} MB.",
+            )
+            return
+        has_video = any(
+            is_video_upload(name, mime) for name, mime, _ in raw_items
+        )
+        has_audio = any(
+            is_audio_upload(name, mime) for name, mime, _ in raw_items
+        )
+        if has_video and not await asyncio.to_thread(
+            model_supports_video_input,
+            runtime_provider,
+            runtime_model,
+        ):
+            await self.send_message(
+                chat_id,
+                "El modelo seleccionado no admite videos de entrada.",
+            )
+            return
+        if has_video and has_audio:
+            try:
+                from backend.agent.llm.api_type import _resolve_api_type
+
+                _, api_type = _resolve_api_type(runtime_provider)
+            except Exception as exc:
+                logger.warning("No se pudo resolver el tipo de API: %s", exc)
+                api_type = ""
+            if api_type == "openai-compatible":
+                await self.send_message(
+                    chat_id,
+                    "El endpoint de OpenAI usado para video no admite "
+                    "entrada de audio en la misma solicitud.",
+                )
+                return
+        items: list[dict] = [
+            {
                 "name": filename,
-                "mime": mime or "application/octet-stream",
+                "mime": mime,
                 "b64": base64.b64encode(content).decode("ascii"),
-            })
+            }
+            for filename, mime, content in raw_items
+        ]
         text = "\n".join([caption.strip(), *fallback_texts]).strip() if (caption or fallback_texts) else ""
         if not items and not text:
+            if downloaded_any:
+                await self.send_message(
+                    chat_id,
+                    "No pude obtener contenido de los archivos recibidos.",
+                )
             return
         await event_bus.emit({
             "type": "telegram_message",
