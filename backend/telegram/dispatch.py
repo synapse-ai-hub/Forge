@@ -326,11 +326,15 @@ class DispatchMixin:
         elif cmd == "/modelo":
             await self._cmd_modelo(chat_id)
         elif cmd == "/parametros":
-            await self._cmd_parametros(chat_id)
+            await self._cmd_parametros(chat_id, arg or None)
         elif cmd == "/router":
-            await self._cmd_router(chat_id)
+            await self._cmd_router(chat_id, arg or None)
         elif cmd == "/decision":
-            await self._cmd_decision(chat_id)
+            await self._cmd_decision(chat_id, arg or None)
+        elif cmd == "/verbose":
+            await self._cmd_verbose(chat_id, arg or None)
+        elif cmd == "/limite":
+            await self._cmd_limite(chat_id, arg or None)
         elif cmd == "/skills":
             await self._cmd_skills(chat_id)
         elif cmd == "/tools":

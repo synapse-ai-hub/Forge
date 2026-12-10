@@ -35,6 +35,7 @@ from backend.telegram.commands.sessions import SessionCommandsMixin
 from backend.telegram.commands.target import TargetCommandsMixin
 from backend.telegram.commands.resources import ResourceCommandsMixin
 from backend.telegram.commands.workflows import WorkflowCommandsMixin
+from backend.telegram.commands.settings import SettingsCommandsMixin
 from backend.telegram.commands.models import ModelCommandsMixin
 from backend.telegram.commands.listings import ListingCommandsMixin
 from backend.telegram.commands.billing import BillingCommandsMixin
@@ -62,6 +63,7 @@ class TelegramBot(
     TargetCommandsMixin,
     ResourceCommandsMixin,
     WorkflowCommandsMixin,
+    SettingsCommandsMixin,
     ModelCommandsMixin,
     ListingCommandsMixin,
     BillingCommandsMixin,
