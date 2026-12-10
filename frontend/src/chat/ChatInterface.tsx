@@ -206,6 +206,13 @@ export interface ChatInterfaceHandle {
   }) => void;
   /** Show or hide the context-window loading indicator. */
   setContextLoading: (loading: boolean) => void;
+  /**
+   * Start a new conversation (same path as the human button).
+   *
+   * Cancels the stream, resolves any pending memory approval and resets
+   * the composer before delegating to onNewChat.
+   */
+  newConversation: () => void;
 }
 
 export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>(
@@ -1507,8 +1514,9 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       setContextPercent: applyContextPercent,
       setContextInfo: applyContextInfo,
       setContextLoading: applyContextLoading,
+      newConversation: handleNewConversation,
     }),
-    [sendMessage, applyContextPercent, applyContextInfo, applyContextLoading],
+    [sendMessage, applyContextPercent, applyContextInfo, applyContextLoading, handleNewConversation],
   );
 
   /* ---- send button / Enter ---- */

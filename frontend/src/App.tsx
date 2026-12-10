@@ -514,7 +514,22 @@ const handleTelegramToggle = useCallback((val: boolean) => {
           if (sessionId) {
             handleSelectSession(sessionId);
           }
-        } else if (command === "borrar" || command === "renombrar") {
+        } else if (command === "borrar") {
+          // Mirror the human delete path: when the deleted session is the
+          // open one, run the same new-conversation flow as the UI button
+          // (cancels the stream and resolves any pending memory approval);
+          // otherwise just refresh the list.
+          const deletedSessionId: string | null = data.session_id || null;
+          if (deletedSessionId && deletedSessionId === currentSessionIdRef.current) {
+            if (chatRef.current?.newConversation) {
+              chatRef.current.newConversation();
+            } else {
+              handleNewChat();
+            }
+          } else {
+            setRefreshTrigger((t) => t + 1);
+          }
+        } else if (command === "renombrar") {
           setRefreshTrigger((t) => t + 1);
         } else if (command === "recursos" || command === "agente" || command === "limite" || command === "modelo" || command === "proveedor" || command === "parametros") {
           // Telegram changed the session chat_config through the real

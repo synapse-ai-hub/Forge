@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 
+from backend.agent.utils.contract import validate_response
 from backend.event_bus import event_bus
 from backend.telegram.commands.selection import numbered, pick
 
@@ -267,17 +268,36 @@ class SessionCommandsMixin:
             )
             return
         try:
-            self.session_manager.delete_session(target["session_id"])
+            result = self.session_manager.delete_session(target["session_id"])
         except Exception as exc:
             logger.warning("No se pudo borrar la sesión: %s", exc)
             await self.send_message(chat_id, f"No se pudo borrar la sesión '{title}'.")
             return
-        if self._session.get(chat_id) == target["session_id"]:
+        try:
+            validated = validate_response(result)
+        except (TypeError, ValueError) as exc:
+            logger.warning("Respuesta inválida al borrar la sesión: %s", exc)
+            await self.send_message(chat_id, f"No se pudo borrar la sesión '{title}'.")
+            return
+        if validated.get("status") != "success":
+            await self.send_message(chat_id, f"No se pudo borrar la sesión '{title}'.")
+            return
+        if self._active_session(chat_id) == target["session_id"]:
             self._session[chat_id] = None
+            try:
+                self.session_manager.set_config("active_session", "")
+            except Exception as exc:
+                logger.warning("No se pudo limpiar la sesión activa: %s", exc)
         # Notify the frontend so the sidebar refreshes after the deletion.
-        await event_bus.emit({
-            "type": "telegram_command",
-            "command": "borrar",
-            "chat_id": chat_id,
-        })
+        # The deleted session_id lets the UI replicate the human delete path
+        # (new chat when the active session was deleted).
+        try:
+            await event_bus.emit({
+                "type": "telegram_command",
+                "command": "borrar",
+                "session_id": target["session_id"],
+                "chat_id": chat_id,
+            })
+        except Exception as exc:
+            logger.warning("No se pudo emitir telegram_command: %s", exc)
         await self.send_message(chat_id, f"Sesión '{title}' borrada.")
