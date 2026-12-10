@@ -335,6 +335,12 @@ class DispatchMixin:
             await self._cmd_verbose(chat_id, arg or None)
         elif cmd == "/limite":
             await self._cmd_limite(chat_id, arg or None)
+        elif cmd == "/feedback":
+            await self._cmd_feedback(chat_id, arg or None)
+        elif cmd == "/exportar":
+            await self._cmd_exportar(chat_id)
+        elif cmd == "/historial":
+            await self._cmd_historial(chat_id, arg or None)
         elif cmd == "/skills":
             await self._cmd_skills(chat_id)
         elif cmd == "/tools":
