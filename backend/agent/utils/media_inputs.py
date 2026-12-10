@@ -37,6 +37,8 @@ _AUDIO_MIME_BY_EXTENSION = {
     ".wav": "audio/wav",
     ".webm": "audio/webm",
 }
+_PDF_MIME = "application/pdf"
+_PDF_EXTENSION = ".pdf"
 _SUPPORTED_AUDIO_MIMES = frozenset({
     "audio/flac",
     "audio/mp4",
@@ -354,6 +356,65 @@ def model_supports_audio_input(
     else:
         return False
     return supported_format and _model_supports_input(provider, model, "audio")
+
+
+def is_pdf_upload(filename: str, mime_type: str | None = None) -> bool:
+    """Return whether an attachment is a PDF file.
+
+    Args:
+        filename: Uploaded file name.
+        mime_type: MIME type stored for the attachment, if available.
+
+    Returns:
+        ``True`` when the filename or MIME type identifies a PDF.
+    """
+    normalized_mime = (mime_type or "").strip().lower()
+    if normalized_mime == _PDF_MIME:
+        return True
+    return PurePath(filename).suffix.lower() == _PDF_EXTENSION
+
+
+def model_supports_pdf_input(provider: str | None, model: str | None) -> bool:
+    """Check whether a model accepts PDF files natively.
+
+    PDF support differs from generic text documents (TXT, MD, DOCX),
+    which always travel as transcription text. PDF is natively accepted
+    by several cloud models (Gemini, OpenAI-compatible with file input)
+    and never by LOCAL Ollama models in this codebase.
+
+    Args:
+        provider: Provider identifier, or ``None`` when it is unavailable.
+        model: Model identifier, or ``None`` when it is unavailable.
+
+    Returns:
+        ``True`` when the model can receive the PDF binary natively.
+    """
+    provider_name = (provider or "").strip()
+    model_name = (model or "").strip()
+    if not provider_name or not model_name:
+        return False
+    if provider_name.upper() == "LOCAL":
+        return False
+    try:
+        from backend.agent.llm.api_type import _resolve_api_type
+
+        _, api_type = _resolve_api_type(provider_name)
+        if api_type not in ("google", "openai-compatible", "anthropic"):
+            return False
+        if api_type == "google":
+            return True
+        return _model_supports_input(provider_name, model_name, "document") or _model_supports_input(
+            provider_name, model_name, "pdf"
+        ) or _model_supports_input(provider_name, model_name, "file")
+    except Exception as exc:
+        logger.warning(
+            "Could not read pdf-input capability for %s/%s: %s",
+            provider_name,
+            model_name,
+            exc,
+        )
+        log_error(str(exc), source="media_inputs.py:model_supports_pdf_input")
+        return False
 
 
 def build_multimodal_user_content(
