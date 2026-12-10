@@ -76,6 +76,19 @@ class ConversationCommandsMixin:
         if result.get("status") != "success":
             await self.send_message(chat_id, result.get("message") or "No se pudo guardar feedback.")
             return
+        try:
+            from backend.event_bus import event_bus
+
+            await event_bus.emit({
+                "type": "telegram_command",
+                "command": "feedback",
+                "session_id": sid,
+                "turn": turn,
+                "feedback_type": kind,
+                "chat_id": chat_id,
+            })
+        except Exception as exc:
+            logger.warning("No se pudo emitir telegram_command: %s", exc)
         await self.send_message(chat_id, f"Feedback {kind} guardado (turno {turn}).")
 
     async def _process_feedback(self, chat_id: int, text: str) -> None:

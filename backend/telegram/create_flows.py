@@ -294,6 +294,7 @@ class CreateFlowsMixin:
                     elif etype == "skill_result":
                         content = event.get("content") or {}
                         if content.get("status") == "success":
+                            await self._emit_created(chat_id, "skill")
                             await self.send_message(
                                 chat_id,
                                 content.get("message", "Skill creada exitosamente."),
@@ -373,6 +374,7 @@ class CreateFlowsMixin:
                             msg = str(content)
                             status = "success"
                         if status == "success":
+                            await self._emit_created(chat_id, "tool")
                             await self.send_message(chat_id, msg or "Tool creada.")
                         else:
                             await self.send_message(
@@ -458,6 +460,7 @@ class CreateFlowsMixin:
                             msg = str(content)
                             status = "success"
                         if status == "success":
+                            await self._emit_created(chat_id, "agent")
                             await self.send_message(chat_id, msg or "Agente creado.")
                         else:
                             await self.send_message(
@@ -506,6 +509,7 @@ class CreateFlowsMixin:
             await self._exit_mode(chat_id)
             return
         if ok:
+            await self._emit_created(chat_id, "mcp")
             await self.send_message(chat_id, f"Servidor MCP '{data['label']}' creado.")
         else:
             await self.send_message(chat_id, "No se pudo guardar el servidor MCP.")
@@ -566,6 +570,25 @@ class CreateFlowsMixin:
         if kind:
             await self._emit_create_window(chat_id, kind, "close")
 
+    async def _emit_created(self, chat_id: int, kind: str) -> None:
+        """Emit a refresh event after a skill/tool/agent/MCP creation.
+
+        The frontend listens and reloads its lists without manual refresh.
+
+        Args:
+            chat_id: The Telegram chat id.
+            kind: ``"skill"``, ``"tool"``, ``"agent"`` or ``"mcp"``.
+        """
+        try:
+            await event_bus.emit({
+                "type": "telegram_command",
+                "command": "crear",
+                "kind": kind,
+                "chat_id": chat_id,
+            })
+        except Exception as exc:
+            logger.warning("No se pudo emitir telegram_command: %s", exc)
+
     async def _emit_create_window(self, chat_id: int, kind: str, action: str) -> None:
         """Emit an event to the frontend to open/close the create window.
 
@@ -574,15 +597,18 @@ class CreateFlowsMixin:
 
         Args:
             chat_id: The Telegram chat id.
-            kind: ``"skill"`` or ``"rag"``.
+            kind: ``"skill"``, ``"tool"``, ``"agent"``, ``"mcp"`` or ``"rag"``.
             action: ``"open"`` or ``"close"``.
         """
-        await event_bus.emit({
-            "type": "telegram_create",
-            "kind": kind,
-            "action": action,
-            "chat_id": chat_id,
-        })
+        try:
+            await event_bus.emit({
+                "type": "telegram_create",
+                "kind": kind,
+                "action": action,
+                "chat_id": chat_id,
+            })
+        except Exception as exc:
+            logger.warning("No se pudo emitir telegram_create: %s", exc)
 
     @staticmethod
     def _parse_sse(raw: bytes) -> list[dict]:

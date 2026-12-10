@@ -29,6 +29,29 @@ export function useSessionFeedback(sessionId: string | null) {
     };
   }, [sessionId]);
 
+  useEffect(() => {
+    if (!sessionId) return;
+    const onFeedbackUpdated = (event: Event): void => {
+      try {
+        const detail = (event as CustomEvent).detail as {
+          session_id?: string | null;
+          turn?: number;
+          feedback_type?: FeedbackType;
+        } | null;
+        if (!detail || detail.session_id !== sessionId) return;
+        if (typeof detail.turn !== "number") return;
+        if (detail.feedback_type !== "up" && detail.feedback_type !== "down") return;
+        const turn = detail.turn;
+        const type = detail.feedback_type;
+        setFeedback((prev) => ({ ...prev, [turn]: type }));
+      } catch {
+        return;
+      }
+    };
+    window.addEventListener("feedback-updated", onFeedbackUpdated);
+    return () => window.removeEventListener("feedback-updated", onFeedbackUpdated);
+  }, [sessionId]);
+
   const vote = useCallback(
     async (turn: number, type: FeedbackType) => {
       if (!sessionId) return;

@@ -546,11 +546,31 @@ const handleTelegramToggle = useCallback((val: boolean) => {
           }
         } else if (command === "facturacion") {
           window.dispatchEvent(new CustomEvent("billing-updated"));
+        } else if (command === "notificaciones") {
+          notificationService.list().then(setNotifications).catch(() => {});
+        } else if (command === "feedback") {
+          window.dispatchEvent(
+            new CustomEvent("feedback-updated", {
+              detail: {
+                session_id: data.session_id || null,
+                turn: data.turn,
+                feedback_type: data.feedback_type,
+              },
+            }),
+          );
+        } else if (command === "crear") {
+          if (!data.kind) return;
+          window.dispatchEvent(
+            new CustomEvent("agent-items-changed", {
+              detail: { kind: data.kind },
+            }),
+          );
         } else if (command === "verbose") {
           configService.getVerbose().then((vm) => {
             setVerboseMode(vm);
             localStorage.setItem("verboseMode", String(vm));
           }).catch(() => {});
+        }
       } else if (data.type === "session_title") {
         const sessionId: string | null = data.session_id || null;
         const title: string = data.content || "";

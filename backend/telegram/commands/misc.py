@@ -88,7 +88,21 @@ class MiscCommandsMixin:
             from backend.routes.notifications import get_notifications, read_notifications
 
             if (arg or "").strip().lower() == "leer":
-                await read_notifications()
+                resp = await read_notifications()
+                status = getattr(resp, "status_code", 200)
+                if status != 200:
+                    await self.send_message(chat_id, "No se pudieron marcar las notificaciones.")
+                    return
+                try:
+                    from backend.event_bus import event_bus
+
+                    await event_bus.emit({
+                        "type": "telegram_command",
+                        "command": "notificaciones",
+                        "chat_id": chat_id,
+                    })
+                except Exception as exc:
+                    logger.warning("No se pudo emitir telegram_command: %s", exc)
                 await self.send_message(chat_id, "Notificaciones marcadas como leídas.")
                 return
             resp = await get_notifications()

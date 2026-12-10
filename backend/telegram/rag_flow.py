@@ -28,6 +28,17 @@ class RagFlowMixin:
             if result.get("status") == "success":
                 self._mode_data[chat_id]["collection"] = name
                 self._mode_data[chat_id]["awaiting_finish"] = True
+                try:
+                    from backend.event_bus import event_bus
+
+                    await event_bus.emit({
+                        "type": "telegram_command",
+                        "command": "crear",
+                        "kind": "rag",
+                        "chat_id": chat_id,
+                    })
+                except Exception as exc:
+                    logger.warning("No se pudo emitir telegram_command: %s", exc)
                 await self.send_message(
                     chat_id,
                     numbered(f"Colección '{name}' creada. ¿Querés terminar?", ["Sí", "No"]),

@@ -186,6 +186,21 @@ function ToolsPanel({ onRefresh }: { onRefresh: () => Promise<void> }) {
     return () => window.removeEventListener("focus", onFocus);
   }, [load]);
 
+  useEffect(() => {
+    const onCreated = (event: Event): void => {
+      try {
+        const kind = (event as CustomEvent).detail?.kind as string | null;
+        if (kind !== "tool" && kind !== "mcp") return;
+        setLoading(true);
+        load();
+      } catch {
+        return;
+      }
+    };
+    window.addEventListener("agent-items-changed", onCreated);
+    return () => window.removeEventListener("agent-items-changed", onCreated);
+  }, [load]);
+
   if (loading) return <p className="text-sm text-app-text-secondary">Cargando...</p>;
 
   return (
@@ -248,6 +263,21 @@ function SkillsPanel({ onRefresh }: { onRefresh: () => Promise<void> }) {
     const onFocus = () => { setLoading(true); load(); };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
+  }, [load]);
+
+  useEffect(() => {
+    const onCreated = (event: Event): void => {
+      try {
+        const kind = (event as CustomEvent).detail?.kind as string | null;
+        if (kind !== "skill") return;
+        setLoading(true);
+        load();
+      } catch {
+        return;
+      }
+    };
+    window.addEventListener("agent-items-changed", onCreated);
+    return () => window.removeEventListener("agent-items-changed", onCreated);
   }, [load]);
 
   if (loading) return <p className="text-sm text-app-text-secondary">Cargando...</p>;
@@ -313,6 +343,21 @@ function AgentsPanel({ onRefresh }: { onRefresh: () => Promise<void> }) {
     return () => window.removeEventListener("focus", onFocus);
   }, [load]);
 
+  useEffect(() => {
+    const onCreated = (event: Event): void => {
+      try {
+        const kind = (event as CustomEvent).detail?.kind as string | null;
+        if (kind !== "agent") return;
+        setLoading(true);
+        load();
+      } catch {
+        return;
+      }
+    };
+    window.addEventListener("agent-items-changed", onCreated);
+    return () => window.removeEventListener("agent-items-changed", onCreated);
+  }, [load]);
+
   if (loading) return <p className="text-sm text-app-text-secondary">Cargando...</p>;
 
   return (
@@ -355,6 +400,20 @@ function McpPanel({ servers, loading, error, onRefresh }: { servers: McpServerSt
   const [msg, setMsg] = useState("");
   const [errMsg, setErrMsg] = useState("");
   const [busy, setBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onCreated = (event: Event): void => {
+      try {
+        const kind = (event as CustomEvent).detail?.kind as string | null;
+        if (kind !== "mcp") return;
+        onRefresh().catch(() => {});
+      } catch {
+        return;
+      }
+    };
+    window.addEventListener("agent-items-changed", onCreated);
+    return () => window.removeEventListener("agent-items-changed", onCreated);
+  }, [onRefresh]);
 
   const toggle = async (s: McpServerStatus) => {
     const enable = s.status === "disabled";
@@ -474,6 +533,21 @@ function RagPanel({ onRefresh }: { onRefresh: () => Promise<void> }) {
     const onFocus = () => { setLoading(true); load(); };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
+  }, [load]);
+
+  useEffect(() => {
+    const onCreated = (event: Event): void => {
+      try {
+        const kind = (event as CustomEvent).detail?.kind as string | null;
+        if (kind !== "rag") return;
+        setLoading(true);
+        load();
+      } catch {
+        return;
+      }
+    };
+    window.addEventListener("agent-items-changed", onCreated);
+    return () => window.removeEventListener("agent-items-changed", onCreated);
   }, [load]);
 
   if (loading) return <p className="text-sm text-app-text-secondary">Cargando...</p>;

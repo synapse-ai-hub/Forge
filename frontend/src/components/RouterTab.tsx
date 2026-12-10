@@ -160,6 +160,20 @@ export function RouterTab({
     }
   }, []);
 
+  useEffect(() => {
+    const onCreated = (event: Event): void => {
+      try {
+        const kind = (event as CustomEvent).detail?.kind as string | null;
+        if (!kind) return;
+        refreshAll().catch(() => {});
+      } catch {
+        return;
+      }
+    };
+    window.addEventListener("agent-items-changed", onCreated);
+    return () => window.removeEventListener("agent-items-changed", onCreated);
+  }, [refreshAll]);
+
   return (
     <div className="space-y-4 p-3">
       <div>
