@@ -307,6 +307,8 @@ class DispatchMixin:
             await self.send_message(chat_id, "Cancelado.")
         elif cmd == "/actual":
             await self._cmd_actual(chat_id)
+        elif cmd == "/agente":
+            await self._cmd_agente(chat_id, arg or None)
         elif cmd == "/contexto":
             await self._cmd_contexto(chat_id)
         elif cmd == "/borrar":
@@ -370,6 +372,8 @@ class DispatchMixin:
             await self._cmd_borrar(chat_id, text)
         elif cmd == "renombrar":
             await self._cmd_renombrar(chat_id, text)
+        elif cmd == "agente":
+            await self._cmd_agente(chat_id, text)
         elif cmd == "proveedor":
             await self._cmd_proveedor(chat_id, text)
         elif cmd == "modelo":
