@@ -12,11 +12,13 @@ def _payload(resp: object) -> dict:
     """Decode a route JSONResponse body as a dict.
 
     Args:
-        resp: The route response.
+        resp: The route response (dict or JSONResponse).
 
     Returns:
         The decoded payload, or an empty dict when undecodable.
     """
+    if isinstance(resp, dict):
+        return resp
     try:
         body = resp.body.decode("utf-8") if hasattr(resp, "body") else ""
         data = json.loads(body) if body else {}
@@ -26,6 +28,24 @@ def _payload(resp: object) -> dict:
 
 
 _PARAM_FIELDS = ("temperature", "top_p", "reasoning", "budget_tokens", "response_format")
+
+
+async def _emit_config_changed() -> None:
+    """Broadcast the existing ``model_changed`` event after a global change.
+
+    The frontend already translates it into a ``model-changed`` window
+    event that refreshes the config panel, the gauge and the capabilities
+    (same path used when ``select_model`` succeeds).
+
+    Returns:
+        Nothing.
+    """
+    try:
+        from backend.event_bus import event_bus
+
+        await event_bus.emit({"type": "model_changed"})
+    except Exception as exc:
+        logger.warning("No se pudo emitir model_changed: %s", exc)
 
 
 class SettingsCommandsMixin:
@@ -124,6 +144,7 @@ class SettingsCommandsMixin:
         if result.get("status") != "success":
             await self.send_message(chat_id, result.get("message") or "No se pudo guardar router.")
             return
+        await _emit_config_changed()
         await self.send_message(chat_id, f"Router {field} = {', '.join(wanted) if wanted else '—'}.")
 
     async def _cmd_decision(self, chat_id: int, arg: str | None = None) -> None:
@@ -159,6 +180,7 @@ class SettingsCommandsMixin:
             if result.get("status") != "success":
                 await self.send_message(chat_id, result.get("message") or "No se pudo cambiar decision.")
                 return
+            await _emit_config_changed()
             await self.send_message(chat_id, f"Modelo de decisión {'activado' if enabled else 'desactivado'}.")
             return
         if "/" not in arg:
@@ -173,6 +195,7 @@ class SettingsCommandsMixin:
         if result.get("status") != "success":
             await self.send_message(chat_id, result.get("message") or "No se pudo seleccionar decision.")
             return
+        await _emit_config_changed()
         await self.send_message(chat_id, f"Modelo de decisión: {model.strip()} ({provider.strip()}).")
 
     async def _cmd_verbose(self, chat_id: int, arg: str | None = None) -> None:
@@ -205,37 +228,73 @@ class SettingsCommandsMixin:
         if result.get("status") != "success":
             await self.send_message(chat_id, result.get("message") or "No se pudo cambiar verbose.")
             return
+        try:
+            from backend.event_bus import event_bus
+
+            await event_bus.emit({
+                "type": "telegram_command",
+                "command": "verbose",
+                "chat_id": chat_id,
+            })
+        except Exception as exc:
+            logger.warning("No se pudo emitir telegram_command: %s", exc)
         await self.send_message(chat_id, f"Verbose {choice}.")
 
     async def _cmd_limite(self, chat_id: int, arg: str | None = None) -> None:
         """Answer ``/limite``: show or set the context turn limit.
+
+        Same as the web UI: the per-session ``context_window.max_turns``
+        of the active session, persisted with ``PUT
+        /api/sessions/{id}/config``.
 
         Args:
             chat_id: Telegram chat id.
             arg: Optional turn count (``-1`` = all); when None the limit
                 is shown.
         """
-        try:
-            from backend.routes.config.runtime import get_context_window, set_context_window
+        from backend.agent.utils.chat_helpers import read_chat_config
 
-            payload = _payload(await get_context_window())
+        sid = self._active_session(chat_id)
+        if not sid:
+            await self.send_message(chat_id, "No hay sesión activa.")
+            return
+        try:
+            cfg = read_chat_config(sid, None)
         except Exception as exc:
-            await self.send_message(chat_id, f"No se pudo leer el límite: {exc}")
+            logger.warning("No se pudo leer chat_config: %s", exc)
+            await self.send_message(chat_id, "No se pudo leer la configuración de la sesión.")
             return
         if not arg:
-            await self.send_message(chat_id, f"Límite de turnos: {payload.get('max_turns')}.")
+            await self.send_message(chat_id, f"Límite de turnos: {cfg.context_window.max_turns}.")
             return
         try:
             max_turns = int(arg.strip())
         except ValueError:
             await self.send_message(chat_id, "Usá: /limite <número> (-1 = todo).")
             return
+        if max_turns == 0 or max_turns < -1:
+            await self.send_message(chat_id, "Usá: /limite <número> (-1 = todo).")
+            return
+        cfg.context_window.max_turns = max_turns
         try:
-            result = _payload(await set_context_window({"max_turns": max_turns}))
+            from backend.routes.sessions import update_session_config
+
+            result = _payload(await update_session_config(sid, cfg))
         except Exception as exc:
             await self.send_message(chat_id, f"No se pudo cambiar el límite: {exc}")
             return
         if result.get("status") != "success":
             await self.send_message(chat_id, result.get("message") or "No se pudo cambiar el límite.")
             return
+        try:
+            from backend.event_bus import event_bus
+
+            await event_bus.emit({
+                "type": "telegram_command",
+                "command": "limite",
+                "session_id": sid,
+                "chat_id": chat_id,
+            })
+        except Exception as exc:
+            logger.warning("No se pudo emitir telegram_command: %s", exc)
         await self.send_message(chat_id, f"Límite de turnos: {max_turns}.")

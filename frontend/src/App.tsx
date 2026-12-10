@@ -516,7 +516,25 @@ const handleTelegramToggle = useCallback((val: boolean) => {
           }
         } else if (command === "borrar" || command === "renombrar") {
           setRefreshTrigger((t) => t + 1);
-        }
+        } else if (command === "recursos" || command === "agente" || command === "limite") {
+          // Telegram changed the session chat_config through the real
+          // PUT /api/sessions/{id}/config route: reload it like a human
+          // reselecting the session, so the panels update without refresh.
+          const changedSessionId: string | null = data.session_id || null;
+          if (changedSessionId && changedSessionId === currentSessionIdRef.current) {
+            sessionService.getSession(changedSessionId).then((sessionData) => {
+              if (currentSessionIdRef.current !== changedSessionId) return;
+              setChatConfig(sessionData.chat_config || DEFAULT_SESSION_CHAT_CONFIG);
+              setConfigPersistedSessionId(changedSessionId);
+            }).catch((err: unknown) => {
+              console.error("Error recargando configuración tras cambio de Telegram:", err);
+            });
+          }
+        } else if (command === "verbose") {
+          configService.getVerbose().then((vm) => {
+            setVerboseMode(vm);
+            localStorage.setItem("verboseMode", String(vm));
+          }).catch(() => {});
       } else if (data.type === "session_title") {
         const sessionId: string | null = data.session_id || null;
         const title: string = data.content || "";

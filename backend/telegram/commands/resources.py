@@ -12,6 +12,27 @@ logger = logging.getLogger(__name__)
 _RESOURCE_FIELDS = ("agentes", "tools", "skills", "rag")
 
 
+def _route_payload(resp: object) -> dict:
+    """Decode the ``update_session_config`` route result as a dict.
+
+    Args:
+        resp: The route return (dict on success, JSONResponse on error).
+
+    Returns:
+        The decoded payload, or an empty dict when undecodable.
+    """
+    import json
+
+    if isinstance(resp, dict):
+        return resp
+    try:
+        body = resp.body.decode("utf-8") if hasattr(resp, "body") else ""
+        data = json.loads(body) if body else {}
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
 class ResourceCommandsMixin:
     """``/recursos``."""
 
@@ -71,9 +92,8 @@ class ResourceCommandsMixin:
 
         Same storage as the UI resources panel: ``resources`` when the
         target is the router, ``agent_resources[name]`` when the target is
-        an agent. Persisted via
-        ``SessionManager.update_session_chat_config`` (same storage used by
-        ``PUT /api/sessions/{id}/config``).
+        an agent. Persisted with the same call the web UI makes
+        (``PUT /api/sessions/{id}/config``).
 
         Args:
             chat_id: Telegram chat id.
@@ -189,6 +209,9 @@ class ResourceCommandsMixin:
     async def _apply_recursos(self, chat_id: int, text: str) -> None:
         """Apply a resource change from ``"<campo>=<n1,n2>"`` or ``"limpiar"``.
 
+        Same call the web UI makes: ``PUT /api/sessions/{id}/config`` via
+        ``update_session_config`` (same validation, same storage).
+
         Args:
             chat_id: Telegram chat id.
             text: Field assignment or ``"limpiar"``.
@@ -222,27 +245,28 @@ class ResourceCommandsMixin:
 
         try:
             cfg = read_chat_config(sid, None)
+            if cfg.target.type == "agent" and cfg.target.name:
+                res = cfg.agent_resources.get(cfg.target.name)
+                data = res.model_dump(mode="json") if res is not None else {f: [] for f in _RESOURCE_FIELDS}
+                for f, vals in fields.items():
+                    data[f] = vals
+                cfg.agent_resources[cfg.target.name] = SessionResources.model_validate(data)
+                scope = f"agente {cfg.target.name}"
+            else:
+                data = cfg.resources.model_dump(mode="json")
+                for f, vals in fields.items():
+                    data[f] = vals
+                cfg.resources = SessionResources.model_validate(data)
+                scope = "router"
         except Exception as exc:
             logger.warning("No se pudo leer chat_config: %s", exc)
             await self.send_message(chat_id, "No se pudo leer la configuración de la sesión.")
             return
-        if cfg.target.type == "agent" and cfg.target.name:
-            res = cfg.agent_resources.get(cfg.target.name)
-            data = res.model_dump(mode="json") if res is not None else {f: [] for f in _RESOURCE_FIELDS}
-            for f, vals in fields.items():
-                data[f] = vals
-            cfg.agent_resources[cfg.target.name] = SessionResources.model_validate(data)
-            scope = f"agente {cfg.target.name}"
-        else:
-            data = cfg.resources.model_dump(mode="json")
-            for f, vals in fields.items():
-                data[f] = vals
-            cfg.resources = SessionResources.model_validate(data)
-            scope = "router"
         try:
-            result = self.session_manager.update_session_chat_config(
-                sid, cfg.model_dump(mode="json")
-            )
+            from backend.routes.sessions import update_session_config
+
+            resp = await update_session_config(sid, cfg)
+            result = _route_payload(resp)
         except Exception as exc:
             logger.warning("No se pudieron guardar recursos: %s", exc)
             await self.send_message(chat_id, f"No se pudieron guardar recursos: {exc}")
@@ -250,12 +274,15 @@ class ResourceCommandsMixin:
         if result.get("status") != "success":
             await self.send_message(chat_id, result.get("message") or "No se pudieron guardar recursos.")
             return
-        await event_bus.emit({
-            "type": "telegram_command",
-            "command": "recursos",
-            "session_id": sid,
-            "chat_id": chat_id,
-        })
+        try:
+            await event_bus.emit({
+                "type": "telegram_command",
+                "command": "recursos",
+                "session_id": sid,
+                "chat_id": chat_id,
+            })
+        except Exception as exc:
+            logger.warning("No se pudo emitir telegram_command: %s", exc)
         if raw.lower() == "limpiar":
             await self.send_message(chat_id, f"Recursos limpiados ({scope}).")
         else:

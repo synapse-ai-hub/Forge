@@ -10,6 +10,27 @@ from backend.telegram.commands.selection import pick
 logger = logging.getLogger(__name__)
 
 
+def _route_payload(resp: object) -> dict:
+    """Decode the ``update_session_config`` route result as a dict.
+
+    Args:
+        resp: The route return (dict on success, JSONResponse on error).
+
+    Returns:
+        The decoded payload, or an empty dict when undecodable.
+    """
+    import json
+
+    if isinstance(resp, dict):
+        return resp
+    try:
+        body = resp.body.decode("utf-8") if hasattr(resp, "body") else ""
+        data = json.loads(body) if body else {}
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
 class TargetCommandsMixin:
     """``/agente``."""
 
@@ -73,9 +94,8 @@ class TargetCommandsMixin:
         """Answer ``/agente``: switch the session chat target (router or agent).
 
         Same effect as pressing Tab in the web UI: it persists
-        ``target`` in the session ``chat_config`` via
-        ``SessionManager.update_session_chat_config`` (the same storage used
-        by ``PUT /api/sessions/{id}/config``).
+        ``target`` in the session ``chat_config`` with the same call the
+        web UI makes (``PUT /api/sessions/{id}/config``).
 
         Args:
             chat_id: Telegram chat id.
@@ -142,9 +162,10 @@ class TargetCommandsMixin:
         cfg.target.type = new_type  # type: ignore[assignment]
         cfg.target.name = new_name
         try:
-            result = self.session_manager.update_session_chat_config(
-                sid, cfg.model_dump(mode="json")
-            )
+            from backend.routes.sessions import update_session_config
+
+            resp = await update_session_config(sid, cfg)
+            result = _route_payload(resp)
         except Exception as exc:
             logger.warning("No se pudo guardar el destino: %s", exc)
             await self.send_message(

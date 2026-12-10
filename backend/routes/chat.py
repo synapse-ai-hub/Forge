@@ -115,8 +115,18 @@ async def _send_final_to_telegram(bot: object, chat_id: int, final_text: str) ->
                 await bot.send_video_bytes(chat_id, f"video.{mime.split('/')[-1]}", data)  # type: ignore[attr-defined]
         except Exception as exc:
             logger.warning("Failed to send Telegram media %s: %s", kind, exc)
-    if text:
-        await bot.send_message(chat_id, text)  # type: ignore[attr-defined]
+    import re
+
+    stripped = re.sub(
+        r"\[(archivo adjunto|imagen adjunta|audio adjunto|video adjunto)\]",
+        "",
+        text or "",
+    ).strip()
+    if stripped:
+        try:
+            await bot.send_message(chat_id, stripped)  # type: ignore[attr-defined]
+        except Exception as exc:
+            logger.warning("Failed to send Telegram message: %s", exc)
 
 
 @router.post("/chat/transcribe-audio")
