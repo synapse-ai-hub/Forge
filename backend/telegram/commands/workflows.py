@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import logging
 
+from backend.telegram.commands.selection import numbered, pick
+
 logger = logging.getLogger(__name__)
 
 
@@ -27,6 +29,43 @@ def _payload(resp: object) -> dict:
 
 class WorkflowCommandsMixin:
     """``/workflows`` and ``/workflow``."""
+
+    _WORKFLOW_ACTIONS = ("ejecutar", "cancelar", "historial", "eliminar")
+
+    async def _workflow_names(self) -> list[str] | None:
+        """List available workflow names.
+
+        Returns:
+            Workflow names, or None when they cannot be read.
+        """
+        try:
+            from backend.routes.workflows import list_workflows_with_state
+
+            payload = _payload(await list_workflows_with_state())
+        except Exception as exc:
+            logger.warning("No se pudieron listar workflows: %s", exc)
+            return None
+        return [str(w.get("name") or "?") for w in (payload.get("workflows") or [])]
+
+    async def _ask_workflow(self, chat_id: int, error: str | None = None) -> None:
+        """Ask which workflow, keeping the ``/workflow`` flow alive.
+
+        Args:
+            chat_id: Telegram chat id.
+            error: Optional error to show before asking again.
+        """
+        names = await self._workflow_names()
+        if names is None:
+            await self.send_message(chat_id, "No se pudieron listar workflows.")
+            return
+        if not names:
+            await self.send_message(chat_id, "No hay workflows.")
+            return
+        self._awaiting[chat_id] = "workflow_nombre"
+        message = numbered("¿Qué workflow?", names)
+        if error:
+            message = f"{error} Probá de nuevo.\n{message}"
+        await self.send_message(chat_id, message)
 
     async def _cmd_workflows(self, chat_id: int) -> None:
         """Answer ``/workflows``: list workflows with their state.
@@ -65,8 +104,7 @@ class WorkflowCommandsMixin:
             name: Workflow name; when None the bot asks for it.
         """
         if not name:
-            self._awaiting[chat_id] = "workflow_nombre"
-            await self.send_message(chat_id, "¿Qué workflow? (respondé con el nombre o 'cancelar')")
+            await self._ask_workflow(chat_id)
             return
         await self._show_workflow(chat_id, name.strip())
 
@@ -88,7 +126,7 @@ class WorkflowCommandsMixin:
         workflows = payload.get("workflows") or []
         wf = next((w for w in workflows if (w.get("name") or "") == name), None)
         if wf is None:
-            await self.send_message(chat_id, f"No encontré el workflow '{name}'.")
+            await self._ask_workflow(chat_id, error=f"No encontré el workflow '{name}'.")
             return
         try:
             runs_payload = _payload(await list_workflow_runs(name=name, limit=3))
@@ -102,33 +140,65 @@ class WorkflowCommandsMixin:
         ]
         for r in runs:
             lines.append(f"- run {r.get('id')}: {r.get('status')} ({r.get('started_at') or '?'})")
-        lines.append("¿Qué hago? (ejecutar, cancelar, historial, eliminar, o 'cancelar')")
+        lines.append(numbered("¿Qué hago?", list(self._WORKFLOW_ACTIONS)))
+        lines.append("2 cancela la ejecución; 'c' sale sin hacer nada.")
         self._mode_data[chat_id] = {"workflow_name": name}
         self._awaiting[chat_id] = "workflow_accion"
         await self.send_message(chat_id, "\n".join(lines))
+
+    def _workflow_actions_retry(self, chat_id: int, name: str, error: str) -> str:
+        """Build an error message that keeps the action flow alive.
+
+        Args:
+            chat_id: Telegram chat id.
+            name: Workflow name.
+            error: What went wrong.
+
+        Returns:
+            The error plus the action question again.
+        """
+        self._awaiting[chat_id] = "workflow_accion"
+        return (
+            f"{error} Probá de nuevo.\n"
+            + numbered("¿Qué hago?", list(self._WORKFLOW_ACTIONS))
+            + "\n2 cancela la ejecución; 'c' sale sin hacer nada."
+        )
 
     async def _process_workflow_nombre(self, chat_id: int, text: str) -> None:
         """Process the workflow name answer.
 
         Args:
             chat_id: Telegram chat id.
-            text: Workflow name.
+            text: Workflow number or name.
         """
-        await self._show_workflow(chat_id, text.strip())
+        names = await self._workflow_names()
+        if names is None:
+            await self.send_message(chat_id, "No se pudieron listar workflows.")
+            return
+        selected = pick(text.strip(), names)
+        if selected is None:
+            await self._ask_workflow(chat_id, error=f"No encontré el workflow '{text.strip()}'.")
+            return
+        await self._show_workflow(chat_id, selected)
 
     async def _process_workflow_accion(self, chat_id: int, text: str) -> None:
         """Process the workflow action answer.
 
         Args:
             chat_id: Telegram chat id.
-            text: One of ejecutar, cancelar, historial or eliminar.
+            text: Action number or one of ejecutar, cancelar, historial, eliminar.
         """
         pending = self._mode_data.get(chat_id, {}) if isinstance(self._mode_data.get(chat_id), dict) else {}
         name = pending.get("workflow_name")
         if not name:
             await self.send_message(chat_id, "Flujo inválido, empezá de nuevo con /workflow.")
             return
-        action = text.strip().lower()
+        action = pick(text.strip(), list(self._WORKFLOW_ACTIONS))
+        if action is None:
+            await self.send_message(
+                chat_id, self._workflow_actions_retry(chat_id, name, "Acción inválida.")
+            )
+            return
         if action == "ejecutar":
             self._mode_data.pop(chat_id, None)
             await self._workflow_run(chat_id, name)
@@ -140,9 +210,9 @@ class WorkflowCommandsMixin:
             await self._workflow_history(chat_id, name)
         elif action == "eliminar":
             self._awaiting[chat_id] = "workflow_eliminar"
-            await self.send_message(chat_id, f"¿Eliminar el workflow '{name}'? (sí/no)")
-        else:
-            await self.send_message(chat_id, "Acción inválida: ejecutar, cancelar, historial o eliminar.")
+            await self.send_message(
+                chat_id, numbered(f"¿Eliminar el workflow '{name}'?", ["Sí", "No"])
+            )
 
     async def _workflow_run(self, chat_id: int, name: str) -> None:
         """Start a workflow run in the background.
@@ -226,14 +296,29 @@ class WorkflowCommandsMixin:
 
         Args:
             chat_id: Telegram chat id.
-            text: Confirmation (sí/no).
+            text: Confirmation number (1 = sí, 2 = no) or sí/no.
         """
         pending = self._mode_data.pop(chat_id, {}) if isinstance(self._mode_data.get(chat_id), dict) else {}
         name = pending.get("workflow_name")
         if not name:
             await self.send_message(chat_id, "Flujo inválido, empezá de nuevo con /workflow.")
             return
-        if text.strip().lower() not in ("sí", "si", "s", "yes"):
+        answer = pick(text.strip(), ["Sí", "No"])
+        if answer is None:
+            short = text.strip().lower()
+            if short in ("s", "y", "yes"):
+                answer = "Sí"
+            elif short in ("n", "no"):
+                answer = "No"
+        if answer is None:
+            self._mode_data[chat_id] = {"workflow_name": name}
+            self._awaiting[chat_id] = "workflow_eliminar"
+            await self.send_message(
+                chat_id,
+                "No entendí.\n" + numbered(f"¿Eliminar el workflow '{name}'?", ["Sí", "No"]),
+            )
+            return
+        if answer == "No":
             await self.send_message(chat_id, "Eliminación cancelada.")
             return
         try:

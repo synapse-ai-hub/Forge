@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from backend.event_bus import event_bus
+from backend.telegram.commands.selection import numbered, pick
 
 logger = logging.getLogger(__name__)
 
@@ -88,14 +89,19 @@ class SessionCommandsMixin:
             return
         if not title:
             self._awaiting[chat_id] = "usar"
-            lines = ["¿Qué sesión querés usar? (respondé con el título o 'cancelar')"]
-            for s in sessions:
-                lines.append(f"- {s.get('title') or 'Sin título'}")
-            await self.send_message(chat_id, "\n".join(lines))
+            titles = [s.get("title") or "Sin título" for s in sessions]
+            await self.send_message(chat_id, numbered("¿Qué sesión querés usar?", titles))
             return
-        target = next((s for s in sessions if (s.get("title") or "Sin título") == title), None)
+        target = pick(title, [s.get("title") or "Sin título" for s in sessions])
+        target = next((s for s in sessions if (s.get("title") or "Sin título") == target), None) if target else None
         if not target:
-            await self.send_message(chat_id, f"No encontré la sesión '{title}'.")
+            self._awaiting[chat_id] = "usar"
+            titles = [s.get("title") or "Sin título" for s in sessions]
+            await self.send_message(
+                chat_id,
+                f"No encontré la sesión '{title}'.\n"
+                + numbered("¿Qué sesión querés usar?", titles),
+            )
             return
         self._session[chat_id] = target["session_id"]
         try:
@@ -208,16 +214,23 @@ class SessionCommandsMixin:
             return
         if not title:
             self._awaiting[chat_id] = "renombrar"
-            await self.send_message(chat_id, "¿Qué título le pongo? (o 'cancelar')")
+            await self.send_message(chat_id, "¿Qué título le pongo? (o 'c' para cancelar)")
             return
         try:
             result = self.session_manager.update_session_title(sid, title.strip())
         except Exception as exc:
             logger.warning("No se pudo renombrar la sesión: %s", exc)
-            await self.send_message(chat_id, f"No se pudo renombrar: {exc}")
+            self._awaiting[chat_id] = "renombrar"
+            await self.send_message(
+                chat_id, f"No se pudo renombrar: {exc}. Probá de nuevo o 'c' para cancelar."
+            )
             return
         if result.get("status") != "success":
-            await self.send_message(chat_id, result.get("message") or "No se pudo renombrar.")
+            self._awaiting[chat_id] = "renombrar"
+            await self.send_message(
+                chat_id,
+                f"{result.get('message') or 'No se pudo renombrar.'} Probá de nuevo o 'c' para cancelar.",
+            )
             return
         await event_bus.emit({
             "type": "telegram_command",
@@ -239,14 +252,19 @@ class SessionCommandsMixin:
             return
         if not title:
             self._awaiting[chat_id] = "borrar"
-            lines = ["¿Qué sesión querés borrar? (respondé con el título o 'cancelar')"]
-            for s in sessions:
-                lines.append(f"- {s.get('title') or 'Sin título'}")
-            await self.send_message(chat_id, "\n".join(lines))
+            titles = [s.get("title") or "Sin título" for s in sessions]
+            await self.send_message(chat_id, numbered("¿Qué sesión querés borrar?", titles))
             return
-        target = next((s for s in sessions if (s.get("title") or "Sin título") == title), None)
+        target = pick(title, [s.get("title") or "Sin título" for s in sessions])
+        target = next((s for s in sessions if (s.get("title") or "Sin título") == target), None) if target else None
         if not target:
-            await self.send_message(chat_id, f"No encontré la sesión '{title}'.")
+            self._awaiting[chat_id] = "borrar"
+            titles = [s.get("title") or "Sin título" for s in sessions]
+            await self.send_message(
+                chat_id,
+                f"No encontré la sesión '{title}'.\n"
+                + numbered("¿Qué sesión querés borrar?", titles),
+            )
             return
         try:
             self.session_manager.delete_session(target["session_id"])

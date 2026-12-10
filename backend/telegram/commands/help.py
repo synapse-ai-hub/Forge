@@ -17,7 +17,7 @@ class HelpCommandsMixin:
             "Comandos:\n"
             "/sesiones - Listar sesiones\n"
             "/usar - Cambiar a una sesión\n"
-            "/cancelar - Cancelar comando en espera\n"
+            "/cancelar - Cancelar comando en espera (o 'c')\n"
             "/nueva - Crear chat nuevo\n"
             "/actual - Mostrar sesión actual\n"
             "/agente - Cambiar destino (router o agente)\n"

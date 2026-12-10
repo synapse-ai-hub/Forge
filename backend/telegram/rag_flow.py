@@ -5,6 +5,8 @@ from __future__ import annotations
 import io
 import logging
 
+from backend.telegram.commands.selection import numbered, pick
+
 logger = logging.getLogger(__name__)
 
 class RagFlowMixin:
@@ -28,18 +30,19 @@ class RagFlowMixin:
                 self._mode_data[chat_id]["awaiting_finish"] = True
                 await self.send_message(
                     chat_id,
-                    f"Colección '{name}' creada. ¿Querés terminar? (sí/no)",
+                    numbered(f"Colección '{name}' creada. ¿Querés terminar?", ["Sí", "No"]),
                 )
             else:
                 await self.send_message(
                     chat_id, result.get("message") or "No se pudo crear la colección."
                 )
                 # Stay in mode: the next message is another name attempt (or
-                # /cancelar) instead of going to the general session.
+                # 'c' to cancel) instead of going to the general session.
         except Exception as exc:
             logger.warning("Error creando colección: %s", exc)
-            await self.send_message(chat_id, "Error al crear la colección.")
-            await self._exit_mode(chat_id)
+            await self.send_message(
+                chat_id, "Error al crear la colección. Probá con otro nombre (o 'c' para cancelar)."
+            )
 
     async def _handle_rag_url(self, chat_id: int, url: str) -> None:
         """Add a URL to the active RAG collection via the /api/rag route.
@@ -59,7 +62,10 @@ class RagFlowMixin:
                 self._mode_data[chat_id]["awaiting_finish"] = True
                 await self.send_message(
                     chat_id,
-                    f"{result.get('message') or f'Página agregada a {name!r}.'} ¿Querés terminar? (sí/no)",
+                    numbered(
+                        result.get("message") or f"Página agregada a {name!r}. ¿Querés terminar?",
+                        ["Sí", "No"],
+                    ),
                 )
             else:
                 await self.send_message(
@@ -93,7 +99,10 @@ class RagFlowMixin:
                 self._mode_data[chat_id]["awaiting_finish"] = True
                 await self.send_message(
                     chat_id,
-                    f"{result.get('message') or f'Archivo procesado en {name!r}.'} ¿Querés terminar? (sí/no)",
+                    numbered(
+                        result.get("message") or f"Archivo procesado en {name!r}. ¿Querés terminar?",
+                        ["Sí", "No"],
+                    ),
                 )
             else:
                 await self.send_message(
@@ -108,13 +117,23 @@ class RagFlowMixin:
 
         Args:
             chat_id: The Telegram chat id.
-            text: The user reply (sí/no).
+            text: The user reply (1/2 or sí/no).
         """
-        t = text.strip().lower()
-        if t in ("si", "sí", "yes", "y"):
+        answer = pick(text.strip(), ["Sí", "No"])
+        if answer is None:
+            short = text.strip().lower()
+            if short in ("s", "y", "yes", "si"):
+                answer = "Sí"
+            elif short in ("n", "no"):
+                answer = "No"
+        if answer is None:
+            await self.send_message(
+                chat_id,
+                "No entendí.\n" + numbered("¿Querés terminar?", ["Sí", "No"]),
+            )
+            return
+        if answer == "Sí":
             await self._exit_mode(chat_id, "Listo. Ventana de RAG cerrada.")
-        elif t in ("no", "n"):
-            self._mode_data[chat_id]["awaiting_finish"] = False
-            await self.send_message(chat_id, "Subí archivos o URLs, o /cancelar.")
         else:
-            await self.send_message(chat_id, "Respondé sí o no, o /cancelar.")
+            self._mode_data[chat_id]["awaiting_finish"] = False
+            await self.send_message(chat_id, "Subí archivos o URLs, o 'c' para cancelar.")

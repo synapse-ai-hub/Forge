@@ -7,6 +7,7 @@ import logging
 import uuid
 
 from backend.event_bus import event_bus
+from backend.telegram.commands.selection import numbered, pick
 
 logger = logging.getLogger(__name__)
 
@@ -147,7 +148,7 @@ class CreateFlowsMixin:
             await self._emit_create_window(chat_id, intent, "open")
             if not descripcion:
                 await self.send_message(
-                    chat_id, "¿Qué skill querés crear? Describí la tarea (o /cancelar)."
+                    chat_id, "¿Qué skill querés crear? Describí la tarea (o 'c' para cancelar)."
                 )
                 return
             await self._run_skill_iteration(chat_id)
@@ -162,7 +163,7 @@ class CreateFlowsMixin:
             await self._emit_create_window(chat_id, intent, "open")
             if not descripcion:
                 await self.send_message(
-                    chat_id, "¿Qué tool querés crear? Describí la tarea (o /cancelar)."
+                    chat_id, "¿Qué tool querés crear? Describí la tarea (o 'c' para cancelar)."
                 )
                 return
             await self._run_tool_iteration(chat_id)
@@ -178,7 +179,7 @@ class CreateFlowsMixin:
             await self._emit_create_window(chat_id, intent, "open")
             if not descripcion:
                 await self.send_message(
-                    chat_id, "¿Qué agente querés crear? Describí la tarea (o /cancelar)."
+                    chat_id, "¿Qué agente querés crear? Describí la tarea (o 'c' para cancelar)."
                 )
                 return
             await self._run_agent_iteration(chat_id)
@@ -187,14 +188,14 @@ class CreateFlowsMixin:
             self._mode_data[chat_id] = {"label": None, "command": None}
             await self._emit_create_window(chat_id, intent, "open")
             await self.send_message(
-                chat_id, "¿Etiqueta del servidor MCP? (o /cancelar)"
+                chat_id, "¿Etiqueta del servidor MCP? (o 'c' para cancelar)"
             )
         elif intent == "rag":
             self._mode[chat_id] = "rag"
             self._mode_data[chat_id] = {"collection": None}
             await self._emit_create_window(chat_id, intent, "open")
             await self.send_message(
-                chat_id, "¿Nombre de la colección? (o /cancelar)"
+                chat_id, "¿Nombre de la colección? (o 'c' para cancelar)"
             )
 
     async def _handle_mode_message(self, chat_id: int, text: str) -> None:
@@ -486,11 +487,11 @@ class CreateFlowsMixin:
         data = self._mode_data.get(chat_id, {})
         if not data.get("label"):
             data["label"] = text
-            await self.send_message(chat_id, "¿Comando para lanzar el servidor? (o /cancelar)")
+            await self.send_message(chat_id, "¿Comando para lanzar el servidor? (o 'c' para cancelar)")
             return
         if not data.get("command"):
             data["command"] = text
-            await self.send_message(chat_id, "¿Argumentos separados por espacio? (o 'no', o /cancelar)")
+            await self.send_message(chat_id, "¿Argumentos separados por espacio? (o 'no', o 'c' para cancelar)")
             return
         args = [] if text.strip().lower() == "no" else text.split()
         try:
@@ -547,7 +548,7 @@ class CreateFlowsMixin:
             }
             self._awaiting[chat_id] = "descargar"
             await self.send_message(
-                chat_id, "¿Querés descargar la conversación? (sí/no/cancelar)"
+                chat_id, numbered("¿Querés descargar la conversación?", ["Sí", "No"])
             )
             return
         if kind:
@@ -619,6 +620,10 @@ class CreateFlowsMixin:
             chat_id: The Telegram chat id.
             arg: The argument after ``/crear``.
         """
+        raw = arg.strip()
+        resolved = pick(raw, ["skill", "tool", "agente", "mcp", "rag"])
+        if resolved is not None:
+            arg = resolved
         sub = arg.strip().lower()
         if sub.startswith("skill"):
             desc = arg.strip()[5:].strip()
@@ -647,5 +652,5 @@ class CreateFlowsMixin:
         else:
             self._awaiting[chat_id] = "crear"
             await self.send_message(
-                chat_id, "¿Qué querés crear? (skill, tool, agente, mcp o rag, o /cancelar)"
+                chat_id, numbered("¿Qué querés crear?", ["skill", "tool", "agente", "mcp", "rag"])
             )

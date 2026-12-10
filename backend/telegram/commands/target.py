@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from backend.event_bus import event_bus
+from backend.telegram.commands.selection import pick
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +35,39 @@ class TargetCommandsMixin:
         if cfg.target.type == "agent" and cfg.target.name:
             return cfg.target.name
         return "Router"
+
+    def _agente_question(self, chat_id: int, names: list[str]) -> str:
+        """Build the target question with the numbered agent list.
+
+        Args:
+            chat_id: Telegram chat id.
+            names: Available agent names.
+
+        Returns:
+            The question message with numbered options.
+        """
+        lines = [
+            f"Destino actual: {self._target_label(chat_id)}",
+            "¿Con quién hablo? (respondé con el número o el nombre, o 'c' para cancelar)",
+            "0. Router",
+        ]
+        for i, n in enumerate(names, 1):
+            lines.append(f"{i}. {n}")
+        return "\n".join(lines)
+
+    def _agente_retry(self, chat_id: int, names: list[str], error: str) -> str:
+        """Build an error message that keeps the ``/agente`` flow alive.
+
+        Args:
+            chat_id: Telegram chat id.
+            names: Available agent names.
+            error: What went wrong.
+
+        Returns:
+            The error plus the question again.
+        """
+        self._awaiting[chat_id] = "agente"
+        return f"{error} Probá de nuevo.\n{self._agente_question(chat_id, names)}"
 
     async def _cmd_agente(self, chat_id: int, name: str | None = None) -> None:
         """Answer ``/agente``: switch the session chat target (router or agent).
@@ -65,43 +99,34 @@ class TargetCommandsMixin:
 
         if not name:
             self._awaiting[chat_id] = "agente"
-            lines = [
-                f"Destino actual: {self._target_label(chat_id)}",
-                "¿Con quién hablo? (respondé con el número, el nombre, o 'cancelar')",
-                "0. Router",
-            ]
-            for i, n in enumerate(names, 1):
-                lines.append(f"{i}. {n}")
-            await self.send_message(chat_id, "\n".join(lines))
+            await self.send_message(chat_id, self._agente_question(chat_id, names))
             return
 
         choice = name.strip()
         if choice == "0" or choice.lower() == "router":
             new_type, new_name = "router", None
         else:
-            selected: str | None = None
-            try:
-                idx = int(choice) - 1
-                if 0 <= idx < len(names):
-                    selected = names[idx]
-            except (ValueError, TypeError):
-                selected = None
+            selected = pick(choice, names)
             if selected is None:
-                exact = next((n for n in names if n == choice), None)
-                if exact is None:
-                    exact = next((n for n in names if n.lower() == choice.lower()), None)
-                selected = exact
-            if selected is None:
-                await self.send_message(chat_id, f"No encontré el agente '{choice}'.")
+                await self.send_message(
+                    chat_id,
+                    self._agente_retry(chat_id, names, f"No encontré el agente '{choice}'."),
+                )
                 return
             try:
                 prompt_result = get_agent_prompt(selected)
             except Exception as exc:
                 logger.warning("No se pudo validar el agente: %s", exc)
-                await self.send_message(chat_id, f"No se pudo validar el agente '{selected}'.")
+                await self.send_message(
+                    chat_id,
+                    self._agente_retry(chat_id, names, f"No se pudo validar el agente '{selected}'."),
+                )
                 return
             if prompt_result.get("status") != "success":
-                await self.send_message(chat_id, f"El agente '{selected}' no existe.")
+                await self.send_message(
+                    chat_id,
+                    self._agente_retry(chat_id, names, f"El agente '{selected}' no existe."),
+                )
                 return
             new_type, new_name = "agent", selected
 
@@ -109,7 +134,10 @@ class TargetCommandsMixin:
             cfg = read_chat_config(sid, None)
         except Exception as exc:
             logger.warning("No se pudo leer chat_config: %s", exc)
-            await self.send_message(chat_id, "No se pudo leer la configuración de la sesión.")
+            await self.send_message(
+                chat_id,
+                self._agente_retry(chat_id, names, "No se pudo leer la configuración de la sesión."),
+            )
             return
         cfg.target.type = new_type  # type: ignore[assignment]
         cfg.target.name = new_name
@@ -119,10 +147,18 @@ class TargetCommandsMixin:
             )
         except Exception as exc:
             logger.warning("No se pudo guardar el destino: %s", exc)
-            await self.send_message(chat_id, f"No se pudo cambiar el destino: {exc}")
+            await self.send_message(
+                chat_id,
+                self._agente_retry(chat_id, names, f"No se pudo cambiar el destino: {exc}"),
+            )
             return
         if result.get("status") != "success":
-            await self.send_message(chat_id, result.get("message") or "No se pudo cambiar el destino.")
+            await self.send_message(
+                chat_id,
+                self._agente_retry(
+                    chat_id, names, result.get("message") or "No se pudo cambiar el destino."
+                ),
+            )
             return
         await event_bus.emit({
             "type": "telegram_command",

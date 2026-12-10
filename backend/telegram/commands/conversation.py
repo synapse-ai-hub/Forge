@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 
+from backend.telegram.commands.selection import numbered, pick
+
 logger = logging.getLogger(__name__)
 
 
@@ -42,11 +44,14 @@ class ConversationCommandsMixin:
             await self.send_message(chat_id, "No hay sesión activa.")
             return
         if not arg:
-            await self.send_message(chat_id, "Usá: /feedback up|down [turno].")
+            self._awaiting[chat_id] = "feedback"
+            await self.send_message(
+                chat_id, numbered("¿Cómo calificás la última respuesta?", ["up", "down"])
+            )
             return
         parts = arg.strip().split()
-        kind = parts[0].lower()
-        if kind not in ("up", "down"):
+        kind = pick(parts[0], ["up", "down"])
+        if kind is None:
             await self.send_message(chat_id, "Usá: /feedback up|down [turno].")
             return
         if len(parts) > 1:
@@ -72,6 +77,24 @@ class ConversationCommandsMixin:
             await self.send_message(chat_id, result.get("message") or "No se pudo guardar feedback.")
             return
         await self.send_message(chat_id, f"Feedback {kind} guardado (turno {turn}).")
+
+    async def _process_feedback(self, chat_id: int, text: str) -> None:
+        """Process the feedback answer, keeping the flow alive on error.
+
+        Args:
+            chat_id: Telegram chat id.
+            text: Answer number (1 = up, 2 = down) or up/down.
+        """
+        kind = pick(text.strip(), ["up", "down"])
+        if kind is None:
+            self._awaiting[chat_id] = "feedback"
+            await self.send_message(
+                chat_id,
+                "No entendí.\n"
+                + numbered("¿Cómo calificás la última respuesta?", ["up", "down"]),
+            )
+            return
+        await self._cmd_feedback(chat_id, kind)
 
     async def _cmd_exportar(self, chat_id: int) -> None:
         """Answer ``/exportar``: send the conversation as a Markdown file.

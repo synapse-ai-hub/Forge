@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import logging
 
+from backend.telegram.commands.selection import numbered, pick
+
 logger = logging.getLogger(__name__)
 
 class BillingCommandsMixin:
@@ -68,16 +70,49 @@ class BillingCommandsMixin:
             if not has_limits:
                 lines.append("Sin límites configurados.")
 
-            lines.append("\n¿Qué querés hacer?")
-            lines.append("1. Ver gasto actual")
-            lines.append("2. Configurar límite")
-            lines.append("3. Cancelar")
-
-            self._awaiting[chat_id] = "billing_menu"
             await self.send_message(chat_id, "\n".join(lines))
+            await self._billing_menu(chat_id)
         except Exception as exc:
             logger.warning("Error in /billing: %s", exc)
             await self.send_message(chat_id, "Error al obtener billing.")
+
+    _BILLING_OPTIONS = ("Ver gasto actual", "Configurar límite")
+
+    async def _billing_menu(self, chat_id: int, error: str | None = None) -> None:
+        """Show the billing menu, keeping the ``/facturacion`` flow alive.
+
+        Args:
+            chat_id: Telegram chat id.
+            error: Optional error to show before asking again.
+        """
+        self._awaiting[chat_id] = "billing_menu"
+        message = numbered("¿Qué querés hacer?", list(self._BILLING_OPTIONS))
+        if error:
+            message = f"{error} Probá de nuevo.\n{message}"
+        await self.send_message(chat_id, message)
+
+    async def _ask_billing_provider(self, chat_id: int, error: str | None = None) -> None:
+        """Ask which provider, keeping the billing flow alive.
+
+        Args:
+            chat_id: Telegram chat id.
+            error: Optional error to show before asking again.
+        """
+        try:
+            from backend.agent.utils.provider_keys import list_configured
+            configured = list_configured()
+            providers = [p["provider"] for p in configured if p.get("configured")]
+            if not providers:
+                await self.send_message(chat_id, "No hay providers configurados.")
+                return
+            self._awaiting[chat_id] = "billing_provider"
+            message = numbered("¿Proveedor?", providers)
+            if error:
+                message = f"{error} Probá de nuevo.\n{message}"
+            await self.send_message(chat_id, message)
+        except Exception as exc:
+            logger.warning("Error al obtener providers: %s", exc)
+            await self._billing_menu(chat_id, error="Error al obtener providers.")
 
     async def _process_billing_awaiting(self, chat_id: int, cmd: str, text: str) -> None:
         """Process billing awaiting responses.
@@ -87,83 +122,56 @@ class BillingCommandsMixin:
             cmd: Command that is waiting for an answer.
             text: Text the user answered.
         """
-        if text.strip().lower() == "cancelar":
+        if text.strip().lower() in ("cancelar", "/cancelar", "c"):
             await self.send_message(chat_id, "Cancelado.")
             return
 
         if cmd == "billing_menu":
-            if text.strip() == "1":
-                # Show current spend
+            choice = pick(text.strip(), list(self._BILLING_OPTIONS))
+            if choice == "Ver gasto actual":
+                # Show current spend, then back to the menu (flow stays alive).
                 try:
                     from backend.agent.utils.spend_handler import get_all_spend
                     spend = get_all_spend()
                     if not spend:
                         await self.send_message(chat_id, "No hay datos de gasto.")
-                        return
-                    lines = ["**Gasto actual:**\n"]
-                    for s in spend:
-                        provider = s.get("provider", "?")
-                        model = s.get("model", "?")
-                        tokens = s.get("total_tokens", 0)
-                        cost = s.get("cost_total", 0.0)
-                        lines.append(f"- {provider}/{model}: {tokens} tokens, ${cost:.4f}")
-                    total_cost = sum(s.get("cost_total", 0.0) for s in spend)
-                    lines.append(f"\n**Total:** ${total_cost:.4f}")
-                    await self.send_message(chat_id, "\n".join(lines))
+                    else:
+                        lines = ["**Gasto actual:**\n"]
+                        for s in spend:
+                            provider = s.get("provider", "?")
+                            model = s.get("model", "?")
+                            tokens = s.get("total_tokens", 0)
+                            cost = s.get("cost_total", 0.0)
+                            lines.append(f"- {provider}/{model}: {tokens} tokens, ${cost:.4f}")
+                        total_cost = sum(s.get("cost_total", 0.0) for s in spend)
+                        lines.append(f"\n**Total:** ${total_cost:.4f}")
+                        await self.send_message(chat_id, "\n".join(lines))
                 except Exception as exc:
+                    logger.warning("Error al obtener gasto: %s", exc)
                     await self.send_message(chat_id, "Error al obtener gasto.")
-            elif text.strip() == "2":
-                # Ask for provider
-                try:
-                    from backend.agent.utils.provider_keys import list_configured
-                    configured = list_configured()
-                    providers = [p["provider"] for p in configured if p.get("configured")]
-                    if not providers:
-                        await self.send_message(chat_id, "No hay providers configurados.")
-                        return
-                    lines = ["¿Proveedor? (número o nombre)"]
-                    for i, p in enumerate(providers, 1):
-                        lines.append(f"{i}. {p}")
-                    self._awaiting[chat_id] = "billing_provider"
-                    await self.send_message(chat_id, "\n".join(lines))
-                except Exception as exc:
-                    await self.send_message(chat_id, "Error al obtener providers.")
+                await self._billing_menu(chat_id)
+            elif choice == "Configurar límite":
+                await self._ask_billing_provider(chat_id)
             else:
-                await self.send_message(chat_id, "Opción inválida.")
+                await self._billing_menu(chat_id, error="Opción inválida.")
         elif cmd == "billing_provider":
             # Provider selected, ask for model
-            provider = text.strip()
-            if provider.isdigit():
-                try:
-                    from backend.agent.utils.provider_keys import list_configured
-                    configured = list_configured()
-                    providers = [p["provider"] for p in configured if p.get("configured")]
-                    idx = int(provider) - 1
-                    provider = providers[idx] if 0 <= idx < len(providers) else ""
-                except (ValueError, IndexError):
-                    pass
+            try:
+                from backend.agent.utils.provider_keys import list_configured
+                configured = list_configured()
+                providers = [p["provider"] for p in configured if p.get("configured")]
+            except Exception:
+                providers = []
+            provider = pick(text.strip(), providers) or ""
             if not provider:
-                await self.send_message(chat_id, "Proveedor inválido.")
-                return
-            if not provider.isdigit():
-                try:
-                    from backend.agent.utils.provider_keys import list_configured
-                    configured = list_configured()
-                    names = [p["provider"] for p in configured if p.get("configured")]
-                    match = next((n for n in names if n == provider), None)
-                    if match is None:
-                        match = next((n for n in names if n.lower() == provider.lower()), None)
-                    if match is not None:
-                        provider = match
-                except Exception:
-                    pass
-            if not provider:
-                await self.send_message(chat_id, "Proveedor inválido.")
+                await self._ask_billing_provider(
+                    chat_id, error=f"Proveedor inválido: '{text.strip()}'."
+                )
                 return
             self._awaiting[chat_id] = f"billing_model_{provider}"
             await self.send_message(
                 chat_id,
-                f"¿Modelo para {provider}? (nombre, '-' para nivel proveedor, o 'cancelar')"
+                f"¿Modelo para {provider}? (nombre, '-' para nivel proveedor, o 'c' para cancelar)"
             )
         elif cmd.startswith("billing_model_"):
             provider = cmd.replace("billing_model_", "")
@@ -171,7 +179,7 @@ class BillingCommandsMixin:
             self._awaiting[chat_id] = f"billing_limit_{provider}_{model or 'all'}"
             await self.send_message(
                 chat_id,
-                f"Límite en USD para {provider}{('/' + model) if model else ''}? (número o 'cancelar')"
+                f"Límite en USD para {provider}{('/' + model) if model else ''}? (número o 'c' para cancelar)"
             )
         elif cmd.startswith("billing_limit_"):
             parts = cmd.replace("billing_limit_", "").split("_", 1)
@@ -180,7 +188,10 @@ class BillingCommandsMixin:
             try:
                 limit = float(text.strip())
             except ValueError:
-                await self.send_message(chat_id, "Monto inválido.")
+                self._awaiting[chat_id] = cmd
+                await self.send_message(
+                    chat_id, "Monto inválido. Pasame un número (ej.: 10.5), o 'c' para cancelar."
+                )
                 return
             await self._apply_billing_limit(chat_id, provider, model, limit)
 

@@ -52,7 +52,12 @@ class DispatchMixin:
             return
 
         # "cancelar" aborts any pending question or exits a skill/RAG mode.
-        if text.strip().lower() in ("cancelar", "/cancelar"):
+        # A lone "c" does the same, but only while something is pending
+        # (otherwise it is a normal message).
+        lowered = text.strip().lower()
+        if lowered in ("cancelar", "/cancelar") or (
+            lowered == "c" and (chat_id in self._mode or chat_id in self._awaiting)
+        ):
             if chat_id in self._mode:
                 await self._exit_mode(chat_id, "Cancelado.")
                 return
@@ -387,7 +392,7 @@ class DispatchMixin:
         if not cmd:
             return
 
-        if text.strip().lower() == "cancelar":
+        if text.strip().lower() in ("cancelar", "/cancelar", "c"):
             await self.send_message(chat_id, "Cancelado.")
             return
         if cmd == "usar":
@@ -426,5 +431,7 @@ class DispatchMixin:
             await self._process_horario_awaiting(chat_id, cmd, text)
         elif cmd == "eliminar_tarea_num":
             await self._eliminar_tarea_num(chat_id, text)
+        elif cmd == "feedback":
+            await self._process_feedback(chat_id, text)
         elif cmd.startswith("billing_"):
             await self._process_billing_awaiting(chat_id, cmd, text)

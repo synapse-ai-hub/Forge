@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 
 from backend.event_bus import event_bus
+from backend.telegram.commands.selection import numbered, pick
 
 logger = logging.getLogger(__name__)
 
@@ -96,30 +97,59 @@ class ResourceCommandsMixin:
             for f in _RESOURCE_FIELDS:
                 vals = current.get(f) or []
                 lines.append(f"- {f}: {', '.join(vals) if vals else '—'}")
-            lines.append("¿Qué campo cambiás? (agentes, tools, skills, rag, limpiar, o 'cancelar')")
+            lines.append(numbered("¿Qué campo cambiás?", [*_RESOURCE_FIELDS, "limpiar"]))
             await self.send_message(chat_id, "\n".join(lines))
             return
         await self._apply_recursos(chat_id, arg)
+
+    def _recursos_campo_question(self, scope: str, current: dict[str, list[str]]) -> str:
+        """Build the field question with numbered options.
+
+        Args:
+            scope: Scope label (router or agent name).
+            current: Current resources per field.
+
+        Returns:
+            The question message with numbered options.
+        """
+        lines = [f"Recursos actuales ({scope}):"]
+        for f in _RESOURCE_FIELDS:
+            vals = current.get(f) or []
+            lines.append(f"- {f}: {', '.join(vals) if vals else '—'}")
+        lines.append(numbered("¿Qué campo cambiás?", [*_RESOURCE_FIELDS, "limpiar"]))
+        return "\n".join(lines)
 
     async def _process_recursos_campo(self, chat_id: int, text: str) -> None:
         """Process the field answer of the ``/recursos`` question flow.
 
         Args:
             chat_id: Telegram chat id.
-            text: Field name or ``"limpiar"``.
+            text: Field number, name or ``"limpiar"``.
         """
-        field = text.strip().lower()
+        field = pick(text.strip(), [*_RESOURCE_FIELDS, "limpiar"])
+        if field is None:
+            try:
+                current_pair = self._current_resources(chat_id)
+            except Exception as exc:
+                logger.warning("No se pudo leer recursos: %s", exc)
+                current_pair = None
+            if current_pair is None:
+                await self.send_message(chat_id, "No hay sesión activa.")
+                return
+            scope, current = current_pair
+            self._awaiting[chat_id] = "recursos_campo"
+            await self.send_message(
+                chat_id,
+                f"Campo inválido.\n{self._recursos_campo_question(scope, current)}",
+            )
+            return
         if field == "limpiar":
             await self._apply_recursos(chat_id, "limpiar")
-            return
-        if field not in _RESOURCE_FIELDS:
-            await self.send_message(chat_id, f"Campo inválido. Usá: {', '.join(_RESOURCE_FIELDS)}.")
             return
         available = self._available_resources().get(field, [])
         self._mode_data[chat_id] = {"recursos_field": field}
         self._awaiting[chat_id] = "recursos_valor"
-        lines = [f"¿Qué {field} usás? (separados por coma, o 'cancelar')"]
-        lines.extend(f"- {n}" for n in available[:60])
+        lines = [numbered(f"¿Qué {field} usás? (separados por coma)", available[:60])]
         if len(available) > 60:
             lines.append(f"... y {len(available) - 60} más")
         await self.send_message(chat_id, "\n".join(lines))
@@ -129,14 +159,32 @@ class ResourceCommandsMixin:
 
         Args:
             chat_id: Telegram chat id.
-            text: Comma-separated resource names.
+            text: Comma-separated resource numbers or names.
         """
         pending = self._mode_data.pop(chat_id, {}) if isinstance(self._mode_data.get(chat_id), dict) else {}
         field = pending.get("recursos_field")
         if field not in _RESOURCE_FIELDS:
             await self.send_message(chat_id, "Flujo inválido, empezá de nuevo con /recursos.")
             return
-        await self._apply_recursos(chat_id, f"{field}={text.strip()}")
+        available = self._available_resources().get(field, [])
+        wanted: list[str] = []
+        unknown: list[str] = []
+        for token in (t.strip() for t in text.split(",") if t.strip()):
+            match = pick(token, available)
+            if match is None:
+                unknown.append(token)
+            elif match not in wanted:
+                wanted.append(match)
+        if unknown:
+            self._mode_data[chat_id] = {"recursos_field": field}
+            self._awaiting[chat_id] = "recursos_valor"
+            await self.send_message(
+                chat_id,
+                f"No existen en {field}: {', '.join(unknown)}.\n"
+                + numbered(f"¿Qué {field} usás? (separados por coma)", available[:60]),
+            )
+            return
+        await self._apply_recursos(chat_id, f"{field}={','.join(wanted)}")
 
     async def _apply_recursos(self, chat_id: int, text: str) -> None:
         """Apply a resource change from ``"<campo>=<n1,n2>"`` or ``"limpiar"``.
