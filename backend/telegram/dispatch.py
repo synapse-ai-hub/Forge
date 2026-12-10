@@ -311,6 +311,8 @@ class DispatchMixin:
             await self._cmd_contexto(chat_id)
         elif cmd == "/borrar":
             await self._cmd_borrar(chat_id)
+        elif cmd == "/renombrar":
+            await self._cmd_renombrar(chat_id, arg or None)
         elif cmd == "/proveedor":
             await self._cmd_proveedor(chat_id)
         elif cmd == "/modelo":
@@ -360,6 +362,8 @@ class DispatchMixin:
             await self._cmd_usar(chat_id, text)
         elif cmd == "borrar":
             await self._cmd_borrar(chat_id, text)
+        elif cmd == "renombrar":
+            await self._cmd_renombrar(chat_id, text)
         elif cmd == "proveedor":
             await self._cmd_proveedor(chat_id, text)
         elif cmd == "modelo":

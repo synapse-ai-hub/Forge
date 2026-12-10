@@ -514,7 +514,7 @@ const handleTelegramToggle = useCallback((val: boolean) => {
           if (sessionId) {
             handleSelectSession(sessionId);
           }
-        } else if (command === "borrar") {
+        } else if (command === "borrar" || command === "renombrar") {
           setRefreshTrigger((t) => t + 1);
         }
       } else if (data.type === "session_title") {

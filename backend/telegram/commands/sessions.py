@@ -127,9 +127,9 @@ class SessionCommandsMixin:
     async def _cmd_contexto(self, chat_id: int) -> None:
         """Report the context usage of the active session.
 
-        Shows session title, model, model context window, tokens used
-        (cumulative ``prompt_tokens`` of the latest assistant message) and
-        the percentage of the context window consumed.
+        Uses the same calculation as ``GET /api/sessions/{id}``: max
+        ``prompt_tokens`` across messages and the context window of the
+        session's provider/model.
 
         Args:
             chat_id: Telegram chat id.
@@ -139,41 +139,92 @@ class SessionCommandsMixin:
             await self.send_message(chat_id, "No hay sesión activa.")
             return
 
-        model = None
-        context_window = None
-        try:
-            from backend.instances import agent
-            model = agent._resolved_model if agent is not None else None
-            context_window = agent._context_window if agent is not None else None
-        except Exception as exc:
-            logger.warning("No se pudo leer modelo/context window: %s", exc)
-
         title = self._session_title(sid) or sid
-
-        prompt_tokens = None
+        prompt_tokens = 0
         try:
             msgs = self.session_manager.load_messages(sid) or []
-            for m in reversed(msgs):
-                if m.get("role") == "assistant" and m.get("prompt_tokens"):
-                    prompt_tokens = m["prompt_tokens"]
-                    break
+            prompt_tokens = max(
+                (int(m.get("prompt_tokens") or 0) for m in msgs),
+                default=0,
+            )
         except Exception as exc:
             logger.warning("No se pudieron leer los tokens de la sesión: %s", exc)
 
-        percent = (
-            round((prompt_tokens / context_window) * 100, 2)
-            if (prompt_tokens and context_window)
-            else None
-        )
+        model: str | None = None
+        provider: str | None = None
+        context_window: int | None = None
+        try:
+            import json
+
+            from backend.agent.permissions import get_agent_parameters
+            from backend.agent.session_config import SessionChatConfig, default_chat_config
+
+            metadata = self.session_manager.get_session_metadata(sid) or {}
+            raw = metadata.get("chat_config")
+            cfg = SessionChatConfig.model_validate(raw if raw is not None else default_chat_config())
+            model = cfg.model.model
+            provider = cfg.model.provider
+            if cfg.target.type == "agent" and cfg.target.name:
+                params_result = get_agent_parameters(cfg.target.name)
+                if params_result.get("status") == "success":
+                    try:
+                        agent_parameters = json.loads(params_result.get("data", "{}"))
+                    except (json.JSONDecodeError, TypeError):
+                        agent_parameters = {}
+                    model = agent_parameters.get("model") or model
+                    provider = agent_parameters.get("provider") or provider
+            if (provider or "").strip().upper() == "LOCAL":
+                from backend.agent.utils.model_resolver import get_ollama_context_window
+
+                context_window = get_ollama_context_window(model or "")
+            else:
+                from backend.agent.utils.model_catalog import get_context_window
+
+                context_window = get_context_window(provider or "", model or "")
+        except Exception as exc:
+            logger.warning("No se pudo leer modelo/context window: %s", exc)
+
+        percent = round((prompt_tokens / context_window) * 100, 2) if context_window else None
 
         lines = [
             f"Título: {title}",
             f"Modelo: {model or 'desconocido'}",
             f"Ventana de contexto: {context_window if context_window else 'desconocida'} tokens",
-            f"Tokens utilizados: {prompt_tokens if prompt_tokens is not None else 'desconocido'}",
+            f"Tokens utilizados: {prompt_tokens}",
             f"Porcentaje: {percent if percent is not None else 'desconocido'}%",
         ]
         await self.send_message(chat_id, "\n".join(lines))
+
+    async def _cmd_renombrar(self, chat_id: int, title: str | None = None) -> None:
+        """Answer ``/renombrar``: rename the active session.
+
+        Args:
+            chat_id: Telegram chat id.
+            title: New title; when None the bot asks for it.
+        """
+        sid = self._active_session(chat_id)
+        if not sid:
+            await self.send_message(chat_id, "No hay sesión activa.")
+            return
+        if not title:
+            self._awaiting[chat_id] = "renombrar"
+            await self.send_message(chat_id, "¿Qué título le pongo? (o 'cancelar')")
+            return
+        try:
+            result = self.session_manager.update_session_title(sid, title.strip())
+        except Exception as exc:
+            logger.warning("No se pudo renombrar la sesión: %s", exc)
+            await self.send_message(chat_id, f"No se pudo renombrar: {exc}")
+            return
+        if result.get("status") != "success":
+            await self.send_message(chat_id, result.get("message") or "No se pudo renombrar.")
+            return
+        await event_bus.emit({
+            "type": "telegram_command",
+            "command": "renombrar",
+            "chat_id": chat_id,
+        })
+        await self.send_message(chat_id, f"Sesión renombrada a '{title.strip()}'.")
 
     async def _cmd_borrar(self, chat_id: int, title: str | None = None) -> None:
         """Answer ``/borrar``: delete the session with the given title.
