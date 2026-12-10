@@ -112,14 +112,16 @@ class DispatchMixin:
 
         Downloads document/photo/video/video_note/audio/voice bytes and emits
         a ``telegram_message`` with ``files`` (base64) so the frontend calls
-        the real ``POST /api/chat`` with multipart, same as the UI. No
-        transcription or text extraction here; the endpoint applies mime,
-        size and model-capability gates.
+        the real ``POST /api/chat`` with multipart, same as the UI. Voice and
+        audio use the model audio gate: when the active model supports the
+        format they go native; otherwise they are transcribed with Groq
+        Whisper like the UI without native audio support.
 
         Args:
             chat_id: Telegram chat id.
             message: The Telegram message carrying media.
         """
+        import asyncio
         import base64
 
         caption = message.get("caption") or message.get("text") or ""
@@ -127,49 +129,57 @@ class DispatchMixin:
         if chat_id in self._mode and self._mode[chat_id] == "rag":
             await self._handle_attachment(chat_id, message)
             return
+        session_id = self._active_session(chat_id)
+        runtime_provider, runtime_model = self._resolve_runtime_model(session_id)
         items: list[dict] = []
+        fallback_texts: list[str] = []
         document = message.get("document")
         photo = message.get("photo")
         video = message.get("video")
         video_note = message.get("video_note")
         audio = message.get("audio")
         voice = message.get("voice")
-        candidates: list[tuple[str, str | None, str]] = []
+        candidates: list[tuple[str, str | None, str | None, bool]] = []
         if document:
             candidates.append((
                 document.get("file_name") or "archivo",
                 document.get("mime_type"),
                 document.get("file_id"),
+                False,
             ))
         if photo:
             largest = photo[-1] if isinstance(photo, list) and photo else photo
             if isinstance(largest, dict):
-                candidates.append(("foto.jpg", "image/jpeg", largest.get("file_id")))
+                candidates.append(("foto.jpg", "image/jpeg", largest.get("file_id"), False))
         if video and isinstance(video, dict):
             candidates.append((
                 video.get("file_name") or "video.mp4",
                 video.get("mime_type") or "video/mp4",
                 video.get("file_id"),
+                False,
             ))
         if video_note and isinstance(video_note, dict):
             candidates.append((
                 "video_note.mp4",
                 "video/mp4",
                 video_note.get("file_id"),
+                False,
             ))
         if audio and isinstance(audio, dict):
             candidates.append((
                 audio.get("file_name") or "audio.mp3",
                 audio.get("mime_type"),
                 audio.get("file_id"),
+                True,
             ))
         if voice and isinstance(voice, dict):
             candidates.append((
                 "nota_de_voz.ogg",
                 voice.get("mime_type") or "audio/ogg",
                 voice.get("file_id"),
+                True,
             ))
-        for filename, mime, file_id in candidates:
+        for filename, mime, file_id, is_audio in candidates:
             if not file_id:
                 continue
             try:
@@ -178,20 +188,84 @@ class DispatchMixin:
                 logger.warning("No se pudo descargar el archivo de Telegram: %s", exc)
                 await self.send_message(chat_id, f"No pude descargar el archivo: {exc}")
                 return
+            if is_audio and not await asyncio.to_thread(
+                self._model_supports_audio,
+                runtime_provider,
+                runtime_model,
+                mime or "application/octet-stream",
+                len(content),
+            ):
+                try:
+                    transcript = await self._transcribe(content)
+                except Exception as exc:
+                    logger.warning("Failed to transcribe voice: %s", exc)
+                    await self.send_message(chat_id, "No pude transcribir la nota de voz.")
+                    return
+                if transcript.strip():
+                    fallback_texts.append(transcript.strip())
+                continue
             items.append({
                 "name": filename,
                 "mime": mime or "application/octet-stream",
                 "b64": base64.b64encode(content).decode("ascii"),
             })
-        if not items and not (caption or "").strip():
+        text = "\n".join([caption.strip(), *fallback_texts]).strip() if (caption or fallback_texts) else ""
+        if not items and not text:
             return
         await event_bus.emit({
             "type": "telegram_message",
-            "content": caption or "",
-            "session_id": self._active_session(chat_id),
+            "content": text,
+            "session_id": session_id,
             "chat_id": chat_id,
             "files": items,
         })
+
+    def _resolve_runtime_model(self, session_id: str | None) -> tuple[str, str]:
+        """Resolve the provider and model for the Telegram session.
+
+        Args:
+            session_id: The active session id, or None.
+
+        Returns:
+            The provider and model pair, falling back to the global agent.
+        """
+        try:
+            from backend.instances import agent as _agent
+
+            provider = (_agent.provider or "LOCAL").strip()
+            model = (_agent._resolved_model or "").strip()
+        except Exception:
+            provider, model = "LOCAL", ""
+        if session_id:
+            try:
+                from backend.agent.utils.chat_helpers import read_chat_config
+
+                cfg = read_chat_config(session_id, None)
+                provider = (cfg.model.provider or provider).strip()
+                model = (cfg.model.model or model).strip()
+            except Exception as exc:
+                logger.warning("No se pudo leer chat_config de Telegram: %s", exc)
+        return provider, model
+
+    @staticmethod
+    def _model_supports_audio(provider: str, model: str, mime: str, size: int) -> bool:
+        """Check native audio support for a Telegram voice/audio upload.
+
+        Args:
+            provider: The runtime provider.
+            model: The runtime model.
+            mime: The audio MIME type.
+            size: The audio size in bytes.
+
+        Returns:
+            True when the model accepts the audio natively.
+        """
+        try:
+            from backend.agent.utils.media_inputs import model_supports_audio_input
+
+            return bool(model_supports_audio_input(provider, model, mime, size))
+        except Exception:
+            return False
 
     async def _handle_command(self, chat_id: int, text: str) -> None:
         """Run a ``/command`` sent by the user.
