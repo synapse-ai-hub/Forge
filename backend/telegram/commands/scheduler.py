@@ -2,6 +2,28 @@
 
 from __future__ import annotations
 
+import json
+import logging
+
+logger = logging.getLogger(__name__)
+
+
+def _route_payload(resp: object) -> dict:
+    """Decode a scheduler route JSONResponse body as a dict.
+
+    Args:
+        resp: The route response (JSONResponse).
+
+    Returns:
+        The decoded payload, or an empty dict when undecodable.
+    """
+    try:
+        body = resp.body.decode("utf-8") if hasattr(resp, "body") else ""  # type: ignore[attr-defined]
+        data = json.loads(body) if body else {}
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
 
 
 class SchedulerCommandsMixin:
@@ -275,8 +297,6 @@ class SchedulerCommandsMixin:
         """
         import re
 
-        from backend.agent.utils import scheduler_helpers as scheduler_db
-
         data = self._mode_data.get(chat_id, {}).get("horario")
         if data is None:
             self._awaiting.pop(chat_id, None)
@@ -304,10 +324,19 @@ class SchedulerCommandsMixin:
                     chat_id, "No entendí los días. Ejemplos: 'todos', 'L X V', '0 2 4', o 'c' para cancelar."
                 )
                 return
-            result = scheduler_db.update_task(data["task_id"], time_str=data["time"], days=days)  # noqa: E501 — name/prompt/permissions unchanged via Telegram
+            try:
+                from backend.routes.scheduler import update_scheduled_task
+
+                resp = await update_scheduled_task(
+                    data["task_id"], {"time": data["time"], "days": days}
+                )
+                result = _route_payload(resp)
+            except Exception as exc:
+                logger.warning("No se pudo actualizar la tarea programada: %s", exc)
+                result = {"status": "error", "message": "No se pudo actualizar la tarea."}
             self._awaiting.pop(chat_id, None)
             self._mode_data.pop(chat_id, None)
-            await self.send_message(chat_id, result["message"])
+            await self.send_message(chat_id, result.get("message") or "No se pudo actualizar la tarea.")
 
     async def _cmd_eliminar_tarea(self, chat_id: int, arg: str) -> None:
         """Handle ``/eliminar_tarea``: delete a scheduled task by its number.
@@ -360,6 +389,13 @@ class SchedulerCommandsMixin:
                 f"¿Qué tarea querés eliminar?\n{self._task_listing(tasks)}\n(número o 'c' para cancelar)",
             )
             return
-        result = scheduler_db.delete_task(tasks[idx]["id"])
+        try:
+            from backend.routes.scheduler import delete_scheduled_task
+
+            resp = await delete_scheduled_task(tasks[idx]["id"])
+            result = _route_payload(resp)
+        except Exception as exc:
+            logger.warning("No se pudo eliminar la tarea programada: %s", exc)
+            result = {"status": "error", "message": "No se pudo eliminar la tarea."}
         self._awaiting.pop(chat_id, None)
-        await self.send_message(chat_id, result["message"])
+        await self.send_message(chat_id, result.get("message") or "No se pudo eliminar la tarea.")
