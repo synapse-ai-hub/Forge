@@ -13,6 +13,12 @@ export function AgentInfoTab() {
   const [mcpError, setMcpError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [credentialsOpen, setCredentialsOpen] = useState(false);
+  // Versiones para forzar remontaje de cada panel cuando llega
+  // CustomEvent('agent-items-changed') con otro tab activo.
+  const [toolsVersion, setToolsVersion] = useState<number>(0);
+  const [skillsVersion, setSkillsVersion] = useState<number>(0);
+  const [agentsVersion, setAgentsVersion] = useState<number>(0);
+  const [ragVersion, setRagVersion] = useState<number>(0);
 
   const loadMcp = useCallback(async () => {
     try {
@@ -44,6 +50,66 @@ export function AgentInfoTab() {
     window.addEventListener("agent-items-changed", onMcpChanged);
     return () => window.removeEventListener("agent-items-changed", onMcpChanged);
   }, [loadMcp]);
+
+  // Listeners a nivel AgentInfoTab (siempre montado): cada uno filtra por su
+  // kind y fuerza el remontaje del panel correspondiente (su `load` existente
+  // corre al montar). El kind `mcp` lo maneja el listener de arriba junto a
+  // `loadMcp`; el de tools solo recarga tools con kind=`tool`.
+  useEffect(() => {
+    const onToolsChanged = (event: Event): void => {
+      try {
+        const kind = (event as CustomEvent).detail?.kind as string | null;
+        if (kind !== "tool") return;
+        setToolsVersion((v: number): number => v + 1);
+      } catch {
+        return;
+      }
+    };
+    window.addEventListener("agent-items-changed", onToolsChanged);
+    return () => window.removeEventListener("agent-items-changed", onToolsChanged);
+  }, []);
+
+  useEffect(() => {
+    const onSkillsChanged = (event: Event): void => {
+      try {
+        const kind = (event as CustomEvent).detail?.kind as string | null;
+        if (kind !== "skill") return;
+        setSkillsVersion((v: number): number => v + 1);
+      } catch {
+        return;
+      }
+    };
+    window.addEventListener("agent-items-changed", onSkillsChanged);
+    return () => window.removeEventListener("agent-items-changed", onSkillsChanged);
+  }, []);
+
+  useEffect(() => {
+    const onAgentsChanged = (event: Event): void => {
+      try {
+        const kind = (event as CustomEvent).detail?.kind as string | null;
+        if (kind !== "agent") return;
+        setAgentsVersion((v: number): number => v + 1);
+      } catch {
+        return;
+      }
+    };
+    window.addEventListener("agent-items-changed", onAgentsChanged);
+    return () => window.removeEventListener("agent-items-changed", onAgentsChanged);
+  }, []);
+
+  useEffect(() => {
+    const onRagChanged = (event: Event): void => {
+      try {
+        const kind = (event as CustomEvent).detail?.kind as string | null;
+        if (kind !== "rag") return;
+        setRagVersion((v: number): number => v + 1);
+      } catch {
+        return;
+      }
+    };
+    window.addEventListener("agent-items-changed", onRagChanged);
+    return () => window.removeEventListener("agent-items-changed", onRagChanged);
+  }, []);
 
   const refreshAll = async () => {
     setRefreshing(true);
@@ -110,11 +176,11 @@ export function AgentInfoTab() {
 
       {/* Content — below the nav tabs (same as Sidebar layout) */}
       <div className="flex-1 overflow-y-auto p-3">
-        {tab === "tools" && <ToolsPanel onRefresh={refreshAll} />}
-        {tab === "skills" && <SkillsPanel onRefresh={refreshAll} />}
-        {tab === "agents" && <AgentsPanel onRefresh={refreshAll} />}
+        {tab === "tools" && <ToolsPanel key={`tools-${toolsVersion}`} onRefresh={refreshAll} />}
+        {tab === "skills" && <SkillsPanel key={`skills-${skillsVersion}`} onRefresh={refreshAll} />}
+        {tab === "agents" && <AgentsPanel key={`agents-${agentsVersion}`} onRefresh={refreshAll} />}
         {tab === "mcp" && <McpPanel servers={mcpServers} loading={mcpLoading} error={mcpError} onRefresh={loadMcp} />}
-        {tab === "rag" && <RagPanel onRefresh={refreshAll} />}
+        {tab === "rag" && <RagPanel key={`rag-${ragVersion}`} onRefresh={refreshAll} />}
         {tab === "workflows" && <WorkflowsPanel />}
       </div>
       <CredentialsModal open={credentialsOpen} onOpenChange={setCredentialsOpen} />
@@ -200,21 +266,6 @@ function ToolsPanel({ onRefresh }: { onRefresh: () => Promise<void> }) {
     return () => window.removeEventListener("focus", onFocus);
   }, [load]);
 
-  useEffect(() => {
-    const onCreated = (event: Event): void => {
-      try {
-        const kind = (event as CustomEvent).detail?.kind as string | null;
-        if (kind !== "tool" && kind !== "mcp") return;
-        setLoading(true);
-        load();
-      } catch {
-        return;
-      }
-    };
-    window.addEventListener("agent-items-changed", onCreated);
-    return () => window.removeEventListener("agent-items-changed", onCreated);
-  }, [load]);
-
   if (loading) return <p className="text-sm text-app-text-secondary">Cargando...</p>;
 
   return (
@@ -279,21 +330,6 @@ function SkillsPanel({ onRefresh }: { onRefresh: () => Promise<void> }) {
     return () => window.removeEventListener("focus", onFocus);
   }, [load]);
 
-  useEffect(() => {
-    const onCreated = (event: Event): void => {
-      try {
-        const kind = (event as CustomEvent).detail?.kind as string | null;
-        if (kind !== "skill") return;
-        setLoading(true);
-        load();
-      } catch {
-        return;
-      }
-    };
-    window.addEventListener("agent-items-changed", onCreated);
-    return () => window.removeEventListener("agent-items-changed", onCreated);
-  }, [load]);
-
   if (loading) return <p className="text-sm text-app-text-secondary">Cargando...</p>;
 
   return (
@@ -355,21 +391,6 @@ function AgentsPanel({ onRefresh }: { onRefresh: () => Promise<void> }) {
     const onFocus = () => { setLoading(true); load(); };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [load]);
-
-  useEffect(() => {
-    const onCreated = (event: Event): void => {
-      try {
-        const kind = (event as CustomEvent).detail?.kind as string | null;
-        if (kind !== "agent") return;
-        setLoading(true);
-        load();
-      } catch {
-        return;
-      }
-    };
-    window.addEventListener("agent-items-changed", onCreated);
-    return () => window.removeEventListener("agent-items-changed", onCreated);
   }, [load]);
 
   if (loading) return <p className="text-sm text-app-text-secondary">Cargando...</p>;
@@ -533,21 +554,6 @@ function RagPanel({ onRefresh }: { onRefresh: () => Promise<void> }) {
     const onFocus = () => { setLoading(true); load(); };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [load]);
-
-  useEffect(() => {
-    const onCreated = (event: Event): void => {
-      try {
-        const kind = (event as CustomEvent).detail?.kind as string | null;
-        if (kind !== "rag") return;
-        setLoading(true);
-        load();
-      } catch {
-        return;
-      }
-    };
-    window.addEventListener("agent-items-changed", onCreated);
-    return () => window.removeEventListener("agent-items-changed", onCreated);
   }, [load]);
 
   if (loading) return <p className="text-sm text-app-text-secondary">Cargando...</p>;
