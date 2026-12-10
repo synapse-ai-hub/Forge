@@ -682,10 +682,11 @@ synapseForge init d:/proyectos/nuevo    # también acepta rutas absolutas</code>
             <li>Al terminar el request, el backend entrega la respuesta final a Telegram.</li>
             <li>Para la creación de skills/RAG, el bot emite <code>telegram_create</code> con <code>open</code>/<code>close</code> para abrir/cerrar la ventana correspondiente en el frontend.</li>
           </ul>
-          <h3>Variables de entorno</h3>
+          <h3>Configuración (secrets)</h3>
+          <p>El bot se configura con <strong>secrets</strong> desde <strong>Agentes &gt; Credenciales</strong> (cifrados en la base de datos). Ya no se usan variables de entorno.</p>
           <table>
             <thead>
-              <tr><th>Variable</th><th>Descripción</th></tr>
+              <tr><th>Secret</th><th>Descripción</th></tr>
             </thead>
             <tbody>
               <tr><td><code>TELEGRAM_BOT_TOKEN</code></td><td>Token del bot (de BotFather). Si no está seteado, el bot queda deshabilitado.</td></tr>
