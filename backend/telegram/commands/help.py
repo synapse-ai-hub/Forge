@@ -47,7 +47,7 @@ class HelpCommandsMixin:
             "/skills - Ver skills (dev)\n"
             "/tools - Ver tools (dev)\n"
             "/agentes - Ver agentes (dev)\n"
-            "/crear - Crear skill o colección RAG (dev)\n"
+            "/crear - Crear skill, tool, agente, MCP o RAG (dev)\n"
             "/archivo - Enviar un archivo por path\n"
             "/agenda - Ver tareas programadas\n"
             "/agendar - Crear una tarea programada\n"
