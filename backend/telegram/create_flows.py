@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import uuid
 
 from backend.event_bus import event_bus
 
@@ -13,13 +14,14 @@ class CreateFlowsMixin:
     """Per-chat creation modes: intent detection, iteration against the create endpoints and RAG upload."""
 
     def _detect_intent(self, text: str) -> str | None:
-        """Detect whether a message asks to create a skill, tool or RAG collection.
+        """Detect whether a message asks to create a skill, tool, agent, MCP or RAG.
 
         Args:
             text: The incoming message text.
 
         Returns:
-            ``"skill"``, ``"tool"``, ``"rag"`` or ``None`` if no creation intent is found.
+            ``"skill"``, ``"tool"``, ``"agent"``, ``"mcp"``, ``"rag"`` or
+            ``None`` if no creation intent is found.
         """
         t = text.strip().lower()
         if "crear skill" in t or "crear una skill" in t or "crear la skill" in t:
@@ -32,6 +34,17 @@ class CreateFlowsMixin:
             or "crear herramienta" in t
         ):
             return "tool"
+        if (
+            "crear agent" in t
+            or "crear un agent" in t
+            or "crear el agent" in t
+            or "crear agente" in t
+            or "crear un agente" in t
+            or "crear el agente" in t
+        ):
+            return "agent"
+        if "crear mcp" in t or "crear servidor mcp" in t or "crear un mcp" in t:
+            return "mcp"
         if (
             "crear rag" in t
             or "crear un rag" in t
@@ -86,14 +99,40 @@ class CreateFlowsMixin:
                 return desc or None
         return None
 
+    def _extract_agent_descripcion(self, text: str) -> str | None:
+        """Extract the agent description that follows 'crear agent/agente'.
+
+        Args:
+            text: The full message text.
+
+        Returns:
+            The description, or ``None`` if nothing follows the trigger.
+        """
+        t = text.strip()
+        lower = t.lower()
+        markers = (
+            "crear un agente",
+            "crear el agente",
+            "crear agente",
+            "crear un agent",
+            "crear el agent",
+            "crear agent",
+        )
+        for marker in markers:
+            idx = lower.find(marker)
+            if idx != -1:
+                desc = t[idx + len(marker):].strip()
+                return desc or None
+        return None
+
     async def _enter_mode(self, chat_id: int, intent: str, text: str) -> None:
-        """Enter a skill, tool or RAG creation mode for a chat.
+        """Enter a skill, tool, agent, MCP or RAG creation mode for a chat.
 
         Saves the current session so it can be restored when the mode ends.
 
         Args:
             chat_id: The Telegram chat id.
-            intent: ``"skill"``, ``"tool"`` or ``"rag"``.
+            intent: ``"skill"``, ``"tool"``, ``"agent"``, ``"mcp"`` or ``"rag"``.
             text: The triggering message text.
         """
         self._prev_session[chat_id] = self._active_session(chat_id)
@@ -127,6 +166,29 @@ class CreateFlowsMixin:
                 )
                 return
             await self._run_tool_iteration(chat_id)
+        elif intent == "agent":
+            descripcion = self._extract_agent_descripcion(text)
+            self._mode[chat_id] = "agent"
+            self._mode_data[chat_id] = {
+                "descripcion": descripcion,
+                "name": None,
+                "creator_id": uuid.uuid4().hex,
+                "mensajes": [],
+            }
+            await self._emit_create_window(chat_id, intent, "open")
+            if not descripcion:
+                await self.send_message(
+                    chat_id, "¿Qué agente querés crear? Describí la tarea (o /cancelar)."
+                )
+                return
+            await self._run_agent_iteration(chat_id)
+        elif intent == "mcp":
+            self._mode[chat_id] = "mcp"
+            self._mode_data[chat_id] = {"label": None, "command": None}
+            await self._emit_create_window(chat_id, intent, "open")
+            await self.send_message(
+                chat_id, "¿Etiqueta del servidor MCP? (o /cancelar)"
+            )
         elif intent == "rag":
             self._mode[chat_id] = "rag"
             self._mode_data[chat_id] = {"collection": None}
@@ -136,7 +198,7 @@ class CreateFlowsMixin:
             )
 
     async def _handle_mode_message(self, chat_id: int, text: str) -> None:
-        """Route a message while a skill/tool/RAG mode is active.
+        """Route a message while a skill/tool/agent/MCP/RAG mode is active.
 
         Args:
             chat_id: The Telegram chat id.
@@ -162,6 +224,17 @@ class CreateFlowsMixin:
                 {"role": "user", "content": text}
             ]
             await self._run_tool_iteration(chat_id)
+        elif mode == "agent":
+            if not data.get("descripcion"):
+                data["descripcion"] = text.strip()
+                await self._run_agent_iteration(chat_id)
+                return
+            data["mensajes"] = data.get("mensajes", []) + [
+                {"role": "user", "content": text}
+            ]
+            await self._run_agent_iteration(chat_id)
+        elif mode == "mcp":
+            await self._handle_mcp_message(chat_id, text.strip())
         elif mode == "rag":
             if data.get("awaiting_finish"):
                 await self._handle_rag_finish(chat_id, text.strip())
@@ -318,6 +391,125 @@ class CreateFlowsMixin:
             await self.send_message(chat_id, "Error al comunicarse con el backend.")
             await self._exit_mode(chat_id)
 
+    async def _run_agent_iteration(self, chat_id: int) -> None:
+        """Run one agent-creation iteration against the /api/create/agent route.
+
+        Streams the SSE response and either asks the next question (staying in
+        the mode) or finishes the agent (exiting the mode).
+
+        Args:
+            chat_id: The Telegram chat id.
+        """
+        data = self._mode_data.get(chat_id, {})
+        descripcion = data.get("descripcion")
+        if not descripcion:
+            return
+        mensajes = data.get("mensajes", [])
+        try:
+            from backend.routes.create.agent import post_create_agent_stream
+
+            resp = await post_create_agent_stream(
+                descripcion=descripcion,
+                name=data.get("name"),
+                creator_id=data.get("creator_id"),
+                model=None,
+                provider=None,
+                files=None,
+            )
+            if hasattr(resp, "body_iterator"):
+                body_iter = resp.body_iterator
+            else:
+                import json as _json
+
+                payload = _json.loads(resp.body.decode("utf-8")) if hasattr(resp, "body") else {}
+                await self.send_message(chat_id, payload.get("message") or "Error al crear el agente.")
+                await self._exit_mode(chat_id)
+                return
+            accumulated = ""
+            async for raw in body_iter:
+                for event in self._parse_sse(raw):
+                    etype = event.get("type")
+                    if etype == "chunk":
+                        accumulated += event.get("content", "")
+                    elif etype == "agent_action":
+                        action = (event.get("content") or {}).get("action")
+                        if action == "question":
+                            question = (event.get("content") or {}).get("question", "")
+                            if accumulated.strip():
+                                mensajes.append(
+                                    {"role": "assistant", "content": accumulated}
+                                )
+                            data["mensajes"] = mensajes
+                            await self.send_message(
+                                chat_id, question or accumulated or "Continuá."
+                            )
+                            return
+                        if action == "creating":
+                            await self.send_message(
+                                chat_id, "Creando agente..."
+                            )
+                    elif etype == "agent_result_final":
+                        content = event.get("content") or {}
+                        if isinstance(content, dict):
+                            msg = content.get("message", "")
+                            status = content.get("status", "success")
+                        else:
+                            msg = str(content)
+                            status = "success"
+                        if status == "success":
+                            await self.send_message(chat_id, msg or "Agente creado.")
+                        else:
+                            await self.send_message(
+                                chat_id,
+                                "Error: " + (msg or "Error desconocido"),
+                            )
+                        await self._exit_mode(chat_id)
+                        return
+                    elif etype == "error":
+                        await self.send_message(
+                            chat_id, event.get("content") or "Error al crear el agente."
+                        )
+                        await self._exit_mode(chat_id)
+                        return
+        except Exception as exc:
+            logger.warning("Error en agent iteration: %s", exc)
+            await self.send_message(chat_id, "Error al comunicarse con el backend.")
+            await self._exit_mode(chat_id)
+
+    async def _handle_mcp_message(self, chat_id: int, text: str) -> None:
+        """Advance the MCP creation Q&A: label, command, then args.
+
+        Args:
+            chat_id: The Telegram chat id.
+            text: The message text.
+        """
+        data = self._mode_data.get(chat_id, {})
+        if not data.get("label"):
+            data["label"] = text
+            await self.send_message(chat_id, "¿Comando para lanzar el servidor? (o /cancelar)")
+            return
+        if not data.get("command"):
+            data["command"] = text
+            await self.send_message(chat_id, "¿Argumentos separados por espacio? (o 'no', o /cancelar)")
+            return
+        args = [] if text.strip().lower() == "no" else text.split()
+        try:
+            from backend.agent.utils.config_dir import load_mcp_servers, save_mcp_servers
+
+            servers = load_mcp_servers()
+            servers.append({"label": data["label"], "command": data["command"], "args": args, "enabled": True})
+            ok = save_mcp_servers(servers)
+        except Exception as exc:
+            logger.warning("Error guardando MCP: %s", exc)
+            await self.send_message(chat_id, "Error al guardar el servidor MCP.")
+            await self._exit_mode(chat_id)
+            return
+        if ok:
+            await self.send_message(chat_id, f"Servidor MCP '{data['label']}' creado.")
+        else:
+            await self.send_message(chat_id, "No se pudo guardar el servidor MCP.")
+        await self._exit_mode(chat_id)
+
     async def _exit_mode(self, chat_id: int, message: str | None = None) -> None:
         """Exit a skill/RAG mode and restore the previous session.
 
@@ -418,9 +610,10 @@ class CreateFlowsMixin:
     async def _cmd_crear(self, chat_id: int, arg: str) -> None:
         """Handle ``/crear``.
 
-        With an argument (``/crear skill <desc>``, ``/crear tool <desc>`` or
-        ``/crear rag``) it enters the mode directly. Without arguments it asks
-        what to create and routes the reply (or /cancelar).
+        With an argument (``/crear skill <desc>``, ``/crear tool <desc>``,
+        ``/crear agent <desc>``, ``/crear mcp`` or ``/crear rag``) it enters
+        the mode directly. Without arguments it asks what to create and
+        routes the reply (or /cancelar).
 
         Args:
             chat_id: The Telegram chat id.
@@ -439,10 +632,20 @@ class CreateFlowsMixin:
                     desc_marker = arg.strip()[idx + len(marker):].strip()
                     break
             await self._enter_mode(chat_id, "tool", f"crear tool {desc_marker}")
+        elif sub.startswith("agent") or sub.startswith("agente"):
+            desc = ""
+            for marker in ("agente", "agent"):
+                idx = sub.find(marker)
+                if idx != -1:
+                    desc = arg.strip()[idx + len(marker):].strip()
+                    break
+            await self._enter_mode(chat_id, "agent", f"crear agente {desc}")
+        elif sub.startswith("mcp"):
+            await self._enter_mode(chat_id, "mcp", "crear mcp")
         elif sub.startswith("rag") or sub.startswith("coleccion") or sub.startswith("colección"):
             await self._enter_mode(chat_id, "rag", "crear rag")
         else:
             self._awaiting[chat_id] = "crear"
             await self.send_message(
-                chat_id, "¿Qué querés crear? (skill, tool o rag, o /cancelar)"
+                chat_id, "¿Qué querés crear? (skill, tool, agente, mcp o rag, o /cancelar)"
             )

@@ -341,6 +341,14 @@ class DispatchMixin:
             await self._cmd_exportar(chat_id)
         elif cmd == "/historial":
             await self._cmd_historial(chat_id, arg or None)
+        elif cmd == "/mcp":
+            await self._cmd_mcp(chat_id)
+        elif cmd == "/rag":
+            await self._cmd_rag(chat_id)
+        elif cmd == "/notificaciones":
+            await self._cmd_notificaciones(chat_id, arg or None)
+        elif cmd == "/metricas":
+            await self._cmd_metricas(chat_id)
         elif cmd == "/skills":
             await self._cmd_skills(chat_id)
         elif cmd == "/tools":
