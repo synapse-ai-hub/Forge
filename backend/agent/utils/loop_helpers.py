@@ -404,9 +404,7 @@ def build_user_message(
     if file_contents:
         try:
             parts = [f"**Archivo: {fn}**\n{text}" for fn, text in file_contents]
-            attachments_section = (
-                "<inicio_adjuntos>\n" + "\n".join(parts) + "\n<fin_adjuntos>"
-            )
+            attachments_section = "\n".join(parts)
         except Exception as exc:
             logger.warning("Error building attachments section: %s", exc)
             log_error(str(exc), source="loop_helpers.py:build_user_message")
@@ -423,7 +421,7 @@ def build_user_message(
         )
         log_error(str(exc), source="loop_helpers.py:build_user_message")
         if attachments_section:
-            return f"{user_message}\n\n{attachments_section}"
+            return f"{user_message}\n\n<inicio_adjuntos>\n{attachments_section}\n<fin_adjuntos>"
         return user_message
 
 
@@ -514,20 +512,39 @@ def build_initial_messages(
         for msg in history
         if msg.get("role") == "user" and msg.get("turn_number") is not None
     }
-    audio_attachments = session_manager.load_audio_attachments(
-        session_id,
-        history_turn_numbers,
+    load_audio_fn = getattr(session_manager, "load_audio_attachments", None)
+    audio_attachments = (
+        load_audio_fn(session_id, history_turn_numbers)
+        if callable(load_audio_fn)
+        else {}
     )
-    image_attachments = session_manager.load_image_attachments(
-        session_id,
-        history_turn_numbers,
+    load_image_fn = getattr(session_manager, "load_image_attachments", None)
+    image_attachments = (
+        load_image_fn(session_id, history_turn_numbers)
+        if callable(load_image_fn)
+        else {}
+    )
+    load_text_fn = getattr(session_manager, "load_text_attachments", None)
+    if callable(load_text_fn):
+        text_attachments = load_text_fn(session_id, history_turn_numbers)
+    else:
+        text_attachments = {}
+    load_video_fn = getattr(session_manager, "load_video_attachments", None)
+    video_attachments = (
+        load_video_fn(session_id, history_turn_numbers)
+        if callable(load_video_fn)
+        else {}
     )
     from backend.agent.utils.media_inputs import (
         build_multimodal_user_content,
         decode_audio_data_url,
+        is_pdf_upload,
         model_supports_audio_input,
         model_supports_image_input,
+        model_supports_pdf_input,
+        model_supports_video_input,
     )
+    from backend.instances import agent as _agent_for_history
 
     for msg in history:
         role = msg.get("role", "")
@@ -554,8 +571,18 @@ def build_initial_messages(
                 if turn_number is not None
                 else []
             )
+            turn_texts = (
+                text_attachments.get(int(turn_number), [])
+                if turn_number is not None
+                else []
+            )
+            turn_videos = (
+                video_attachments.get(int(turn_number), [])
+                if turn_number is not None
+                else []
+            )
+            raw_parts: list[str] = []
             native_audio: list[tuple[str, str, bytes]] = []
-            transcript_fallbacks: list[str] = []
             for filename, audio_data, transcript, mime_type in turn_audio:
                 if not audio_data:
                     raise ValueError(f"Stored audio attachment '{filename}' has no audio data.")
@@ -577,8 +604,12 @@ def build_initial_messages(
                     )
                 if supports_audio_format:
                     native_audio.append((filename, mime_type, audio_data))
+                    raw_parts.append(
+                        f"**Archivo: {filename}**\n"
+                        "[Audio adjunto; contenido de audio disponible para el modelo.]"
+                    )
                 elif transcript:
-                    transcript_fallbacks.append(transcript)
+                    raw_parts.append(f"**Archivo: {filename}**\n{transcript}")
                 else:
                     raise ValueError(
                         f"Stored audio attachment '{filename}' cannot be sent to "
@@ -586,33 +617,75 @@ def build_initial_messages(
                     )
 
             native_images: list[tuple[str, str, bytes]] = []
-            image_fallbacks: list[str] = []
             for filename, image_data, description, mime_type in turn_images:
                 if not image_data:
                     raise ValueError(f"Stored image attachment '{filename}' has no image data.")
                 supports_img = model_supports_image_input(provider, model)
                 if supports_img:
                     native_images.append((filename, mime_type or "image/png", image_data))
+                    raw_parts.append(
+                        f"**Archivo: {filename}**\n"
+                        "[Imagen adjunta; contenido visual disponible para el modelo.]"
+                    )
                 elif description:
-                    image_fallbacks.append(description)
+                    raw_parts.append(f"**Archivo: {filename}**\n{description}")
                 else:
-                    image_fallbacks.append(f"[Imagen adjunta: {filename}]")
+                    raw_parts.append(f"**Archivo: {filename}**\n[Imagen adjunta: {filename}]")
 
-            all_fallbacks = [*transcript_fallbacks, *image_fallbacks]
-            if native_audio or native_images:
-                if all_fallbacks:
-                    content_text = "\n\n".join(
-                        [content_text, *all_fallbacks]
+            for filename, _binary, transcription, mime_type in turn_texts:
+                text = (transcription or "").strip()
+                if not text:
+                    continue
+                if is_pdf_upload(filename, mime_type):
+                    if model_supports_pdf_input(provider, model):
+                        raw_parts.append(f"**Archivo PDF: {filename}**\n{text}")
+                    else:
+                        raw_parts.append(f"**Archivo: {filename}**\n{text}")
+                else:
+                    raw_parts.append(f"**Archivo: {filename}**\n{text}")
+
+            native_videos: list[tuple[str, str, bytes]] = []
+            for filename, video_data, transcription, mime_type in turn_videos:
+                if not video_data:
+                    raise ValueError(f"Stored video attachment '{filename}' has no video data.")
+                supports_vid = model_supports_video_input(provider, model)
+                if supports_vid:
+                    native_videos.append((filename, mime_type or "video/mp4", video_data))
+                    raw_parts.append(
+                        f"**Archivo: {filename}**\n"
+                        "[Video adjunto; contenido audiovisual disponible para el modelo.]"
+                    )
+                elif transcription:
+                    raw_parts.append(f"**Archivo: {filename}**\n{transcription}")
+                else:
+                    raw_parts.append(
+                        f"**Archivo: {filename}**\n"
+                        "[Video adjunto; contenido audiovisual disponible para el modelo.]"
+                    )
+
+            attachments_section = "\n".join(raw_parts)
+            try:
+                content = _agent_for_history.prompt(
+                    "user_prompt",
+                    user_message=content_text,
+                    attachments_section=attachments_section,
+                    frontier="",
+                )
+            except Exception:
+                if attachments_section:
+                    content = (
+                        f"{content_text}\n\n<inicio_adjuntos>\n"
+                        f"{attachments_section}\n<fin_adjuntos>"
                     ).strip()
+                else:
+                    content = content_text.strip()
+            if native_audio or native_images or native_videos:
                 content = build_multimodal_user_content(
-                    content_text,
+                    str(content or ""),
                     images=native_images,
+                    videos=native_videos,
                     audios=native_audio,
                 )
-            else:
-                content = "\n\n".join(
-                    [content_text, *all_fallbacks]
-                ).strip()
         elif role == "assistant" and isinstance(content, str):
             provider_id = (provider or "").strip().lower()
             if provider_id == "google":

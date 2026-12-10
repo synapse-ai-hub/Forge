@@ -158,6 +158,100 @@ def query_image_attachments(
     return attachments
 
 
+def query_text_attachments(
+    conn: sqlite3.Connection,
+    session_id: str,
+    turn_numbers: set[int],
+) -> dict[int, list[tuple[str, bytes, str | None, str]]]:
+    """Query text-like attachment content and transcription for turns.
+
+    Covers PDF, TXT, MD, DOCX and any attachment with NULL or text-like
+    MIME type. Always returns both the binary and the transcription so the
+    caller can pass the file natively when supported or fall back to text.
+
+    Args:
+        conn: Open database connection.
+        session_id: The session identifier.
+        turn_numbers: User-message turns whose text attachments are needed.
+
+    Returns:
+        Text filename, bytes, optional transcription, and MIME type grouped
+        by turn number.
+
+    Raises:
+        sqlite3.Error: If the database query fails.
+    """
+    if not turn_numbers:
+        return {}
+
+    ordered_turns = sorted(turn_numbers)
+    attachments: dict[int, list[tuple[str, bytes, str | None, str]]] = {}
+    for offset in range(0, len(ordered_turns), 500):
+        turn_batch = ordered_turns[offset:offset + 500]
+        placeholders = ",".join("?" for _ in turn_batch)
+        query = load_query("attachments/list_text_for_turns.sql").format(
+            turn_placeholders=placeholders,
+        )
+        rows = conn.execute(query, (session_id, *turn_batch)).fetchall()
+        for row in rows:
+            turn_number = int(row["turn_number"])
+            transcription = row["transcription"]
+            attachments.setdefault(turn_number, []).append(
+                (
+                    str(row["file_name"]),
+                    bytes(row["content"] or b""),
+                    str(transcription).strip() if transcription else None,
+                    str(row["mime_type"]) if row["mime_type"] else "",
+                )
+            )
+    return attachments
+
+
+def query_video_attachments(
+    conn: sqlite3.Connection,
+    session_id: str,
+    turn_numbers: set[int],
+) -> dict[int, list[tuple[str, bytes, str | None, str]]]:
+    """Query video attachment bytes and placeholders for selected turns.
+
+    Args:
+        conn: Open database connection.
+        session_id: The session identifier.
+        turn_numbers: User-message turns whose video attachments are needed.
+
+    Returns:
+        Video filename, bytes, optional transcription, and MIME type grouped
+        by turn number.
+
+    Raises:
+        sqlite3.Error: If the database query fails.
+    """
+    if not turn_numbers:
+        return {}
+
+    ordered_turns = sorted(turn_numbers)
+    attachments: dict[int, list[tuple[str, bytes, str | None, str]]] = {}
+    for offset in range(0, len(ordered_turns), 500):
+        turn_batch = ordered_turns[offset:offset + 500]
+        placeholders = ",".join("?" for _ in turn_batch)
+        query = load_query("attachments/list_video_for_turns.sql").format(
+            turn_placeholders=placeholders,
+        )
+        rows = conn.execute(query, (session_id, *turn_batch)).fetchall()
+        for row in rows:
+            turn_number = int(row["turn_number"])
+            transcription = row["transcription"]
+            attachments.setdefault(turn_number, []).append(
+                (
+                    str(row["file_name"]),
+                    bytes(row["content"] or b""),
+                    str(transcription).strip() if transcription else None,
+                    str(row["mime_type"]) if row["mime_type"] else "",
+                )
+            )
+    return attachments
+
+
 class SessionManager:
     """Persists conversation sessions and messages in SQLite.
 
@@ -423,6 +517,68 @@ class SessionManager:
             log_error(str(exc), source="backend/agent/session.py:load_image_attachments")
             logger.exception(
                 "Failed to load image attachments for session '%s'",
+                session_id,
+            )
+            raise
+        finally:
+            conn.close()
+
+    def load_text_attachments(
+        self,
+        session_id: str,
+        turn_numbers: set[int],
+    ) -> dict[int, list[tuple[str, bytes, str | None, str]]]:
+        """Load text-like attachment content and transcription for turns.
+
+        Args:
+            session_id: The session identifier.
+            turn_numbers: User-message turns whose text attachments are needed.
+
+        Returns:
+            Text filename, bytes, optional transcription, and MIME type grouped
+            by turn number.
+
+        Raises:
+            sqlite3.Error: If the database query fails.
+        """
+        conn = self._get_connection()
+        try:
+            return query_text_attachments(conn, session_id, turn_numbers)
+        except sqlite3.Error as exc:
+            log_error(str(exc), source="backend/agent/session.py:load_text_attachments")
+            logger.exception(
+                "Failed to load text attachments for session '%s'",
+                session_id,
+            )
+            raise
+        finally:
+            conn.close()
+
+    def load_video_attachments(
+        self,
+        session_id: str,
+        turn_numbers: set[int],
+    ) -> dict[int, list[tuple[str, bytes, str | None, str]]]:
+        """Load video attachment bytes and placeholders for selected turns.
+
+        Args:
+            session_id: The session identifier.
+            turn_numbers: User-message turns whose video attachments are needed.
+
+        Returns:
+            Video filename, bytes, optional transcription, and MIME type grouped
+            by turn number.
+
+        Raises:
+            sqlite3.Error: If the database query fails.
+        """
+        conn = self._get_connection()
+        try:
+            return query_video_attachments(conn, session_id, turn_numbers)
+        except sqlite3.Error as exc:
+            log_error(str(exc), source="backend/agent/session.py:load_video_attachments")
+            logger.exception(
+                "Failed to load video attachments for session '%s'",
                 session_id,
             )
             raise
