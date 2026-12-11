@@ -512,7 +512,63 @@ async def chat_endpoint(
                     mime_type,
                     len(content),
                 )
-                if not supports_audio:
+                # Always transcribe: the transcript is stored as attachment
+                # metadata so turns without native audio support still get
+                # the content, in history as well as in the current turn.
+                transcript: str | None = None
+                try:
+                    from backend.agent.utils.audio_transcription import (
+                        transcribe_audio_with_groq,
+                    )
+
+                    transcript = await transcribe_audio_with_groq(
+                        content,
+                        filename=filename,
+                        content_type=mime_type,
+                        language=None,
+                    )
+                    transcript = transcript.strip() or None
+                except Exception as exc:
+                    logger.warning(
+                        "Audio transcription failed, continuing without transcript: %s",
+                        exc,
+                    )
+                    transcript = None
+                if supports_audio:
+                    audio_contents.append((filename, mime_type, content))
+                    audio_placeholder = "[Audio adjunto; contenido de audio disponible para el modelo.]"
+                    file_contents.append((filename, audio_placeholder))
+                    guardrail_file_contents.append(
+                        (
+                            filename,
+                            "[Audio adjunto; contenido de audio disponible para el modelo.]",
+                        )
+                    )
+                    files_data.append(
+                        (
+                            filename,
+                            content,
+                            "[Audio adjunto; contenido de audio disponible para el modelo.]",
+                            transcript
+                            or "[Audio adjunto; contenido de audio disponible para el modelo.]",
+                            mime_type,
+                        )
+                    )
+                    continue
+                if not transcript:
+                    if telegram_chat_id:
+                        try:
+                            from backend.telegram.instance import telegram_bot
+
+                            await telegram_bot.send_message(
+                                int(telegram_chat_id),
+                                "No pude transcribir el audio y el modelo no lo admite.",
+                            )
+                        except Exception as notify_exc:
+                            logger.warning(
+                                "Failed to send Telegram audio error: %s",
+                                notify_exc,
+                            )
                     return JSONResponse(
                         status_code=400,
                         content={
@@ -523,21 +579,15 @@ async def chat_endpoint(
                             ),
                         },
                     )
-                audio_contents.append((filename, mime_type, content))
-                audio_placeholder = "[Audio adjunto; contenido de audio disponible para el modelo.]"
-                file_contents.append((filename, audio_placeholder))
-                guardrail_file_contents.append(
-                    (
-                        filename,
-                        "[Audio adjunto; contenido de audio disponible para el modelo.]",
-                    )
-                )
+                audio_text = f"**Archivo: {filename}**\n{transcript}"
+                file_contents.append((filename, audio_text))
+                guardrail_file_contents.append((filename, audio_text))
                 files_data.append(
                     (
                         filename,
                         content,
-                        "[Audio adjunto; contenido de audio disponible para el modelo.]",
-                        None,
+                        transcript,
+                        transcript,
                         mime_type,
                     )
                 )
