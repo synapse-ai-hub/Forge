@@ -63,6 +63,26 @@ class ResourceCommandsMixin:
             logger.warning("No se pudieron listar colecciones RAG: %s", exc)
         return available
 
+    def _default_resources(self) -> tuple[str, dict[str, list[str]]]:
+        """Return the default resources shown when there is no active session.
+
+        Same source the web UI uses for a new chat
+        (``DEFAULT_SESSION_CHAT_CONFIG`` mirrors ``default_chat_config``):
+        router target with empty selections, meaning the router base.
+
+        Returns:
+            The scope label and the resources dict.
+        """
+        try:
+            from backend.agent.session_config import default_chat_config
+
+            cfg = default_chat_config()
+            resources = cfg.get("resources") or {}
+        except Exception as exc:
+            logger.warning("No se pudo leer la configuración por defecto: %s", exc)
+            resources = {}
+        return "router", {f: list(resources.get(f) or []) for f in _RESOURCE_FIELDS}
+
     def _current_resources(self, chat_id: int) -> tuple[str, dict[str, list[str]]] | None:
         """Read the effective resources of the active session.
 
@@ -102,7 +122,14 @@ class ResourceCommandsMixin:
         """
         sid = self._active_session(chat_id)
         if not sid:
-            await self.send_message(chat_id, "No hay sesión activa.")
+            scope, current = self._default_resources()
+            lines = [f"Recursos actuales ({scope}):"]
+            for f in _RESOURCE_FIELDS:
+                vals = current.get(f) or []
+                lines.append(f"- {f}: {', '.join(vals) if vals else '—'}")
+            lines.append("Sin sesión activa: se muestran los valores por defecto.")
+            lines.append("Enviá un mensaje para crear la sesión y poder cambiarlos.")
+            await self.send_message(chat_id, "\n".join(lines))
             return
         try:
             scope, current = self._current_resources(chat_id) or ("router", {})
