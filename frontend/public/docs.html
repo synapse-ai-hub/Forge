@@ -690,7 +690,7 @@ synapseForge init d:/proyectos/nuevo    # también acepta rutas absolutas</code>
             </thead>
             <tbody>
               <tr><td><code>TELEGRAM_BOT_TOKEN</code></td><td>Token del bot (de BotFather). Si no está seteado, el bot queda deshabilitado.</td></tr>
-              <tr><td><code>TELEGRAM_ALLOWED_CHAT_IDS</code></td><td>Lista de <code>chat_id</code> autorizados (separados por coma). Solo estos pueden usar el bot.</td></tr>
+              <tr><td><code>TELEGRAM_ALLOWED_CHAT_IDS</code></td><td>Lista de <code>chat_id</code> autorizados (separados por coma). Solo estos pueden usar el bot. Para saber tu <code>chat_id</code>: escribile a <code>@userinfobot</code> y copiá el número de <code>id</code>.</td></tr>
             </tbody>
           </table>
           <h3>Comandos</h3>
@@ -699,48 +699,48 @@ synapseForge init d:/proyectos/nuevo    # también acepta rutas absolutas</code>
               <tr><th>Comando</th><th>Descripción</th></tr>
             </thead>
             <tbody>
-              <tr><td><code>/sesiones</code></td><td>Lista las sesiones (títulos).</td></tr>
-              <tr><td><code>/usar</code></td><td>Cambia a una sesión por título (pregunta y espera respuesta).</td></tr>
-              <tr><td><code>/cancelar</code></td><td>Cancela cualquier comando en espera o sale del modo de creación.</td></tr>
-              <tr><td><code>/nueva</code></td><td>Crea un chat nuevo.</td></tr>
-              <tr><td><code>/actual</code></td><td>Muestra la sesión actual (solo el título).</td></tr>
-              <tr><td><code>/contexto</code></td><td>Muestra el uso de la ventana de contexto.</td></tr>
-              <tr><td><code>/borrar</code></td><td>Borra un chat (pregunta y espera respuesta).</td></tr>
-              <tr><td><code>/detener</code></td><td>Detiene la tarea en curso.</td></tr>
-              <tr><td><code>/proveedor</code></td><td>Cambia el proveedor (entre los disponibles; pregunta y espera respuesta).</td></tr>
-              <tr><td><code>/modelo</code></td><td>Cambia el modelo (lista y espera respuesta).</td></tr>
-              <tr><td><code>/uso</code></td><td>Muestra uso por proveedor/modelo (tokens, costo).</td></tr>
-              <tr><td><code>/facturacion</code></td><td>Muestra/configura límites de gasto (flujo pregunta-respuesta).</td></tr>
-              <tr><td><code>/skills</code></td><td>Lista skills (solo dev).</td></tr>
-              <tr><td><code>/tools</code></td><td>Lista tools (solo dev).</td></tr>
-              <tr><td><code>/agentes</code></td><td>Lista agentes (solo dev).</td></tr>
-              <tr><td><code>/crear</code></td><td>Crea skill, tool, agente, servidor MCP o colección RAG (solo dev). Pregunta qué crear y guía el flujo.</td></tr>
-              <tr><td><code>/agente</code></td><td>Cambia el destino entre router y un agente (por sesión).</td></tr>
-              <tr><td><code>/recursos</code></td><td>Muestra/configura skills, tools, agentes, MCP y RAG del turno.</td></tr>
-              <tr><td><code>/workflows</code></td><td>Lista los workflows.</td></tr>
-              <tr><td><code>/workflow</code></td><td>Ejecuta, cancela, muestra historial o elimina un workflow.</td></tr>
-              <tr><td><code>/parametros</code></td><td>Muestra/configura los parámetros del turno.</td></tr>
-              <tr><td><code>/router</code></td><td>Muestra/configura el router.</td></tr>
-              <tr><td><code>/decision</code></td><td>Muestra/configura la decisión del turno.</td></tr>
-              <tr><td><code>/verbose</code></td><td>Activa/desactiva el modo verbose.</td></tr>
-              <tr><td><code>/limite</code></td><td>Muestra/configura el límite de la ventana de contexto.</td></tr>
-              <tr><td><code>/feedback</code></td><td>Envía feedback del último turno.</td></tr>
-              <tr><td><code>/exportar</code></td><td>Exporta la sesión a md o txt.</td></tr>
-              <tr><td><code>/historial</code></td><td>Muestra los últimos turnos.</td></tr>
-              <tr><td><code>/renombrar</code></td><td>Renombra la sesión actual.</td></tr>
-              <tr><td><code>/mcp</code></td><td>Lista los servidores MCP.</td></tr>
-              <tr><td><code>/rag</code></td><td>Lista las colecciones RAG.</td></tr>
-              <tr><td><code>/notificaciones</code></td><td>Muestra las notificaciones (con "leer" las marca como leídas).</td></tr>
-              <tr><td><code>/metricas</code></td><td>Muestra las métricas de uso.</td></tr>
-              <tr><td><code>/archivo</code></td><td>Pide un archivo generado por nombre (pregunta y espera respuesta). No se envían rutas del servidor.</td></tr>
-              <tr><td><code>/agenda</code></td><td>Lista las tareas programadas.</td></tr>
-              <tr><td><code>/agendar</code></td><td>Agrega una tarea programada (pregunta la tarea y el horario).</td></tr>
-              <tr><td><code>/horario</code></td><td>Cambia el horario de una tarea programada (pregunta y espera respuesta).</td></tr>
-              <tr><td><code>/eliminar_tarea</code></td><td>Elimina una tarea programada (pregunta y espera respuesta).</td></tr>
-              <tr><td><code>/ayuda</code></td><td>Muestra la ayuda.</td></tr>
+              <tr><td><code>/nueva</code></td><td>Crear chat nuevo.</td></tr>
+              <tr><td><code>/detener</code></td><td>Detener tarea en curso.</td></tr>
+              <tr><td><code>/sesiones</code></td><td>Listar sesiones.</td></tr>
+              <tr><td><code>/usar</code></td><td>Cambiar a una sesión.</td></tr>
+              <tr><td><code>/cancelar</code></td><td>Cancelar comando en espera (o 'c').</td></tr>
+              <tr><td><code>/actual</code></td><td>Mostrar sesión actual.</td></tr>
+              <tr><td><code>/agente</code></td><td>Cambiar destino (router o agente).</td></tr>
+              <tr><td><code>/recursos</code></td><td>Ver/cambiar/sacar skills, tools, agentes y RAG. Si elegís uno que ya está, se saca; <code>0</code> o <code>vaciar</code> deja el campo vacío; <code>limpiar</code> vacía todo.</td></tr>
+              <tr><td><code>/workflows</code></td><td>Listar workflows.</td></tr>
+              <tr><td><code>/workflow</code></td><td>Ver y ejecutar un workflow.</td></tr>
+              <tr><td><code>/contexto</code></td><td>Ver uso de ventana de contexto.</td></tr>
+              <tr><td><code>/borrar</code></td><td>Borrar un chat.</td></tr>
+              <tr><td><code>/renombrar</code></td><td>Renombrar la sesión activa.</td></tr>
+              <tr><td><code>/proveedor</code></td><td>Cambiar proveedor.</td></tr>
+              <tr><td><code>/modelo</code></td><td>Cambiar modelo.</td></tr>
+              <tr><td><code>/parametros</code></td><td>Ver o cambiar parámetros (campo=valor).</td></tr>
+              <tr><td><code>/router</code></td><td>Ver o cambiar selección del router.</td></tr>
+              <tr><td><code>/decision</code></td><td>Ver, elegir u on/off del modelo de decisión.</td></tr>
+              <tr><td><code>/verbose</code></td><td>Ver o cambiar verbose (on|off).</td></tr>
+              <tr><td><code>/limite</code></td><td>Ver o cambiar límite de turnos.</td></tr>
+              <tr><td><code>/feedback</code></td><td>Calificar respuesta (up|down [turno]).</td></tr>
+              <tr><td><code>/exportar</code></td><td>Exportar conversación como archivo.</td></tr>
+              <tr><td><code>/historial</code></td><td>Ver últimos turnos.</td></tr>
+              <tr><td><code>/mcp</code></td><td>Listar y gestionar servidores MCP (activar/desactivar/eliminar).</td></tr>
+              <tr><td><code>/rag</code></td><td>Listar colecciones RAG.</td></tr>
+              <tr><td><code>/notificaciones</code></td><td>Ver notificaciones (leer para marcar leídas).</td></tr>
+              <tr><td><code>/metricas</code></td><td>Ver métricas de uso.</td></tr>
+              <tr><td><code>/skills</code></td><td>Ver skills (dev).</td></tr>
+              <tr><td><code>/tools</code></td><td>Ver tools (dev).</td></tr>
+              <tr><td><code>/agentes</code></td><td>Ver agentes (dev).</td></tr>
+              <tr><td><code>/crear</code></td><td>Crear skill, tool, agente, MCP o RAG (dev).</td></tr>
+              <tr><td><code>/archivo</code></td><td>Enviar un archivo de la sesión por número o nombre.</td></tr>
+              <tr><td><code>/agenda</code></td><td>Ver tareas programadas.</td></tr>
+              <tr><td><code>/agendar</code></td><td>Crear una tarea programada.</td></tr>
+              <tr><td><code>/horario</code></td><td>Editar horario de una tarea.</td></tr>
+              <tr><td><code>/eliminar_tarea</code></td><td>Eliminar una tarea programada.</td></tr>
+              <tr><td><code>/uso</code></td><td>Ver uso por proveedor/modelo.</td></tr>
+              <tr><td><code>/facturacion</code></td><td>Ver/configurar límites de gasto.</td></tr>
+              <tr><td><code>/ayuda</code></td><td>Mostrar ayuda (también /help).</td></tr>
             </tbody>
           </table>
-          <p>Los comandos que necesitan un argumento (<code>/usar</code>, <code>/borrar</code>, <code>/proveedor</code>, <code>/modelo</code>, <code>/crear</code>, <code>/archivo</code>, <code>/agendar</code>, <code>/horario</code>, <code>/eliminar_tarea</code>, <code>/facturacion</code>) usan un sistema de <strong>pregunta y respuesta</strong>: el bot muestra la lista de opciones y espera que el usuario responda con el texto. <code>/cancelar</code> (o la palabra "cancelar") aborta la espera.</p>
+          <p>Los comandos usan un sistema de <strong>pregunta y respuesta</strong>: el bot muestra la lista numerada y espera que respondas con el número o el texto. Si algo falla, se ofrece reintentar; con <code>/cancelar</code> (o <code>c</code>) se aborta la espera. Sin sesión activa, <code>/recursos</code>, <code>/agente</code>, <code>/proveedor</code>, <code>/modelo</code>, <code>/parametros</code> y <code>/limite</code> se guardan y se aplican al crear la sesión con el primer mensaje.</p>
           <h3>Creación de skills, tools, agentes, MCP y RAG por Telegram</h3>
           <p>El bot detecta la intención de crear (por ejemplo, "crear skill", "crear tool", "crear agente", "crear mcp" o "crear rag") y entra en un <strong>modo de creación</strong>:</p>
           <ul>
@@ -753,7 +753,7 @@ synapseForge init d:/proyectos/nuevo    # también acepta rutas absolutas</code>
           <h3>Funcionalidades</h3>
           <ul>
             <li><strong>Notas de voz</strong>: si el modelo del turno acepta audio, se le envían directamente; si no, se transcriben a través de Groq Whisper (whisper-large-v3-turbo, requiere su API key) y se envían como texto.</li>
-            <li><strong>Adjuntos</strong>: los archivos enviados con el botón de adjuntar de Telegram se descargan y procesan igual que el backend (extracción de texto con <code>extract_text_from_bytes</code>).</li>
+            <li><strong>Adjuntos</strong>: los archivos enviados con el botón de adjuntar de Telegram se descargan y procesan igual que en la web (se envían al backend como en la UI).</li>
             <li><strong>Multimedia generada</strong>: las imágenes que genera el agente llegan a Telegram como foto, y el audio y el video como adjuntos.</li>
             <li><strong>Toggle en el frontend</strong>: el header tiene un toggle para activar/desactivar el bot (persistido en SQLite).</li>
             <li><strong>Descarte de mensajes en cola</strong>: al reactivar el bot, se descartan los mensajes que llegaron mientras estaba apagado (solo se procesan los nuevos). Al activar, el frontend muestra un contador de 3 segundos para que no envíes durante el descarte.</li>
