@@ -69,22 +69,30 @@ class SettingsCommandsMixin:
         from backend.agent.utils.chat_helpers import read_chat_config
 
         sid = self._active_session(chat_id)
-        if not sid:
-            await self.send_message(chat_id, "No hay sesión activa.")
-            return
-        try:
-            cfg = read_chat_config(sid, None)
-        except Exception as exc:
-            logger.warning("No se pudo leer chat_config: %s", exc)
-            await self.send_message(chat_id, "No se pudo leer la configuración de la sesión.")
-            return
+        if sid:
+            self._clear_pending(chat_id)
+            try:
+                cfg = read_chat_config(sid, None)
+            except Exception as exc:
+                logger.warning("No se pudo leer chat_config: %s", exc)
+                await self.send_message(chat_id, "No se pudo leer la configuración de la sesión.")
+                return
+        else:
+            try:
+                cfg = self._pending_config(chat_id)
+            except Exception as exc:
+                logger.warning("No se pudo leer el pendiente: %s", exc)
+                await self.send_message(chat_id, "No se pudo leer la configuración.")
+                return
         if not arg:
             params = cfg.model.parameters.model_dump(mode="json")
-            await self.send_message(
-                chat_id,
+            message = (
                 f"Parámetros ({cfg.model.model} / {cfg.model.provider}): "
-                f"{json.dumps(params, ensure_ascii=False)[:1500]}",
+                f"{json.dumps(params, ensure_ascii=False)[:1500]}"
             )
+            if not sid:
+                message += "\nSin sesión activa: se guardan y se aplican al crear la sesión con el primer mensaje."
+            await self.send_message(chat_id, message)
             return
         field, _, value = arg.partition("=")
         field, value = field.strip(), value.strip()
@@ -109,6 +117,15 @@ class SettingsCommandsMixin:
         except Exception as exc:
             logger.warning("No se pudo asignar el parámetro: %s", exc)
             await self.send_message(chat_id, f"Valor inválido para {field}.")
+            return
+        if not sid:
+            self._save_pending(chat_id, cfg)
+            await self._emit_pending(chat_id)
+            await self.send_message(
+                chat_id,
+                f"Parámetro {field} = {value} guardado sin sesión. "
+                "Se aplicará al crear la sesión con el primer mensaje.",
+            )
             return
         try:
             from backend.routes.sessions import update_session_config
@@ -282,17 +299,26 @@ class SettingsCommandsMixin:
         from backend.agent.utils.chat_helpers import read_chat_config
 
         sid = self._active_session(chat_id)
-        if not sid:
-            await self.send_message(chat_id, "No hay sesión activa.")
-            return
-        try:
-            cfg = read_chat_config(sid, None)
-        except Exception as exc:
-            logger.warning("No se pudo leer chat_config: %s", exc)
-            await self.send_message(chat_id, "No se pudo leer la configuración de la sesión.")
-            return
+        if sid:
+            self._clear_pending(chat_id)
+            try:
+                cfg = read_chat_config(sid, None)
+            except Exception as exc:
+                logger.warning("No se pudo leer chat_config: %s", exc)
+                await self.send_message(chat_id, "No se pudo leer la configuración de la sesión.")
+                return
+        else:
+            try:
+                cfg = self._pending_config(chat_id)
+            except Exception as exc:
+                logger.warning("No se pudo leer el pendiente: %s", exc)
+                await self.send_message(chat_id, "No se pudo leer la configuración.")
+                return
         if not arg:
-            await self.send_message(chat_id, f"Límite de turnos: {cfg.context_window.max_turns}.")
+            message = f"Límite de turnos: {cfg.context_window.max_turns}."
+            if not sid:
+                message += " Sin sesión activa: se guarda y se aplica al crear la sesión con el primer mensaje."
+            await self.send_message(chat_id, message)
             return
         try:
             max_turns = int(arg.strip())
@@ -303,6 +329,15 @@ class SettingsCommandsMixin:
             await self.send_message(chat_id, "Usá: /limite <número> (-1 = todo).")
             return
         cfg.context_window.max_turns = max_turns
+        if not sid:
+            self._save_pending(chat_id, cfg)
+            await self._emit_pending(chat_id)
+            await self.send_message(
+                chat_id,
+                f"Límite de turnos guardado sin sesión: {max_turns}. "
+                "Se aplicará al crear la sesión con el primer mensaje.",
+            )
+            return
         try:
             from backend.routes.sessions import update_session_config
 

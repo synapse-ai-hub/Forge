@@ -95,6 +95,9 @@ class TelegramBot(
         self.allowed_chat_ids = allowed_chat_ids if allowed_chat_ids is not None else set()
         # chat_id -> current session_id (set via /nueva, /usar, /borrar)
         self._session: dict[int, str | None] = {}
+        # chat_id -> pending SessionChatConfig JSON (set via config commands
+        # without an active session; applied when the first message creates it)
+        self._pending: dict[int, dict] = {}
         # chat_id -> command awaiting a user reply ("usar", "borrar", ...)
         self._awaiting: dict[int, str] = {}
         self._offset = 0

@@ -52,7 +52,10 @@ class ModelCommandsMixin:
             return
         if not provider:
             self._awaiting[chat_id] = "proveedor"
-            await self.send_message(chat_id, numbered("¿Qué proveedor?", valid))
+            question = numbered("¿Qué proveedor?", valid)
+            if self._active_session(chat_id) is None:
+                question += "\nSin sesión activa: se guarda y se aplica al crear la sesión con el primer mensaje."
+            await self.send_message(chat_id, question)
             return
         provider = provider.strip()
         exact = pick(provider, valid)
@@ -81,22 +84,25 @@ class ModelCommandsMixin:
         from backend.instances import session_manager as _sm
 
         sid = self._active_session(chat_id)
-        if not sid:
-            self._mode_data.pop(chat_id, None)
-            await self.send_message(chat_id, "No hay sesión activa.")
-            return
         saved = self._mode_data.get(chat_id)
         saved_provider = saved.get("provider") if isinstance(saved, dict) else None
         saved_origin = saved.get("origin") if isinstance(saved, dict) else None
-        try:
-            from backend.agent.utils.chat_helpers import read_chat_config
+        if sid:
+            try:
+                from backend.agent.utils.chat_helpers import read_chat_config
 
-            session_provider = read_chat_config(sid, None).model.provider
-        except Exception as exc:
-            logger.warning("No se pudo leer chat_config: %s", exc)
-            self._mode_data.pop(chat_id, None)
-            await self.send_message(chat_id, "No se pudo leer la configuración de la sesión.")
-            return
+                session_provider = read_chat_config(sid, None).model.provider
+            except Exception as exc:
+                logger.warning("No se pudo leer chat_config: %s", exc)
+                self._mode_data.pop(chat_id, None)
+                await self.send_message(chat_id, "No se pudo leer la configuración de la sesión.")
+                return
+        else:
+            try:
+                session_provider = self._pending_config(chat_id).model.provider
+            except Exception as exc:
+                logger.warning("No se pudo leer el pendiente: %s", exc)
+                session_provider = "LOCAL"
         provider = (provider_override or saved_provider or session_provider or "LOCAL").strip()
         try:
             cached = _sm.get_providers() if _sm is not None else []
@@ -122,7 +128,10 @@ class ModelCommandsMixin:
             if pending_origin:
                 pending["origin"] = pending_origin
             self._mode_data[chat_id] = pending
-            await self.send_message(chat_id, numbered("¿Qué modelo?", models))
+            question = numbered("¿Qué modelo?", models)
+            if not sid:
+                question += "\nSin sesión activa: se guarda y se aplica al crear la sesión con el primer mensaje."
+            await self.send_message(chat_id, question)
             return
         selected = pick(model.strip(), models)
         if not selected:
@@ -135,6 +144,31 @@ class ModelCommandsMixin:
         pending_data = self._mode_data.get(chat_id) if isinstance(self._mode_data.get(chat_id), dict) else {}
         effective_provider = (provider_override or pending_data.get("provider") or provider).strip()
         origin = pending_data.get("origin") or ("proveedor" if provider_override else "modelo")
+        if not sid:
+            try:
+                cfg = self._pending_config(chat_id)
+                cfg.model.provider = effective_provider
+                cfg.model.model = selected
+            except Exception as exc:
+                logger.warning("No se pudo guardar el modelo pendiente: %s", exc)
+                self._mode_data[chat_id] = {"provider": effective_provider, "origin": origin}
+                self._awaiting[chat_id] = "modelo"
+                await self.send_message(
+                    chat_id,
+                    f"No se pudo guardar el modelo: {exc} Probá de nuevo.\n"
+                    + numbered("¿Qué modelo?", models),
+                )
+                return
+            self._save_pending(chat_id, cfg)
+            await self._emit_pending(chat_id)
+            self._mode_data.pop(chat_id, None)
+            await self.send_message(
+                chat_id,
+                f"Modelo guardado sin sesión: {selected} ({effective_provider}). "
+                "Se aplicará al crear la sesión con el primer mensaje.",
+            )
+            return
+        self._clear_pending(chat_id)
         try:
             from backend.agent.utils.chat_helpers import read_chat_config
             from backend.routes.sessions import update_session_config

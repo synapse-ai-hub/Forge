@@ -14,7 +14,7 @@ COMMAND_HELP: tuple[tuple[str, str], ...] = (
     ("/cancelar", "Cancelar comando en espera (o 'c')"),
     ("/actual", "Mostrar sesión actual"),
     ("/agente", "Cambiar destino (router o agente)"),
-    ("/recursos", "Ver/cambiar skills, tools, agentes y RAG del turno"),
+    ("/recursos", "Ver/cambiar/sacar skills, tools, agentes y RAG"),
     ("/workflows", "Listar workflows"),
     ("/workflow", "Ver y ejecutar un workflow"),
     ("/contexto", "Ver uso de ventana de contexto"),
@@ -65,6 +65,10 @@ class HelpCommandsMixin:
             lines = ["Comandos:"]
             for command, description in COMMAND_HELP:
                 lines.append(f"{command} - {description}")
+            lines.append(
+                "Sin sesión activa, /recursos /agente /proveedor /modelo /parametros "
+                "y /limite se guardan y se aplican al crear la sesión con el primer mensaje."
+            )
             help_text = "\n".join(lines)
         except Exception:
             help_text = "Comandos:\n/ayuda - Mostrar ayuda"

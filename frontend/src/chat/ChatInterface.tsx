@@ -180,6 +180,8 @@ interface QueuedTelegramMessage {
   nativeAudioFilename?: string | null;
   /** Optional composer reset callback. */
   onComposerReset?: () => void;
+  /** Pending chat config carried by the event, if any. */
+  telegramChatConfig?: SessionChatConfig | null;
 }
 
 export interface ChatInterfaceHandle {
@@ -196,6 +198,11 @@ export interface ChatInterfaceHandle {
     filesOverride?: File[],
     nativeAudioFilename?: string | null,
     onComposerReset?: () => void,
+    /**
+     * Pending config set from Telegram without a session: used as the
+     * `chat_config` of the `POST /api/chat` that creates the session.
+     */
+    telegramChatConfig?: SessionChatConfig | null,
   ) => Promise<boolean>;
   /** Set the context-window gauge percentage (used on session reload). */
   setContextPercent: (percent: number) => void;
@@ -804,6 +811,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       filesOverride?: File[],
       nativeAudioFilename?: string | null,
       onComposerReset?: () => void,
+      telegramChatConfig?: SessionChatConfig | null,
     ) => {
       const _t0 = performance.now();
       // console.log(`[DEBUG_TIEMPO_SSE] sendMessage called — t=${_t0}`);
@@ -828,6 +836,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
             files: [...outgoingFiles],
             nativeAudioFilename: nativeAudioFilename ?? null,
             onComposerReset,
+            telegramChatConfig: telegramChatConfig ?? null,
           });
           setTelegramQueueVersion((value) => value + 1);
         }
@@ -862,6 +871,16 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
 
       // Ensure we have a session id for this conversation
       let activeSessionId = telegramSessionId || sessionId;
+      // Pending config from Telegram (commands before the first message):
+      // when this message creates the session it is sent as the chat_config
+      // of POST /api/chat (same call the UI makes), and the local config is
+      // synced so the panels and the next turns match what was persisted.
+      const isNewTelegramSession = !!telegramChatId && !telegramSessionId && !sessionId;
+      const effectiveChatConfig =
+        isNewTelegramSession && telegramChatConfig ? telegramChatConfig : chatConfig;
+      if (isNewTelegramSession && telegramChatConfig) {
+        onChatConfigChange(telegramChatConfig);
+      }
       if (!activeSessionId) {
         activeSessionId = generateId();
         onSessionStart(activeSessionId);
@@ -935,7 +954,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
         chatConfig:
           telegramSessionId && telegramSessionId !== sessionId
             ? undefined
-            : chatConfig,
+            : effectiveChatConfig,
         telegramChatId,
       });
 
@@ -1468,6 +1487,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     onSessionEnd,
     verboseMode,
     chatConfig,
+    onChatConfigChange,
   ]);
 
   const sendMessageRef = useRef(sendMessage);
@@ -1491,6 +1511,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       next.files,
       next.nativeAudioFilename ?? undefined,
       next.onComposerReset,
+      next.telegramChatConfig ?? undefined,
     ).then((started) => {
       if (!started) setTelegramQueueVersion((value) => value + 1);
     });

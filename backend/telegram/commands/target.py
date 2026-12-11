@@ -107,9 +107,6 @@ class TargetCommandsMixin:
         from backend.agent.utils.chat_helpers import read_chat_config
 
         sid = self._active_session(chat_id)
-        if not sid:
-            await self.send_message(chat_id, "No hay sesión activa.")
-            return
         try:
             agents = get_agents_list() or []
         except Exception as exc:
@@ -119,7 +116,10 @@ class TargetCommandsMixin:
 
         if not name:
             self._awaiting[chat_id] = "agente"
-            await self.send_message(chat_id, self._agente_question(chat_id, names))
+            question = self._agente_question(chat_id, names)
+            if not sid:
+                question += "\nSin sesión activa: se guarda y se aplica al crear la sesión con el primer mensaje."
+            await self.send_message(chat_id, question)
             return
 
         choice = name.strip()
@@ -150,6 +150,28 @@ class TargetCommandsMixin:
                 return
             new_type, new_name = "agent", selected
 
+        if not sid:
+            try:
+                cfg = self._pending_config(chat_id)
+                cfg.target.type = new_type  # type: ignore[assignment]
+                cfg.target.name = new_name
+            except Exception as exc:
+                logger.warning("No se pudo guardar el destino pendiente: %s", exc)
+                await self.send_message(
+                    chat_id,
+                    self._agente_retry(chat_id, names, "No se pudo guardar el destino."),
+                )
+                return
+            self._save_pending(chat_id, cfg)
+            await self._emit_pending(chat_id)
+            label = new_name if new_name else "Router"
+            await self.send_message(
+                chat_id,
+                f"Destino guardado sin sesión: {label}. "
+                "Se aplicará al crear la sesión con el primer mensaje.",
+            )
+            return
+        self._clear_pending(chat_id)
         try:
             cfg = read_chat_config(sid, None)
         except Exception as exc:

@@ -74,6 +74,30 @@ export interface Message {
   retryNotice?: string | null;
 }
 
+/**
+ * Check that a Telegram event payload carries a usable session chat config.
+ *
+ * @param value - Raw `chat_config` value from the event.
+ * @returns True when it has the shape of a `SessionChatConfig`.
+ */
+function isSessionChatConfig(value: unknown): value is SessionChatConfig {
+  if (typeof value !== "object" || value === null) return false;
+  const cfg = value as Record<string, unknown>;
+  if (cfg.version !== 1) return false;
+  const target = cfg.target as Record<string, unknown> | null;
+  const model = cfg.model as Record<string, unknown> | null;
+  if (typeof target !== "object" || target === null) return false;
+  if (target.type !== "router" && target.type !== "agent") return false;
+  if (typeof model !== "object" || model === null) return false;
+  if (typeof model.provider !== "string" || typeof model.model !== "string") return false;
+  return (
+    typeof cfg.resources === "object" &&
+    cfg.resources !== null &&
+    typeof cfg.context_window === "object" &&
+    cfg.context_window !== null
+  );
+}
+
 /** Generate a unique ID with safe fallback when crypto is unavailable. */
 function generateId(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -485,6 +509,10 @@ const handleTelegramToggle = useCallback((val: boolean) => {
         const content: string = data.content || "";
         const chatId: string = data.chat_id != null ? String(data.chat_id) : "";
         const sessionId: string | null = data.session_id || null;
+        const pendingConfig: unknown = (data as any).chat_config;
+        const telegramChatConfig: SessionChatConfig | null = isSessionChatConfig(pendingConfig)
+          ? pendingConfig
+          : null;
         const rawFiles: any[] = Array.isArray((data as any).files) ? (data as any).files : [];
         const files: File[] = [];
         for (const f of rawFiles) {
@@ -500,7 +528,15 @@ const handleTelegramToggle = useCallback((val: boolean) => {
           }
         }
         if (content || files.length > 0) {
-          chatRef.current?.sendMessage(content, chatId, sessionId, files.length > 0 ? files : undefined);
+          chatRef.current?.sendMessage(
+            content,
+            chatId,
+            sessionId,
+            files.length > 0 ? files : undefined,
+            undefined,
+            undefined,
+            telegramChatConfig,
+          );
         }
       } else if (data.type === "telegram_command") {
         const command: string = data.command || "";
@@ -591,6 +627,18 @@ const handleTelegramToggle = useCallback((val: boolean) => {
             setVerboseMode(vm);
             localStorage.setItem("verboseMode", String(vm));
           }).catch(() => {});
+        }
+      } else if (data.type === "telegram_pending_config") {
+        // Telegram set config without an open session: mirror it in the new
+        // chat local config (same as a human changing it before the first
+        // message). Ignored when a session is already open.
+        if (currentSessionIdRef.current) {
+          // A session is open: nothing to reflect.
+        } else {
+          const pending: unknown = (data as any).chat_config;
+          if (isSessionChatConfig(pending)) {
+            setChatConfig(pending);
+          }
         }
       } else if (data.type === "session_title") {
         const sessionId: string | null = data.session_id || null;

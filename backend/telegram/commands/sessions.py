@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 
+from backend.agent.session_config import SessionChatConfig
 from backend.agent.utils.contract import validate_response
 from backend.event_bus import event_bus
 from backend.telegram.commands.selection import numbered, pick
@@ -61,6 +62,73 @@ class SessionCommandsMixin:
             logger.warning("No se pudo leer la sesión activa de la DB: %s", exc)
             return None
 
+    def _pending_config(self, chat_id: int) -> SessionChatConfig:
+        """Read the pending chat configuration of a Telegram chat.
+
+        Falls back to the same defaults the web UI uses for a new chat
+        (``default_chat_config``) when nothing was stored yet.
+
+        Args:
+            chat_id: Telegram chat id.
+
+        Returns:
+            The pending configuration as a validated model.
+        """
+        from backend.agent.session_config import SessionChatConfig, default_chat_config
+
+        try:
+            raw = self._pending.get(chat_id)
+            if raw is not None:
+                return SessionChatConfig.model_validate(raw)
+        except Exception as exc:
+            logger.warning("No se pudo leer el pendiente, se usan valores por defecto: %s", exc)
+        try:
+            return SessionChatConfig.model_validate(default_chat_config())
+        except Exception as exc:
+            logger.warning("No se pudo leer la configuración por defecto: %s", exc)
+            return SessionChatConfig()
+
+    def _save_pending(self, chat_id: int, cfg: SessionChatConfig) -> None:
+        """Store the pending chat configuration of a Telegram chat.
+
+        Args:
+            chat_id: Telegram chat id.
+            cfg: Configuration to store as JSON.
+        """
+        try:
+            self._pending[chat_id] = cfg.model_dump(mode="json")
+        except Exception as exc:
+            logger.warning("No se pudo guardar el pendiente: %s", exc)
+
+    def _clear_pending(self, chat_id: int) -> None:
+        """Drop the pending chat configuration of a Telegram chat.
+
+        Args:
+            chat_id: Telegram chat id.
+        """
+        try:
+            self._pending.pop(chat_id, None)
+        except Exception as exc:
+            logger.warning("No se pudo limpiar el pendiente: %s", exc)
+
+    async def _emit_pending(self, chat_id: int) -> None:
+        """Broadcast the pending config so the open new chat reflects it.
+
+        Same event pattern as ``telegram_command``: the frontend merges it
+        into its local ``chatConfig`` only when no session is open.
+
+        Args:
+            chat_id: Telegram chat id.
+        """
+        try:
+            await event_bus.emit({
+                "type": "telegram_pending_config",
+                "chat_config": self._pending.get(chat_id),
+                "chat_id": chat_id,
+            })
+        except Exception as exc:
+            logger.warning("No se pudo emitir telegram_pending_config: %s", exc)
+
     async def _cmd_sesiones(self, chat_id: int) -> None:
         """Answer ``/sesiones``: list the sessions of the user.
 
@@ -105,6 +173,7 @@ class SessionCommandsMixin:
             )
             return
         self._session[chat_id] = target["session_id"]
+        self._clear_pending(chat_id)
         try:
             self.session_manager.set_config("active_session", target["session_id"])
         except Exception as exc:
@@ -282,6 +351,7 @@ class SessionCommandsMixin:
         if validated.get("status") != "success":
             await self.send_message(chat_id, f"No se pudo borrar la sesión '{title}'.")
             return
+        self._clear_pending(chat_id)
         if self._active_session(chat_id) == target["session_id"]:
             self._session[chat_id] = None
             try:

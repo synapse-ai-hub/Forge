@@ -104,13 +104,22 @@ class DispatchMixin:
         # session: it continues the currently active session (the one the user
         # has open in the web UI) instead of creating a new one. Only the
         # /nueva command starts a fresh conversation.
+        # Without a session the pending config (set via config commands
+        # before the first message, like the UI pre-first-message panel)
+        # travels in the event and is consumed, so the created session uses
+        # the same POST /api/chat call the UI makes with its chat_config.
 
-        await event_bus.emit({
+        sid = self._active_session(chat_id)
+        pending = None if sid else self._pending.get(chat_id)
+        event: dict = {
             "type": "telegram_message",
             "content": text,
-            "session_id": self._active_session(chat_id),
+            "session_id": sid,
             "chat_id": chat_id,
-        })
+        }
+        if pending is not None:
+            event["chat_config"] = pending
+        await event_bus.emit(event)
 
     async def _handle_chat_media(self, chat_id: int, message: dict) -> None:
         """Emit a Telegram media message as UI-equivalent chat files.
@@ -357,13 +366,17 @@ class DispatchMixin:
                     "No pude obtener contenido de los archivos recibidos.",
                 )
             return
-        await event_bus.emit({
+        pending = None if session_id else self._pending.get(chat_id)
+        media_event: dict = {
             "type": "telegram_message",
             "content": text,
             "session_id": session_id,
             "chat_id": chat_id,
             "files": items,
-        })
+        }
+        if pending is not None:
+            media_event["chat_config"] = pending
+        await event_bus.emit(media_event)
 
     def _resolve_runtime_model(self, session_id: str | None) -> tuple[str, str]:
         """Resolve the provider and model for the Telegram session.
@@ -426,6 +439,7 @@ class DispatchMixin:
 
         if cmd == "/nueva":
             self._session[chat_id] = None
+            self._clear_pending(chat_id)
             try:
                 self.session_manager.set_config("active_session", "")
             except Exception as exc:
