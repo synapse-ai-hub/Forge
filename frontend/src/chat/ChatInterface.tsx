@@ -43,6 +43,7 @@ import { Button } from "../components/ui/button";
 import { useMediaInputSupport } from "../hooks/useMediaInputSupport";
 import { useAudioPreviewBlocks } from "../hooks/useAudioPreviewBlocks";
 import { recordingToWav } from "../utils/audioRecording";
+import { MODEL_CHANGED_EVENT } from "../utils/customEvents";
 import {
   getSupportedAudioMimeType,
   getPastedImageFiles,
@@ -94,6 +95,7 @@ const MAX_VIDEO_FILE_SIZE = 100 * 1024 * 1024; // 100 MB per video
 const MAX_AUDIO_INPUT_SIZE = 25_000_000;
 const MAX_FILES = 10;
 const MAX_TOTAL_SIZE = 100 * 1024 * 1024; // 100 MB total
+const MAX_TELEGRAM_QUEUE = 5;
 const CHAT_DOCUMENT_ACCEPT = ".csv,.xlsx,.xls,.pdf,.docx,.doc,.txt,.md,.json,.xml";
 const CHAT_INPUT_MAX_HEIGHT = 180;
 
@@ -163,13 +165,46 @@ interface ChatInterfaceProps {
   onSelectNotification?: (notification: AppNotification) => void;
 }
 
+/**
+ * A Telegram message waiting for the current stream to finish.
+ */
+interface QueuedTelegramMessage {
+  /** Raw message text as received from Telegram. */
+  content: string;
+  /** Telegram chat id (origin marker). */
+  chatId: string;
+  /** Session id carried by the event, if any. */
+  sessionId: string | null;
+  /** Files carried by the event, if any. */
+  files?: File[];
+  /** Browser recording filename for native audio, if any. */
+  nativeAudioFilename?: string | null;
+  /** Optional composer reset callback. */
+  onComposerReset?: () => void;
+  /** Pending chat config carried by the event, if any. */
+  telegramChatConfig?: SessionChatConfig | null;
+}
+
 export interface ChatInterfaceHandle {
-  /** Send a message programmatically (used by the Telegram bridge). */
+  /**
+   * Send a message programmatically (used by the Telegram bridge).
+   *
+   * @returns True when a turn started, false when the message was queued,
+   *   empty, or rejected before streaming.
+   */
   sendMessage: (
     text: string,
     telegramChatId?: string | null,
     telegramSessionId?: string | null,
-  ) => void;
+    filesOverride?: File[],
+    nativeAudioFilename?: string | null,
+    onComposerReset?: () => void,
+    /**
+     * Pending config set from Telegram without a session: used as the
+     * `chat_config` of the `POST /api/chat` that creates the session.
+     */
+    telegramChatConfig?: SessionChatConfig | null,
+  ) => Promise<boolean>;
   /** Set the context-window gauge percentage (used on session reload). */
   setContextPercent: (percent: number) => void;
   /** Set the full context info (window, tokens used, percent) on session reload. */
@@ -180,6 +215,13 @@ export interface ChatInterfaceHandle {
   }) => void;
   /** Show or hide the context-window loading indicator. */
   setContextLoading: (loading: boolean) => void;
+  /**
+   * Start a new conversation (same path as the human button).
+   *
+   * Cancels the stream, resolves any pending memory approval and resets
+   * the composer before delegating to onNewChat.
+   */
+  newConversation: () => void;
 }
 
 export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>(
@@ -297,6 +339,11 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   filesRef.current = files;
   const isStreamingRef = useRef(isStreaming);
   isStreamingRef.current = isStreaming;
+  /* Telegram messages received while streaming wait here instead of being dropped. */
+  const telegramQueueRef = useRef<QueuedTelegramMessage[]>([]);
+  /* Bumps on every enqueue and on every no-stream dispatch so the drain
+   * effect re-runs even when isStreaming never toggles. */
+  const [telegramQueueVersion, setTelegramQueueVersion] = useState(0);
 
   const stopAudioLevelMeter = useCallback((): void => {
     if (audioAnimationFrameRef.current !== null) {
@@ -505,8 +552,8 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
         console.error("Error actualizando el modelo activo:", err);
       });
     };
-    window.addEventListener("model-changed", onModelChange);
-    return () => window.removeEventListener("model-changed", onModelChange);
+    window.addEventListener(MODEL_CHANGED_EVENT, onModelChange);
+    return () => window.removeEventListener(MODEL_CHANGED_EVENT, onModelChange);
   }, []);
 
   const [modelSelected, setModelSelected] = useState<boolean | null>(null);
@@ -765,37 +812,76 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       filesOverride?: File[],
       nativeAudioFilename?: string | null,
       onComposerReset?: () => void,
+      telegramChatConfig?: SessionChatConfig | null,
     ) => {
       const _t0 = performance.now();
       // console.log(`[DEBUG_TIEMPO_SSE] sendMessage called — t=${_t0}`);
       const trimmed = text.trim();
       const outgoingFiles = filesOverride ?? files;
-      if ((!trimmed && outgoingFiles.length === 0) || isStreaming) return;
+      if (!trimmed && outgoingFiles.length === 0) return false;
+      if (isStreaming) {
+        // Telegram origin (chatId present): queue for after the current
+        // stream instead of dropping the message silently. The human path
+        // (no chatId) keeps the early-return behavior unchanged.
+        if (telegramChatId) {
+          if (telegramQueueRef.current.length >= MAX_TELEGRAM_QUEUE) {
+            telegramQueueRef.current.shift();
+            console.warn(
+              "Cola de Telegram llena: se descartó el mensaje más viejo sin enviar.",
+            );
+          }
+          telegramQueueRef.current.push({
+            content: text,
+            chatId: telegramChatId,
+            sessionId: telegramSessionId ?? null,
+            files: [...outgoingFiles],
+            nativeAudioFilename: nativeAudioFilename ?? null,
+            onComposerReset,
+            telegramChatConfig: telegramChatConfig ?? null,
+          });
+          setTelegramQueueVersion((value) => value + 1);
+        }
+        return false;
+      }
       if (outgoingFiles.length > MAX_FILES) {
         setFileWarning(`Máximo ${MAX_FILES} archivos permitidos.`);
-        return;
+        return false;
       }
       if (
         outgoingFiles.reduce((sum, file) => sum + file.size, 0) > MAX_TOTAL_SIZE
       ) {
         setFileWarning("Los archivos superan el límite total de 100 MB.");
-        return;
+        return false;
       }
-      if (!imageInputSupported && outgoingFiles.some(isSupportedImageFile)) {
+      // Telegram images bypass this gate: the backend OCR-fallbacks images
+      // for models without image support (same as POST /api/chat), and the
+      // bot pre-validation intentionally lets images through, so dropping
+      // them here would lose the Telegram message silently.
+      if (!telegramChatId && !imageInputSupported && outgoingFiles.some(isSupportedImageFile)) {
         setFileWarning("El modelo seleccionado no admite imágenes; quitá las imágenes adjuntas antes de enviar.");
-        return;
+        return false;
       }
       if (!videoInputSupported && outgoingFiles.some(isSupportedVideoFile)) {
         setFileWarning("El modelo seleccionado no admite videos; quitá los videos adjuntos antes de enviar.");
-        return;
+        return false;
       }
       if (!audioInputSupported && outgoingFiles.some(isSupportedAudioFile)) {
         setFileWarning("El modelo seleccionado no admite adjuntos de audio; quitá los audios adjuntos antes de enviar.");
-        return;
+        return false;
       }
 
       // Ensure we have a session id for this conversation
       let activeSessionId = telegramSessionId || sessionId;
+      // Pending config from Telegram (commands before the first message):
+      // when this message creates the session it is sent as the chat_config
+      // of POST /api/chat (same call the UI makes), and the local config is
+      // synced so the panels and the next turns match what was persisted.
+      const isNewTelegramSession = !!telegramChatId && !telegramSessionId && !sessionId;
+      const effectiveChatConfig =
+        isNewTelegramSession && telegramChatConfig ? telegramChatConfig : chatConfig;
+      if (isNewTelegramSession && telegramChatConfig) {
+        onChatConfigChange(telegramChatConfig);
+      }
       if (!activeSessionId) {
         activeSessionId = generateId();
         onSessionStart(activeSessionId);
@@ -869,7 +955,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
         chatConfig:
           telegramSessionId && telegramSessionId !== sessionId
             ? undefined
-            : chatConfig,
+            : effectiveChatConfig,
         telegramChatId,
       });
 
@@ -1362,7 +1448,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
         }
       }
     } catch (err: unknown) {
-      if (err instanceof DOMException && err.name === "AbortError") return;
+      if (err instanceof DOMException && err.name === "AbortError") return false;
       const errorMsg =
         err instanceof Error ? err.message : "Error desconocido";
       setMessages((prev) =>
@@ -1387,6 +1473,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
         requestAccepted,
       );
     }
+    return true;
   }, [
     isStreaming,
     files,
@@ -1401,10 +1488,35 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     onSessionEnd,
     verboseMode,
     chatConfig,
+    onChatConfigChange,
   ]);
 
   const sendMessageRef = useRef(sendMessage);
   sendMessageRef.current = sendMessage;
+
+  /* Dispatch the next queued Telegram message once the stream has reset.
+   * Runs after render with a fresh closure, so the normal sendMessage path
+   * applies; chaining handles several queued messages one turn at a time.
+   * Errors also flow through here (finally always resets streaming state),
+   * and the normal path already handles them. When a dispatch is rejected
+   * before starting a stream, isStreaming never toggles, so the resolved
+   * flag re-triggers this effect to keep draining the rest of the queue. */
+  useEffect(() => {
+    if (isStreaming) return;
+    const next = telegramQueueRef.current.shift();
+    if (!next) return;
+    void sendMessageRef.current(
+      next.content,
+      next.chatId,
+      next.sessionId,
+      next.files,
+      next.nativeAudioFilename ?? undefined,
+      next.onComposerReset,
+      next.telegramChatConfig ?? undefined,
+    ).then((started) => {
+      if (!started) setTelegramQueueVersion((value) => value + 1);
+    });
+  }, [isStreaming, telegramQueueVersion]);
 
   /* ---- expose sendMessage to the parent (Telegram bridge) ---- */
   const applyContextPercent = useCallback((percent: number) => {
@@ -1431,8 +1543,9 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       setContextPercent: applyContextPercent,
       setContextInfo: applyContextInfo,
       setContextLoading: applyContextLoading,
+      newConversation: handleNewConversation,
     }),
-    [sendMessage, applyContextPercent, applyContextInfo, applyContextLoading],
+    [sendMessage, applyContextPercent, applyContextInfo, applyContextLoading, handleNewConversation],
   );
 
   /* ---- send button / Enter ---- */

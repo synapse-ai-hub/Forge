@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback } from "react";
 import { DollarSign, RefreshCw, AlertCircle, ChevronDown } from "lucide-react";
 import { API_BASE_URL } from "../config/api";
+import { BILLING_UPDATED_EVENT } from "../utils/customEvents";
 
 
 interface SpendRecord {
@@ -74,6 +75,16 @@ export function BillingTab() {
 
   useEffect(() => {
     fetchSpend();
+  }, [fetchSpend]);
+
+  useEffect(() => {
+    const handler = (): void => {
+      void fetchSpend();
+    };
+    window.addEventListener(BILLING_UPDATED_EVENT, handler);
+    return (): void => {
+      window.removeEventListener(BILLING_UPDATED_EVENT, handler);
+    };
   }, [fetchSpend]);
 
   const handleApply = async () => {

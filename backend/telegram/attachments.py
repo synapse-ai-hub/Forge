@@ -59,7 +59,7 @@ class AttachmentsMixin:
             await self.send_message(chat_id, "No se encontró texto en el archivo.")
             return
 
-        full = f"{caption}\n\n**Archivo: {filename}**\n{text}".strip()
+        full = f"{caption}\n\nArchivo: {filename}\n{text}".strip()
 
         await event_bus.emit({
             "type": "telegram_message",

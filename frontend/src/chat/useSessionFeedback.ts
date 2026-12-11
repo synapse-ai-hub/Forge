@@ -3,6 +3,7 @@ import feedbackService, {
   type FeedbackType,
   type SessionFeedback,
 } from "../services/feedbackService";
+import { FEEDBACK_UPDATED_EVENT } from "../utils/customEvents";
 
 /**
  * Thumbs up / down of the answers of a session, keyed by turn number.
@@ -27,6 +28,29 @@ export function useSessionFeedback(sessionId: string | null) {
     return () => {
       cancelled = true;
     };
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!sessionId) return;
+    const onFeedbackUpdated = (event: Event): void => {
+      try {
+        const detail = (event as CustomEvent).detail as {
+          session_id?: string | null;
+          turn?: number;
+          feedback_type?: FeedbackType;
+        } | null;
+        if (!detail || detail.session_id !== sessionId) return;
+        if (typeof detail.turn !== "number") return;
+        if (detail.feedback_type !== "up" && detail.feedback_type !== "down") return;
+        const turn = detail.turn;
+        const type = detail.feedback_type;
+        setFeedback((prev) => ({ ...prev, [turn]: type }));
+      } catch {
+        return;
+      }
+    };
+    window.addEventListener(FEEDBACK_UPDATED_EVENT, onFeedbackUpdated);
+    return () => window.removeEventListener(FEEDBACK_UPDATED_EVENT, onFeedbackUpdated);
   }, [sessionId]);
 
   const vote = useCallback(

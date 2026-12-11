@@ -29,6 +29,14 @@ import chatService from "./services/chatService";
 import notificationService, { type AppNotification } from "./services/notificationService";
 import { NotificationModal } from "./components/NotificationModal";
 import { API_BASE_URL } from "./config/api";
+import {
+  AGENT_ITEMS_CHANGED_EVENT,
+  BILLING_UPDATED_EVENT,
+  FEEDBACK_UPDATED_EVENT,
+  MODEL_CHANGED_EVENT,
+  TELEGRAM_COMMANDS,
+  WORKFLOW_RUN_EVENT,
+} from "./utils/customEvents";
 
 export type { ContentBlock };
 
@@ -72,6 +80,30 @@ export interface Message {
   blocked?: boolean;
   /** Transient "retrying…" notice while streaming; never part of the answer. */
   retryNotice?: string | null;
+}
+
+/**
+ * Check that a Telegram event payload carries a usable session chat config.
+ *
+ * @param value - Raw `chat_config` value from the event.
+ * @returns True when it has the shape of a `SessionChatConfig`.
+ */
+function isSessionChatConfig(value: unknown): value is SessionChatConfig {
+  if (typeof value !== "object" || value === null) return false;
+  const cfg = value as Record<string, unknown>;
+  if (cfg.version !== 1) return false;
+  const target = cfg.target as Record<string, unknown> | null;
+  const model = cfg.model as Record<string, unknown> | null;
+  if (typeof target !== "object" || target === null) return false;
+  if (target.type !== "router" && target.type !== "agent") return false;
+  if (typeof model !== "object" || model === null) return false;
+  if (typeof model.provider !== "string" || typeof model.model !== "string") return false;
+  return (
+    typeof cfg.resources === "object" &&
+    cfg.resources !== null &&
+    typeof cfg.context_window === "object" &&
+    cfg.context_window !== null
+  );
 }
 
 /** Generate a unique ID with safe fallback when crypto is unavailable. */
@@ -468,8 +500,10 @@ const handleTelegramToggle = useCallback((val: boolean) => {
       // The events emitted while the connection was down (a backend restart)
       // are lost: on reconnect, ask for the current state instead.
       if (connectedBefore) {
-        notificationService.list().then(setNotifications).catch(() => {});
-        window.dispatchEvent(new CustomEvent("workflow-run"));
+        notificationService.list().then(setNotifications).catch((err: unknown) => {
+          console.error("Error recargando notificaciones al reconectar:", err);
+        });
+        window.dispatchEvent(new CustomEvent(WORKFLOW_RUN_EVENT));
         setRefreshTrigger((t) => t + 1);
       }
       connectedBefore = true;
@@ -485,23 +519,144 @@ const handleTelegramToggle = useCallback((val: boolean) => {
         const content: string = data.content || "";
         const chatId: string = data.chat_id != null ? String(data.chat_id) : "";
         const sessionId: string | null = data.session_id || null;
-        if (content) {
-          chatRef.current?.sendMessage(content, chatId, sessionId);
+        const pendingConfig: unknown = (data as any).chat_config;
+        const telegramChatConfig: SessionChatConfig | null = isSessionChatConfig(pendingConfig)
+          ? pendingConfig
+          : null;
+        const rawFiles: Array<{ b64?: string; name?: string; mime?: string }> =
+          Array.isArray((data as { files?: unknown }).files)
+            ? (data as { files: Array<{ b64?: string; name?: string; mime?: string }> }).files
+            : [];
+        const files: File[] = [];
+        for (const f of rawFiles) {
+          try {
+            const b64: string = f?.b64 || "";
+            if (!b64) continue;
+            const bin = atob(b64);
+            const bytes = new Uint8Array(bin.length);
+            for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+            files.push(new File([bytes], f?.name || "archivo", { type: f?.mime || "application/octet-stream" }));
+          } catch (err) {
+            console.error("Error al decodificar archivo adjunto de Telegram:", err);
+            continue;
+          }
+        }
+        if (content || files.length > 0) {
+          chatRef.current?.sendMessage(
+            content,
+            chatId,
+            sessionId,
+            files.length > 0 ? files : undefined,
+            undefined,
+            undefined,
+            telegramChatConfig,
+          );
         }
       } else if (data.type === "telegram_command") {
         const command: string = data.command || "";
-        if (command === "nueva") {
+        if (command === TELEGRAM_COMMANDS.nueva) {
           handleNewChat();
-        } else if (command === "detener") {
+        } else if (command === TELEGRAM_COMMANDS.detener) {
           chatService.cancelStream();
           setIsStreaming(false);
-        } else if (command === "usar") {
+        } else if (command === TELEGRAM_COMMANDS.usar) {
           const sessionId: string | null = data.session_id || null;
           if (sessionId) {
             handleSelectSession(sessionId);
           }
-        } else if (command === "borrar") {
+        } else if (command === TELEGRAM_COMMANDS.borrar) {
+          // Mirror the human delete path: when the deleted session is the
+          // open one, run the same new-conversation flow as the UI button
+          // (cancels the stream and resolves any pending memory approval);
+          // otherwise just refresh the list.
+          const deletedSessionId: string | null = data.session_id || null;
+          if (deletedSessionId && deletedSessionId === currentSessionIdRef.current) {
+            if (chatRef.current?.newConversation) {
+              chatRef.current.newConversation();
+            } else {
+              handleNewChat();
+            }
+          } else {
+            setRefreshTrigger((t) => t + 1);
+          }
+        } else if (command === TELEGRAM_COMMANDS.renombrar) {
           setRefreshTrigger((t) => t + 1);
+        } else if (command === TELEGRAM_COMMANDS.recursos || command === TELEGRAM_COMMANDS.agente || command === TELEGRAM_COMMANDS.limite || command === TELEGRAM_COMMANDS.modelo || command === TELEGRAM_COMMANDS.proveedor || command === TELEGRAM_COMMANDS.parametros) {
+          // Telegram changed the session chat_config through the real
+          // PUT /api/sessions/{id}/config route: reload it like a human
+          // reselecting the session, so the panels update without refresh.
+          const changedSessionId: string | null = data.session_id || null;
+          if (changedSessionId && changedSessionId === currentSessionIdRef.current) {
+            sessionService.getSession(changedSessionId).then((sessionData) => {
+              if (currentSessionIdRef.current !== changedSessionId) return;
+              const nextConfig = sessionData.chat_config || DEFAULT_SESSION_CHAT_CONFIG;
+              setChatConfig(nextConfig);
+              setConfigPersistedSessionId(changedSessionId);
+              // Same CustomEvent the config-tab path dispatches when a human
+              // applies a model, so the gauge and the capabilities refresh
+              // without a manual reload (a source other than "config-tab" so
+              // ConfigTab does not ignore it as its own echo).
+              const nextModel: unknown = nextConfig.model?.model;
+              const nextProvider: unknown = nextConfig.model?.provider;
+              if (typeof nextModel === "string" && typeof nextProvider === "string") {
+                window.dispatchEvent(
+                  new CustomEvent(MODEL_CHANGED_EVENT, {
+                    detail: { model: nextModel, provider: nextProvider, source: "telegram" },
+                  }),
+                );
+              }
+            }).catch((err: unknown) => {
+              console.error("Error recargando configuración tras cambio de Telegram:", err);
+            });
+          }
+        } else if (command === TELEGRAM_COMMANDS.facturacion) {
+          window.dispatchEvent(new CustomEvent(BILLING_UPDATED_EVENT));
+        } else if (command === TELEGRAM_COMMANDS.notificaciones) {
+          notificationService.list().then(setNotifications).catch((err: unknown) => {
+            console.error("Error recargando notificaciones tras comando de Telegram:", err);
+          });
+        } else if (command === TELEGRAM_COMMANDS.feedback) {
+          window.dispatchEvent(
+            new CustomEvent(FEEDBACK_UPDATED_EVENT, {
+              detail: {
+                session_id: data.session_id || null,
+                turn: data.turn,
+                feedback_type: data.feedback_type,
+              },
+            }),
+          );
+        } else if (command === TELEGRAM_COMMANDS.crear) {
+          if (!data.kind) return;
+          window.dispatchEvent(
+            new CustomEvent(AGENT_ITEMS_CHANGED_EVENT, {
+              detail: { kind: data.kind },
+            }),
+          );
+        } else if (command === TELEGRAM_COMMANDS.mcp) {
+          window.dispatchEvent(
+            new CustomEvent(AGENT_ITEMS_CHANGED_EVENT, {
+              detail: { kind: "mcp" },
+            }),
+          );
+        } else if (command === TELEGRAM_COMMANDS.verbose) {
+          configService.getVerbose().then((vm) => {
+            setVerboseMode(vm);
+            localStorage.setItem("verboseMode", String(vm));
+          }).catch((err: unknown) => {
+            console.error("Error recargando verbose tras comando de Telegram:", err);
+          });
+        }
+      } else if (data.type === "telegram_pending_config") {
+        // Telegram set config without an open session: mirror it in the new
+        // chat local config (same as a human changing it before the first
+        // message). Ignored when a session is already open.
+        if (currentSessionIdRef.current) {
+          // A session is open: nothing to reflect.
+        } else {
+          const pending: unknown = (data as any).chat_config;
+          if (isSessionChatConfig(pending)) {
+            setChatConfig(pending);
+          }
         }
       } else if (data.type === "session_title") {
         const sessionId: string | null = data.session_id || null;
@@ -516,7 +671,7 @@ const handleTelegramToggle = useCallback((val: boolean) => {
         // every subscriber — gauge (ChatInterface), ConfigTab dropdown,
         // etc. — refreshes in lockstep.
         window.dispatchEvent(
-          new CustomEvent("model-changed", { detail: data.content }),
+          new CustomEvent(MODEL_CHANGED_EVENT, { detail: data.content }),
         );
       } else if (data.type === "notification") {
         // A workflow run or a scheduled task finished: persisted by the
@@ -527,7 +682,7 @@ const handleTelegramToggle = useCallback((val: boolean) => {
         );
       } else if (data.type === "workflow_run") {
         // A workflow run changed state: tell the workflow cards.
-        window.dispatchEvent(new CustomEvent("workflow-run", { detail: data.content }));
+        window.dispatchEvent(new CustomEvent(WORKFLOW_RUN_EVENT, { detail: data.content }));
       } else if (data.type === "telegram_create") {
         // Telegram as remote control ("or"): open/close the same create window
         // (skill.html / rag.html / tool.html) the user would open from the web UI.
@@ -542,7 +697,9 @@ const handleTelegramToggle = useCallback((val: boolean) => {
                 ? "skill.html"
                 : kind === "tool"
                   ? "tool.html"
-                  : null;
+                  : kind === "agent"
+                    ? "agent.html"
+                    : null;
           if (page) {
             if (createWindowRef.current) {
               createWindowRef.current.close();

@@ -293,13 +293,34 @@ async def process_creator_attachments(
                     len(content),
                 )
                 if supports_audio:
-                    file_contents.append(
-                        (filename, "[Audio adjunto; contenido de audio disponible para el modelo.]")
-                    )
+                    audio_placeholder = "[Audio adjunto; contenido de audio disponible para el modelo.]"
+                    file_contents.append((filename, audio_placeholder))
+                    # Always transcribe: the transcript is stored as
+                    # attachment metadata so turns without native audio
+                    # support still get the content.
+                    transcript: str | None = None
+                    try:
+                        from backend.agent.utils.audio_transcription import (
+                            transcribe_audio_with_groq,
+                        )
+
+                        transcript = await transcribe_audio_with_groq(
+                            content,
+                            filename=filename,
+                            content_type=mime_type,
+                            language=None,
+                        )
+                        transcript = transcript.strip() or None
+                    except Exception as exc:
+                        logger.warning(
+                            "Audio transcription failed, continuing without transcript: %s",
+                            exc,
+                        )
+                        transcript = None
                     raw_files[-1] = (
                         filename,
                         content,
-                        "[Audio adjunto; contenido de audio disponible para el modelo.]",
+                        transcript or audio_placeholder,
                     )
                     audio_contents.append((filename, mime_type, content))
                     continue

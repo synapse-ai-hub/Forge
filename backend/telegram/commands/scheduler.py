@@ -2,6 +2,29 @@
 
 from __future__ import annotations
 
+import json
+import logging
+
+logger = logging.getLogger(__name__)
+
+
+def _route_payload(resp: object) -> dict:
+    """Decode a scheduler route JSONResponse body as a dict.
+
+    Args:
+        resp: The route response (JSONResponse).
+
+    Returns:
+        The decoded payload, or an empty dict when undecodable.
+    """
+    try:
+        body = resp.body.decode("utf-8") if hasattr(resp, "body") else ""  # type: ignore[attr-defined]
+        data = json.loads(body) if body else {}
+        return data if isinstance(data, dict) else {}
+    except Exception as exc:
+        logger.warning("Error decoding scheduler route payload: %s", exc)
+        return {}
+
 
 
 class SchedulerCommandsMixin:
@@ -64,12 +87,21 @@ class SchedulerCommandsMixin:
     async def _cmd_agenda(self, chat_id: int) -> None:
         """Handle ``/agenda``: list every scheduled task.
 
+        Lists through the real ``GET /scheduler/tasks`` route (same tasks
+        as ``scheduler_helpers.list_tasks``).
+
         Args:
             chat_id: Telegram chat id.
         """
-        from backend.agent.utils import scheduler_helpers as scheduler_db
+        try:
+            from backend.routes.scheduler import get_scheduled_tasks
 
-        tasks = scheduler_db.list_tasks()
+            payload = _route_payload(await get_scheduled_tasks())
+            tasks = payload.get("tasks") or []
+        except Exception as exc:
+            logger.warning("No se pudo listar la agenda: %s", exc)
+            await self.send_message(chat_id, "No se pudieron listar las tareas programadas.")
+            return
         if not tasks:
             await self.send_message(chat_id, "No hay tareas programadas. Usá /agendar para crear una.")
             return
@@ -98,12 +130,12 @@ class SchedulerCommandsMixin:
         if prompt:
             self._mode_data[chat_id] = {"agenda": {"prompt": prompt}}
             self._awaiting[chat_id] = "agenda_time"
-            await self.send_message(chat_id, "¿A qué hora? (HH:MM, o 'cancelar')")
+            await self.send_message(chat_id, "¿A qué hora? (HH:MM, o 'c' para cancelar)")
             return
         self._mode_data[chat_id] = {"agenda": {}}
         self._awaiting[chat_id] = "agenda_prompt"
         await self.send_message(
-            chat_id, "¿Qué tiene que hacer el agente? (o 'cancelar')"
+            chat_id, "¿Qué tiene que hacer el agente? (o 'c' para cancelar)"
         )
 
     async def _process_agenda_awaiting(self, chat_id: int, cmd: str, text: str) -> None:
@@ -122,33 +154,37 @@ class SchedulerCommandsMixin:
         data = self._mode_data.get(chat_id, {}).get("agenda")
         if data is None:
             self._awaiting.pop(chat_id, None)
+            await self.send_message(chat_id, "Flujo inválido, empezá de nuevo con /agendar.")
             return
 
         if cmd == "agenda_prompt":
             prompt = text.strip()
             if not prompt:
-                await self.send_message(chat_id, "La descripción no puede estar vacía.")
+                self._awaiting[chat_id] = "agenda_prompt"
+                await self.send_message(chat_id, "La descripción no puede estar vacía. ¿Qué tiene que hacer el agente? (o 'c' para cancelar)")
                 return
             data["prompt"] = prompt
             self._awaiting[chat_id] = "agenda_time"
-            await self.send_message(chat_id, "¿A qué hora? (HH:MM, o 'cancelar')")
+            await self.send_message(chat_id, "¿A qué hora? (HH:MM, o 'c' para cancelar)")
         elif cmd == "agenda_time":
             time_str = text.strip()
             if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", time_str):
-                await self.send_message(chat_id, "Horario inválido. Usá formato HH:MM (ej.: 09:30).")
+                self._awaiting[chat_id] = "agenda_time"
+                await self.send_message(chat_id, "Horario inválido. Usá formato HH:MM (ej.: 09:30), o 'c' para cancelar.")
                 return
             data["time"] = time_str
             self._awaiting[chat_id] = "agenda_days"
             await self.send_message(
                 chat_id,
                 "¿Qué días? (L M X J V S D, números 0-6 donde 0=domingo, "
-                "o 'todos' — ej.: L X V)",
+                "o 'todos' — ej.: L X V, o 'c' para cancelar)",
             )
         elif cmd == "agenda_days":
             days = self._parse_days(text)
             if not days:
+                self._awaiting[chat_id] = "agenda_days"
                 await self.send_message(
-                    chat_id, "No entendí los días. Ejemplos: 'todos', 'L X V', '0 2 4'."
+                    chat_id, "No entendí los días. Ejemplos: 'todos', 'L X V', '0 2 4', o 'c' para cancelar."
                 )
                 return
             self._awaiting.pop(chat_id, None)
@@ -202,7 +238,36 @@ class SchedulerCommandsMixin:
         self._mode_data[chat_id] = {}
         self._awaiting[chat_id] = "horario_num"
         await self.send_message(
-            chat_id, f"¿Qué tarea querés editar?\n{listing}\n(número o 'cancelar')"
+            chat_id, f"¿Qué tarea querés editar?\n{listing}\n(número o 'c' para cancelar)"
+        )
+
+    def _task_listing(self, tasks: list[dict]) -> str:
+        """Format the numbered task list shared by the edit/delete flows.
+
+        Args:
+            tasks: Scheduled tasks.
+
+        Returns:
+            The numbered listing.
+        """
+        return "\n".join(
+            f"{i}. [{self._format_days(t['days'])}] {t['time']} — {t['prompt'][:50]}"
+            for i, t in enumerate(tasks, start=1)
+        )
+
+    async def _horario_num_retry(self, chat_id: int, tasks: list[dict], error: str) -> None:
+        """Re-ask the task number, keeping the ``/horario`` flow alive.
+
+        Args:
+            chat_id: Telegram chat id.
+            tasks: Scheduled tasks.
+            error: What went wrong.
+        """
+        self._awaiting[chat_id] = "horario_num"
+        await self.send_message(
+            chat_id,
+            f"{error} Probá de nuevo.\n¿Qué tarea querés editar?\n"
+            f"{self._task_listing(tasks)}\n(número o 'c' para cancelar)",
         )
 
     async def _horario_num(self, chat_id: int, text: str) -> None:
@@ -218,10 +283,10 @@ class SchedulerCommandsMixin:
         try:
             idx = int(text.strip()) - 1
         except ValueError:
-            await self.send_message(chat_id, "Número inválido.")
+            await self._horario_num_retry(chat_id, tasks, "Número inválido.")
             return
         if idx < 0 or idx >= len(tasks):
-            await self.send_message(chat_id, f"Elegí un número entre 1 y {len(tasks)}.")
+            await self._horario_num_retry(chat_id, tasks, f"Elegí un número entre 1 y {len(tasks)}.")
             return
         task = tasks[idx]
         partial = self._mode_data.setdefault(chat_id, {})
@@ -229,7 +294,7 @@ class SchedulerCommandsMixin:
         self._awaiting[chat_id] = "horario_time"
         await self.send_message(
             chat_id,
-            f"Editando: {task['prompt'][:60]}\nNuevo horario (HH:MM, o 'cancelar'):",
+            f"Editando: {task['prompt'][:60]}\nNuevo horario (HH:MM, o 'c' para cancelar):",
         )
 
     async def _process_horario_awaiting(self, chat_id: int, cmd: str, text: str) -> None:
@@ -242,36 +307,46 @@ class SchedulerCommandsMixin:
         """
         import re
 
-        from backend.agent.utils import scheduler_helpers as scheduler_db
-
         data = self._mode_data.get(chat_id, {}).get("horario")
         if data is None:
             self._awaiting.pop(chat_id, None)
+            await self.send_message(chat_id, "Flujo inválido, empezá de nuevo con /horario.")
             return
 
         if cmd == "horario_time":
             time_str = text.strip()
             if not re.fullmatch(r"([01]\d|2[0-3]):[0-5]\d", time_str):
-                await self.send_message(chat_id, "Horario inválido. Usá formato HH:MM (ej.: 09:30).")
+                self._awaiting[chat_id] = "horario_time"
+                await self.send_message(chat_id, "Horario inválido. Usá formato HH:MM (ej.: 09:30), o 'c' para cancelar.")
                 return
             data["time"] = time_str
             self._awaiting[chat_id] = "horario_days"
             await self.send_message(
                 chat_id,
                 "¿Qué días? (L M X J V S D, números 0-6 donde 0=domingo, "
-                "o 'todos' — ej.: L X V)",
+                "o 'todos' — ej.: L X V, o 'c' para cancelar)",
             )
         elif cmd == "horario_days":
             days = self._parse_days(text)
             if not days:
+                self._awaiting[chat_id] = "horario_days"
                 await self.send_message(
-                    chat_id, "No entendí los días. Ejemplos: 'todos', 'L X V', '0 2 4'."
+                    chat_id, "No entendí los días. Ejemplos: 'todos', 'L X V', '0 2 4', o 'c' para cancelar."
                 )
                 return
-            result = scheduler_db.update_task(data["task_id"], time_str=data["time"], days=days)  # noqa: E501 — name/prompt/permissions unchanged via Telegram
+            try:
+                from backend.routes.scheduler import update_scheduled_task
+
+                resp = await update_scheduled_task(
+                    data["task_id"], {"time": data["time"], "days": days}
+                )
+                result = _route_payload(resp)
+            except Exception as exc:
+                logger.warning("No se pudo actualizar la tarea programada: %s", exc)
+                result = {"status": "error", "message": "No se pudo actualizar la tarea."}
             self._awaiting.pop(chat_id, None)
             self._mode_data.pop(chat_id, None)
-            await self.send_message(chat_id, result["message"])
+            await self.send_message(chat_id, result.get("message") or "No se pudo actualizar la tarea.")
 
     async def _cmd_eliminar_tarea(self, chat_id: int, arg: str) -> None:
         """Handle ``/eliminar_tarea``: delete a scheduled task by its number.
@@ -290,13 +365,10 @@ class SchedulerCommandsMixin:
         if num_text:
             await self._eliminar_tarea_num(chat_id, num_text)
             return
-        listing = "\n".join(
-            f"{i}. [{self._format_days(t['days'])}] {t['time']} — {t['prompt'][:50]}"
-            for i, t in enumerate(tasks, start=1)
-        )
         self._awaiting[chat_id] = "eliminar_tarea_num"
         await self.send_message(
-            chat_id, f"¿Qué tarea querés eliminar?\n{listing}\n(número o 'cancelar')"
+            chat_id,
+            f"¿Qué tarea querés eliminar?\n{self._task_listing(tasks)}\n(número o 'c' para cancelar)",
         )
 
     async def _eliminar_tarea_num(self, chat_id: int, text: str) -> None:
@@ -312,11 +384,28 @@ class SchedulerCommandsMixin:
         try:
             idx = int(text.strip()) - 1
         except ValueError:
-            await self.send_message(chat_id, "Número inválido.")
+            self._awaiting[chat_id] = "eliminar_tarea_num"
+            await self.send_message(
+                chat_id,
+                f"Número inválido. Probá de nuevo.\n¿Qué tarea querés eliminar?\n"
+                f"{self._task_listing(tasks)}\n(número o 'c' para cancelar)",
+            )
             return
         if idx < 0 or idx >= len(tasks):
-            await self.send_message(chat_id, f"Elegí un número entre 1 y {len(tasks)}.")
+            self._awaiting[chat_id] = "eliminar_tarea_num"
+            await self.send_message(
+                chat_id,
+                f"Elegí un número entre 1 y {len(tasks)}. Probá de nuevo.\n"
+                f"¿Qué tarea querés eliminar?\n{self._task_listing(tasks)}\n(número o 'c' para cancelar)",
+            )
             return
-        result = scheduler_db.delete_task(tasks[idx]["id"])
+        try:
+            from backend.routes.scheduler import delete_scheduled_task
+
+            resp = await delete_scheduled_task(tasks[idx]["id"])
+            result = _route_payload(resp)
+        except Exception as exc:
+            logger.warning("No se pudo eliminar la tarea programada: %s", exc)
+            result = {"status": "error", "message": "No se pudo eliminar la tarea."}
         self._awaiting.pop(chat_id, None)
-        await self.send_message(chat_id, result["message"])
+        await self.send_message(chat_id, result.get("message") or "No se pudo eliminar la tarea.")

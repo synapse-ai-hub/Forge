@@ -32,6 +32,12 @@ from backend.telegram.create_flows import CreateFlowsMixin
 from backend.telegram.rag_flow import RagFlowMixin
 from backend.telegram.downloads import DownloadsMixin
 from backend.telegram.commands.sessions import SessionCommandsMixin
+from backend.telegram.commands.target import TargetCommandsMixin
+from backend.telegram.commands.resources import ResourceCommandsMixin
+from backend.telegram.commands.workflows import WorkflowCommandsMixin
+from backend.telegram.commands.settings import SettingsCommandsMixin
+from backend.telegram.commands.conversation import ConversationCommandsMixin
+from backend.telegram.commands.misc import MiscCommandsMixin
 from backend.telegram.commands.models import ModelCommandsMixin
 from backend.telegram.commands.listings import ListingCommandsMixin
 from backend.telegram.commands.billing import BillingCommandsMixin
@@ -56,6 +62,12 @@ class TelegramBot(
     RagFlowMixin,
     DownloadsMixin,
     SessionCommandsMixin,
+    TargetCommandsMixin,
+    ResourceCommandsMixin,
+    WorkflowCommandsMixin,
+    SettingsCommandsMixin,
+    ConversationCommandsMixin,
+    MiscCommandsMixin,
     ModelCommandsMixin,
     ListingCommandsMixin,
     BillingCommandsMixin,
@@ -83,6 +95,9 @@ class TelegramBot(
         self.allowed_chat_ids = allowed_chat_ids if allowed_chat_ids is not None else set()
         # chat_id -> current session_id (set via /nueva, /usar, /borrar)
         self._session: dict[int, str | None] = {}
+        # chat_id -> pending SessionChatConfig JSON (set via config commands
+        # without an active session; applied when the first message creates it)
+        self._pending: dict[int, dict] = {}
         # chat_id -> command awaiting a user reply ("usar", "borrar", ...)
         self._awaiting: dict[int, str] = {}
         self._offset = 0

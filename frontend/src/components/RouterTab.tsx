@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 import { RefreshCw } from "lucide-react";
 import configService, { type AgentInfo, type McpServerStatus } from "../services/configService";
 import { ResourceCards } from "./ResourceCards";
+import { useAgentItemsChanged } from "../hooks/useAgentItemsChanged";
 import type { SessionChatConfig, SessionResources } from "../services/sessionService";
 import type { ResourceSelection } from "../utils/resourceSelection";
 
@@ -159,6 +160,9 @@ export function RouterTab({
       if (mounted.current) setRefreshing(false);
     }
   }, []);
+
+  // Refresh on any agent item change (same as before: no kind filter).
+  useAgentItemsChanged(null, refreshAll);
 
   return (
     <div className="space-y-4 p-3">

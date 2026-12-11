@@ -8,6 +8,7 @@ import type { ProviderKeyStatus, AdvancedParams, DecisionProvider, VoicesRespons
 import contextFilesService, { type ContextFile } from "../services/contextFilesService";
 import userMemoryService, { type UserPreference } from "../services/userMemoryService";
 import type { SessionChatConfig } from "../services/sessionService";
+import { MODEL_CHANGED_EVENT } from "../utils/customEvents";
 
 interface ConfigTabProps {
   verboseMode: boolean;
@@ -444,8 +445,8 @@ export function ConfigTab({
       }
       void load();
     };
-    window.addEventListener("model-changed", onModelChange);
-    return () => window.removeEventListener("model-changed", onModelChange);
+    window.addEventListener(MODEL_CHANGED_EVENT, onModelChange);
+    return () => window.removeEventListener(MODEL_CHANGED_EVENT, onModelChange);
   }, [load]);
 
   const reloadPreferences = useCallback(() => {
@@ -718,7 +719,7 @@ export function ConfigTab({
       setCurrentModel(pendingModel);
       setCurrentProvider(selectedProvider);
       setSavedParams(pendingParams);
-      window.dispatchEvent(new CustomEvent("model-changed", {
+      window.dispatchEvent(new CustomEvent(MODEL_CHANGED_EVENT, {
         detail: { model: pendingModel, provider: selectedProvider, source: "config-tab" },
       }));
       setApplyMessage({ type: "success", text: "Configuración de esta sesión aplicada." });
@@ -742,7 +743,7 @@ export function ConfigTab({
       });
       setCurrentModel(model);
       setPendingModel(model);
-      window.dispatchEvent(new CustomEvent("model-changed", {
+      window.dispatchEvent(new CustomEvent(MODEL_CHANGED_EVENT, {
         detail: { model, provider: selectedProvider, source: "config-tab" },
       }));
     } catch (err) {
