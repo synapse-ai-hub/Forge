@@ -50,7 +50,7 @@ async def list_workflow_runs() -> dict:
         )
     except Exception as e:
         log_error(f"Error in list_workflow_runs: {str(e)}", source="backend/routes/metrics/traces.py:list_workflow_runs")
-        return make_error_response(message=str(e))
+        return make_error_response(message="Error listing workflow runs")
 
 
 @router.get("/metrics/traces/graph")
@@ -129,4 +129,4 @@ async def get_trace_graph(
         )
     except Exception as e:
         log_error(f"Unhandled exception in get_trace_graph: {str(e)}", source="backend/routes/metrics/traces.py:get_trace_graph")
-        return make_error_response(message=f"Error fetching trace graph: {str(e)}")
+        return make_error_response(message="Error fetching trace graph")
