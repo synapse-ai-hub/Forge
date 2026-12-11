@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } 
 import { RefreshCw } from "lucide-react";
 import configService, { type AgentInfo, type McpServerStatus } from "../services/configService";
 import { ResourceCards } from "./ResourceCards";
+import { useAgentItemsChanged } from "../hooks/useAgentItemsChanged";
 import type { SessionChatConfig, SessionResources } from "../services/sessionService";
 import type { ResourceSelection } from "../utils/resourceSelection";
 
@@ -160,19 +161,8 @@ export function RouterTab({
     }
   }, []);
 
-  useEffect(() => {
-    const onCreated = (event: Event): void => {
-      try {
-        const kind = (event as CustomEvent).detail?.kind as string | null;
-        if (!kind) return;
-        refreshAll().catch(() => {});
-      } catch {
-        return;
-      }
-    };
-    window.addEventListener("agent-items-changed", onCreated);
-    return () => window.removeEventListener("agent-items-changed", onCreated);
-  }, [refreshAll]);
+  // Refresh on any agent item change (same as before: no kind filter).
+  useAgentItemsChanged(null, refreshAll);
 
   return (
     <div className="space-y-4 p-3">

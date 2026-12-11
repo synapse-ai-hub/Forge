@@ -43,6 +43,7 @@ import { Button } from "../components/ui/button";
 import { useMediaInputSupport } from "../hooks/useMediaInputSupport";
 import { useAudioPreviewBlocks } from "../hooks/useAudioPreviewBlocks";
 import { recordingToWav } from "../utils/audioRecording";
+import { MODEL_CHANGED_EVENT } from "../utils/customEvents";
 import {
   getSupportedAudioMimeType,
   getPastedImageFiles,
@@ -551,8 +552,8 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
         console.error("Error actualizando el modelo activo:", err);
       });
     };
-    window.addEventListener("model-changed", onModelChange);
-    return () => window.removeEventListener("model-changed", onModelChange);
+    window.addEventListener(MODEL_CHANGED_EVENT, onModelChange);
+    return () => window.removeEventListener(MODEL_CHANGED_EVENT, onModelChange);
   }, []);
 
   const [modelSelected, setModelSelected] = useState<boolean | null>(null);

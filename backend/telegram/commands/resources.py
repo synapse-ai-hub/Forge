@@ -30,7 +30,8 @@ def _route_payload(resp: object) -> dict:
         body = resp.body.decode("utf-8") if hasattr(resp, "body") else ""
         data = json.loads(body) if body else {}
         return data if isinstance(data, dict) else {}
-    except Exception:
+    except Exception as exc:
+        logger.warning("Error decoding route payload: %s", exc)
         return {}
 
 

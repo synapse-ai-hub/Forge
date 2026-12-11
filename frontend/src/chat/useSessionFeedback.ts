@@ -3,6 +3,7 @@ import feedbackService, {
   type FeedbackType,
   type SessionFeedback,
 } from "../services/feedbackService";
+import { FEEDBACK_UPDATED_EVENT } from "../utils/customEvents";
 
 /**
  * Thumbs up / down of the answers of a session, keyed by turn number.
@@ -48,8 +49,8 @@ export function useSessionFeedback(sessionId: string | null) {
         return;
       }
     };
-    window.addEventListener("feedback-updated", onFeedbackUpdated);
-    return () => window.removeEventListener("feedback-updated", onFeedbackUpdated);
+    window.addEventListener(FEEDBACK_UPDATED_EVENT, onFeedbackUpdated);
+    return () => window.removeEventListener(FEEDBACK_UPDATED_EVENT, onFeedbackUpdated);
   }, [sessionId]);
 
   const vote = useCallback(

@@ -87,7 +87,8 @@ def _split_telegram_media(final_text: str) -> tuple[str, list[tuple[str, str, by
         kind, subtype, b64 = match.group(1), match.group(2), match.group(3)
         try:
             media.append((kind, f"{kind}/{subtype}", base64.b64decode(b64)))
-        except Exception:
+        except ValueError:
+            # binascii.Error subclasses ValueError: skip corrupt data-URIs.
             continue
     text = pattern.sub("[archivo adjunto]", final_text or "")
     text = re.sub(r"<img[^>]*>", "[imagen adjunta]", text)

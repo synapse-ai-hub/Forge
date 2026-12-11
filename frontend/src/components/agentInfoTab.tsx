@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback } from "react";
 import { Wrench, Puzzle, Brain, Server, Globe, Database, Trash2, RefreshCw, Workflow, Play, Square, Loader2, KeyRound } from "lucide-react";
 import configService, { type SkillInfo, type ToolInfo, type AgentInfo, type McpServerStatus } from "../services/configService";
 import workflowService, { type WorkflowItem } from "../services/workflowService";
+import { useAgentItemsChanged } from "../hooks/useAgentItemsChanged";
+import { WORKFLOW_RUN_EVENT } from "../utils/customEvents";
 import { CredentialsModal } from "./CredentialsModal";
 
 type AgentTab = "tools" | "skills" | "agents" | "mcp" | "rag" | "workflows";
@@ -14,7 +16,7 @@ export function AgentInfoTab() {
   const [refreshing, setRefreshing] = useState(false);
   const [credentialsOpen, setCredentialsOpen] = useState(false);
   // Versiones para forzar remontaje de cada panel cuando llega
-  // CustomEvent('agent-items-changed') con otro tab activo.
+  // AGENT_ITEMS_CHANGED_EVENT con otro tab activo.
   const [toolsVersion, setToolsVersion] = useState<number>(0);
   const [skillsVersion, setSkillsVersion] = useState<number>(0);
   const [agentsVersion, setAgentsVersion] = useState<number>(0);
@@ -37,79 +39,23 @@ export function AgentInfoTab() {
 
   useEffect(() => { loadMcp(); }, [loadMcp]);
 
-  useEffect(() => {
-    const onMcpChanged = (event: Event): void => {
-      try {
-        const kind = (event as CustomEvent).detail?.kind as string | null;
-        if (kind !== "mcp") return;
-        loadMcp().catch(() => {});
-      } catch {
-        return;
-      }
-    };
-    window.addEventListener("agent-items-changed", onMcpChanged);
-    return () => window.removeEventListener("agent-items-changed", onMcpChanged);
-  }, [loadMcp]);
+  // Shared listeners (always mounted): each filters by its kind and forces
+  // the remount of the matching panel (its existing `load` runs on mount).
+  // The `mcp` kind reloads here next to `loadMcp`; the tools one only
+  // reloads tools with kind=`tool`.
+  useAgentItemsChanged("mcp", loadMcp);
 
   // Listeners a nivel AgentInfoTab (siempre montado): cada uno filtra por su
   // kind y fuerza el remontaje del panel correspondiente (su `load` existente
   // corre al montar). El kind `mcp` lo maneja el listener de arriba junto a
   // `loadMcp`; el de tools solo recarga tools con kind=`tool`.
-  useEffect(() => {
-    const onToolsChanged = (event: Event): void => {
-      try {
-        const kind = (event as CustomEvent).detail?.kind as string | null;
-        if (kind !== "tool") return;
-        setToolsVersion((v: number): number => v + 1);
-      } catch {
-        return;
-      }
-    };
-    window.addEventListener("agent-items-changed", onToolsChanged);
-    return () => window.removeEventListener("agent-items-changed", onToolsChanged);
-  }, []);
+  useAgentItemsChanged("tool", () => setToolsVersion((v: number): number => v + 1));
 
-  useEffect(() => {
-    const onSkillsChanged = (event: Event): void => {
-      try {
-        const kind = (event as CustomEvent).detail?.kind as string | null;
-        if (kind !== "skill") return;
-        setSkillsVersion((v: number): number => v + 1);
-      } catch {
-        return;
-      }
-    };
-    window.addEventListener("agent-items-changed", onSkillsChanged);
-    return () => window.removeEventListener("agent-items-changed", onSkillsChanged);
-  }, []);
+  useAgentItemsChanged("skill", () => setSkillsVersion((v: number): number => v + 1));
 
-  useEffect(() => {
-    const onAgentsChanged = (event: Event): void => {
-      try {
-        const kind = (event as CustomEvent).detail?.kind as string | null;
-        if (kind !== "agent") return;
-        setAgentsVersion((v: number): number => v + 1);
-      } catch {
-        return;
-      }
-    };
-    window.addEventListener("agent-items-changed", onAgentsChanged);
-    return () => window.removeEventListener("agent-items-changed", onAgentsChanged);
-  }, []);
+  useAgentItemsChanged("agent", () => setAgentsVersion((v: number): number => v + 1));
 
-  useEffect(() => {
-    const onRagChanged = (event: Event): void => {
-      try {
-        const kind = (event as CustomEvent).detail?.kind as string | null;
-        if (kind !== "rag") return;
-        setRagVersion((v: number): number => v + 1);
-      } catch {
-        return;
-      }
-    };
-    window.addEventListener("agent-items-changed", onRagChanged);
-    return () => window.removeEventListener("agent-items-changed", onRagChanged);
-  }, []);
+  useAgentItemsChanged("rag", () => setRagVersion((v: number): number => v + 1));
 
   const refreshAll = async () => {
     setRefreshing(true);
@@ -629,10 +575,10 @@ function WorkflowsPanel() {
     // The app forwards the backend "workflow_run" events (a run started,
     // retried or finished) as a window event; focus covers new/edited files.
     window.addEventListener("focus", load);
-    window.addEventListener("workflow-run", load);
+    window.addEventListener(WORKFLOW_RUN_EVENT, load);
     return () => {
       window.removeEventListener("focus", load);
-      window.removeEventListener("workflow-run", load);
+      window.removeEventListener(WORKFLOW_RUN_EVENT, load);
     };
   }, [load]);
 

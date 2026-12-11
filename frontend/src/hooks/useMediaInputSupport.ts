@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { configService } from "../services/configService";
+import { MODEL_CHANGED_EVENT } from "../utils/customEvents";
 
 export type TextOutputStatus = "checking" | "supported" | "unsupported" | "unknown";
 
@@ -64,8 +65,8 @@ export function useMediaInputSupport(
       }));
       setModelChangeRevision((revision) => revision + 1);
     };
-    window.addEventListener("model-changed", handleModelChange);
-    return () => window.removeEventListener("model-changed", handleModelChange);
+    window.addEventListener(MODEL_CHANGED_EVENT, handleModelChange);
+    return () => window.removeEventListener(MODEL_CHANGED_EVENT, handleModelChange);
   }, [model, provider, useCurrentModelFallback]);
 
   useEffect(() => {

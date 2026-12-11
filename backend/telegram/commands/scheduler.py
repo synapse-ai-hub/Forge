@@ -21,7 +21,8 @@ def _route_payload(resp: object) -> dict:
         body = resp.body.decode("utf-8") if hasattr(resp, "body") else ""  # type: ignore[attr-defined]
         data = json.loads(body) if body else {}
         return data if isinstance(data, dict) else {}
-    except Exception:
+    except Exception as exc:
+        logger.warning("Error decoding scheduler route payload: %s", exc)
         return {}
 
 
