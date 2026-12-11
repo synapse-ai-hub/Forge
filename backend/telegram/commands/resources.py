@@ -185,23 +185,32 @@ class ResourceCommandsMixin:
         lines.append(numbered("¿Qué campo cambiás?", [*_RESOURCE_FIELDS, "limpiar"]))
         return "\n".join(lines)
 
-    def _recursos_valor_question(self, field: str, available: list[str]) -> str:
+    def _recursos_valor_question(
+        self, field: str, available: list[str], current: list[str] | None = None
+    ) -> str:
         """Build the value question with the removal hint.
 
-        Removing one resource mirrors the UI chip ``X``: the named item
-        leaves the field list and the rest stays untouched.
+        Mirrors the UI ``ResourceCards`` picker: the dropdown adds and the
+        chip ``X`` removes. In Telegram the same item toggles: choosing one
+        that is already selected removes it.
 
         Args:
             field: Resource field being edited.
             available: Selectable names of the field.
+            current: Current selection of the field (shown as chips).
 
         Returns:
             The question message with numbered options.
         """
-        lines = [numbered(f"¿Qué {field} usás? (separados por coma)", available[:60])]
+        picked = list(current or [])
+        lines = [f"Actual en {field}: {', '.join(picked) if picked else '—'}"]
+        marked = [f"{name} (actual)" if name in picked else name for name in available[:60]]
+        lines.append(numbered("¿Qué usás? (separados por coma)", marked))
         if len(available) > 60:
             lines.append(f"... y {len(available) - 60} más")
-        lines.append(f"Para sacar uno puntual respondé -<nombre> (ej: {field}=-nombre).")
+        lines.append("Si elegís uno que ya está, se saca (como la X de la UI).")
+        lines.append("Para sacar uno puntual respondé -<nombre o número> (ej: -1).")
+        lines.append("Respondé 0 o 'vaciar' para dejar el campo vacío.")
         return "\n".join(lines)
 
     async def _process_recursos_campo(self, chat_id: int, text: str) -> None:
@@ -228,15 +237,19 @@ class ResourceCommandsMixin:
             await self._apply_recursos(chat_id, "limpiar")
             return
         available = self._available_resources().get(field, [])
+        pair = self._effective_resources(chat_id)
+        current_vals = (pair[1].get(field) or []) if pair is not None else []
         self._mode_data[chat_id] = {"recursos_field": field}
         self._awaiting[chat_id] = "recursos_valor"
-        await self.send_message(chat_id, self._recursos_valor_question(field, available))
+        await self.send_message(chat_id, self._recursos_valor_question(field, available, current_vals))
 
     async def _process_recursos_valor(self, chat_id: int, text: str) -> None:
         """Process the value answer of the ``/recursos`` question flow.
 
-        A token starting with ``-`` removes that resource from the field
-        (same as the UI chip ``X``); plain tokens replace the field list.
+        Mirrors the UI ``ResourceCards`` picker: plain tokens toggle (a name
+        that is already selected is removed, like the chip ``X``; a new one
+        is added keeping the rest), and a token starting with ``-`` always
+        removes.
 
         Args:
             chat_id: Telegram chat id.
@@ -247,26 +260,56 @@ class ResourceCommandsMixin:
         if field not in _RESOURCE_FIELDS:
             await self.send_message(chat_id, "Flujo inválido, empezá de nuevo con /recursos.")
             return
+        stripped = text.strip()
+        if stripped.lower() in ("limpiar", "limpiar todo", "todo"):
+            await self._apply_recursos(chat_id, "limpiar")
+            return
+        if stripped in ("0",) or stripped.lower() in ("vaciar", "vacio", "vacío", "ninguno", "nada", "-"):
+            await self._apply_recursos(chat_id, f"{field}=")
+            return
         available = self._available_resources().get(field, [])
-        wanted: list[str] = []
+        pair = self._effective_resources(chat_id)
+        current_vals = list((pair[1].get(field) or []) if pair is not None else [])
+        wanted_toggle: list[str] = []
+        wanted_remove: list[str] = []
         unknown: list[str] = []
-        for token in (t.strip() for t in text.split(",") if t.strip()):
+        for raw_token in (t.strip() for t in text.split(",") if t.strip()):
+            token = raw_token
+            if "=" in token:
+                _, _, after = token.partition("=")
+                token = after.strip() or token.strip()
+            if not token:
+                continue
+            if token in ("0",) or token.lower() in ("vaciar", "vacio", "vacío", "ninguno", "nada", "-"):
+                await self._apply_recursos(chat_id, f"{field}=")
+                return
             removing = token.startswith("-") and len(token) > 1
             match = self._resolve_resource_name(token[1:] if removing else token, available)
             if match is None:
-                unknown.append(token)
-            elif (f"-{match}" if removing else match) not in wanted:
-                wanted.append(f"-{match}" if removing else match)
+                unknown.append(raw_token)
+            elif removing:
+                if match not in wanted_remove:
+                    wanted_remove.append(match)
+            elif match not in wanted_toggle:
+                wanted_toggle.append(match)
         if unknown:
             self._mode_data[chat_id] = {"recursos_field": field}
             self._awaiting[chat_id] = "recursos_valor"
             await self.send_message(
                 chat_id,
                 f"No existen en {field}: {', '.join(unknown)}.\n"
-                + self._recursos_valor_question(field, available),
+                + self._recursos_valor_question(field, available, current_vals),
             )
             return
-        await self._apply_recursos(chat_id, f"{field}={','.join(wanted)}")
+        final = [x for x in current_vals if x not in wanted_remove]
+        for name in wanted_toggle:
+            if name in final:
+                final = [x for x in final if x != name]
+            else:
+                final.append(name)
+        for name in wanted_remove:
+            final = [x for x in final if x != name]
+        await self._apply_recursos(chat_id, f"{field}={','.join(final)}")
 
     def _resolve_resource_name(self, name: str, available: list[str]) -> str | None:
         """Resolve one resource name with the shared validation.
@@ -294,7 +337,8 @@ class ResourceCommandsMixin:
 
         ``<campo>=<n1,n2>`` replaces the field list (same as setting the
         full selection in the UI), ``<campo>=-<n>`` removes those names
-        from the field keeping the rest (same as the UI chip ``X``), and
+        from the field keeping the rest (same as the UI chip ``X``),
+        ``<campo>=0`` or ``<campo>=vaciar`` empties the field, and
         ``limpiar`` empties every field.
 
         Args:
@@ -304,11 +348,12 @@ class ResourceCommandsMixin:
         Returns:
             The fields to set and an error message (one of them is None).
         """
-        if raw.strip().lower() == "limpiar":
+        if raw.strip().lower() in ("limpiar", "limpiar todo", "todo"):
             return {f: [] for f in _RESOURCE_FIELDS}, None
         if "=" not in raw:
             return None, (
-                "Formato: <campo>=<n1,n2>, <campo>=-<n> para sacar uno puntual "
+                "Formato: <campo>=<n1,n2>, <campo>=-<n> para sacar uno puntual, "
+                "<campo>=0 o <campo>=vaciar para vaciar el campo "
                 "o 'limpiar' (vacía todo: el agente usa su YAML, el Router su base)."
             )
         field, _, names = raw.partition("=")
@@ -318,6 +363,8 @@ class ResourceCommandsMixin:
         tokens = [n.strip() for n in names.split(",") if n.strip()]
         available = self._available_resources().get(field, [])
         if not tokens:
+            return {field: []}, None
+        if len(tokens) == 1 and tokens[0].lower() in ("0", "vaciar", "vacio", "vacío", "ninguno", "nada", "-"):
             return {field: []}, None
         raw_removals = [t[1:].strip() for t in tokens if t.startswith("-") and len(t) > 1]
         raw_additions = [t for t in tokens if not (t.startswith("-") and len(t) > 1)]
@@ -487,16 +534,18 @@ class ResourceCommandsMixin:
             fields: Parsed fields of the failed change.
             error: What went wrong.
         """
-        if raw.strip().lower() != "limpiar" and len(fields) == 1:
+        if raw.strip().lower() not in ("limpiar", "limpiar todo", "todo") and len(fields) == 1:
             field = next(iter(fields))
             try:
                 available = self._available_resources().get(field, [])
             except Exception as exc:
                 logger.warning("No se pudieron listar recursos: %s", exc)
                 available = []
+            pair = self._effective_resources(chat_id)
+            current_vals = (pair[1].get(field) or []) if pair is not None else []
             self._mode_data[chat_id] = {"recursos_field": field}
             self._awaiting[chat_id] = "recursos_valor"
-            lines = [f"{error} Probá de nuevo.", self._recursos_valor_question(field, available)]
+            lines = [f"{error} Probá de nuevo.", self._recursos_valor_question(field, available, current_vals)]
             await self.send_message(chat_id, "\n".join(lines))
             return
         pair = self._effective_resources(chat_id)
