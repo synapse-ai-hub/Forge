@@ -1,4 +1,4 @@
-"""Telegram Bot API transport: send messages and documents, download files, transcribe audio."""
+"""Telegram Bot API transport: send messages and documents, download files."""
 
 from __future__ import annotations
 
@@ -187,27 +187,3 @@ class TransportMixin:
         file_url = f"https://api.telegram.org/file/bot{self.token}/{file_path}"
         resp = await self._client.get(file_url)
         return resp.content
-
-    async def _transcribe(self, content: bytes) -> str:
-        """Transcribe Telegram voice bytes with the shared Groq Whisper service.
-
-        Args:
-            content: Audio bytes downloaded from the Telegram voice message.
-
-        Returns:
-            The trimmed Spanish transcript.
-
-        Raises:
-            TranscriptionConfigurationError: If no Groq API key is configured.
-            UnsupportedAudioFormatError: If the audio format is unsupported.
-            TranscriptionProviderError: If Groq rejects the request or returns
-                an invalid transcription response.
-            httpx.HTTPError: If the provider request fails.
-        """
-        from backend.agent.utils.audio_transcription import transcribe_audio_with_groq
-
-        return await transcribe_audio_with_groq(
-            content,
-            filename="telegram-voice.ogg",
-            client=self._client,
-        )

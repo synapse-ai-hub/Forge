@@ -126,10 +126,10 @@ class DispatchMixin:
 
         Downloads document/photo/video/video_note/audio/voice bytes and emits
         a ``telegram_message`` with ``files`` (base64) so the frontend calls
-        the real ``POST /api/chat`` with multipart, same as the UI. Voice and
-        audio use the model audio gate: when the active model supports the
-        format they go native; otherwise they are transcribed with Groq
-        Whisper like the UI without native audio support.
+        the real ``POST /api/chat`` with multipart, same as the UI. Audio
+        always travels as an attachment: ``POST /api/chat`` transcribes it,
+        stores bytes plus transcript metadata, and decides native versus
+        transcript for the model, exactly like a UI upload.
 
         Before emitting, the attachments are pre-validated with the same
         limits and model capabilities as ``POST /api/chat`` (single source
@@ -171,7 +171,6 @@ class DispatchMixin:
         session_id = self._active_session(chat_id)
         runtime_provider, runtime_model = self._resolve_runtime_model(session_id, chat_id)
         raw_items: list[tuple[str, str, bytes]] = []
-        fallback_texts: list[str] = []
         downloaded_any = False
         document = message.get("document")
         photo = message.get("photo")
@@ -254,22 +253,10 @@ class DispatchMixin:
                             f"El audio {filename} supera el límite de 25 MB.",
                         )
                         return
-                    if not await asyncio.to_thread(
-                        self._model_supports_audio,
-                        runtime_provider,
-                        runtime_model,
-                        audio_mime,
-                        len(content),
-                    ):
-                        try:
-                            transcript = await self._transcribe(content)
-                        except Exception as exc:
-                            logger.warning("Failed to transcribe voice: %s", exc)
-                            await self.send_message(chat_id, "No pude transcribir la nota de voz.")
-                            return
-                        if transcript.strip():
-                            fallback_texts.append(transcript.strip())
-                        continue
+                    # Audio always travels as an attachment: POST /api/chat
+                    # transcribes it, stores bytes plus transcript metadata,
+                    # and decides native versus transcript for the model,
+                    # exactly like a UI upload.
                     raw_items.append((filename, audio_mime, content))
                 elif is_image_upload(filename, declared):
                     image_mime = get_image_mime_type(filename, declared)
@@ -358,7 +345,7 @@ class DispatchMixin:
             }
             for filename, mime, content in raw_items
         ]
-        text = "\n".join([caption.strip(), *fallback_texts]).strip() if (caption or fallback_texts) else ""
+        text = caption.strip() if caption else ""
         if not items and not text:
             if downloaded_any:
                 await self.send_message(
@@ -433,26 +420,6 @@ class DispatchMixin:
         except Exception as exc:
             logger.warning("No se pudo leer defaults de chat_config: %s", exc)
         return "google", "gemini-3.5-flash-lite"
-
-    @staticmethod
-    def _model_supports_audio(provider: str, model: str, mime: str, size: int) -> bool:
-        """Check native audio support for a Telegram voice/audio upload.
-
-        Args:
-            provider: The runtime provider.
-            model: The runtime model.
-            mime: The audio MIME type.
-            size: The audio size in bytes.
-
-        Returns:
-            True when the model accepts the audio natively.
-        """
-        try:
-            from backend.agent.utils.media_inputs import model_supports_audio_input
-
-            return bool(model_supports_audio_input(provider, model, mime, size))
-        except Exception:
-            return False
 
     async def _handle_command(self, chat_id: int, text: str) -> None:
         """Run a ``/command`` sent by the user.
