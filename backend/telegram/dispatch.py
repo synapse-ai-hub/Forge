@@ -169,7 +169,7 @@ class DispatchMixin:
             await self._handle_attachment(chat_id, message)
             return
         session_id = self._active_session(chat_id)
-        runtime_provider, runtime_model = self._resolve_runtime_model(session_id)
+        runtime_provider, runtime_model = self._resolve_runtime_model(session_id, chat_id)
         raw_items: list[tuple[str, str, bytes]] = []
         fallback_texts: list[str] = []
         downloaded_any = False
@@ -378,32 +378,61 @@ class DispatchMixin:
             media_event["chat_config"] = pending
         await event_bus.emit(media_event)
 
-    def _resolve_runtime_model(self, session_id: str | None) -> tuple[str, str]:
+    def _resolve_runtime_model(
+        self, session_id: str | None, chat_id: int | None = None
+    ) -> tuple[str, str]:
         """Resolve the provider and model for the Telegram session.
+
+        With a session it reads the persisted chat config. Without a
+        session (first message) it mirrors the UI pre-first-message panel:
+        the pending config set via Telegram commands, else the UI defaults
+        for a new chat, never the global agent.
 
         Args:
             session_id: The active session id, or None.
+            chat_id: Telegram chat id used to read the pending config.
 
         Returns:
-            The provider and model pair, falling back to the global agent.
+            The provider and model pair.
         """
-        try:
-            from backend.instances import agent as _agent
-
-            provider = (_agent.provider or "LOCAL").strip()
-            model = (_agent._resolved_model or "").strip()
-        except Exception:
-            provider, model = "LOCAL", ""
         if session_id:
             try:
                 from backend.agent.utils.chat_helpers import read_chat_config
 
                 cfg = read_chat_config(session_id, None)
-                provider = (cfg.model.provider or provider).strip()
-                model = (cfg.model.model or model).strip()
+                provider = (cfg.model.provider or "").strip()
+                model = (cfg.model.model or "").strip()
+                if provider and model:
+                    return provider, model
             except Exception as exc:
                 logger.warning("No se pudo leer chat_config de Telegram: %s", exc)
-        return provider, model
+        if chat_id is not None:
+            try:
+                pending = self._pending.get(chat_id)
+                if pending is not None:
+                    from backend.agent.session_config import SessionChatConfig
+
+                    cfg = SessionChatConfig.model_validate(pending)
+                    provider = (cfg.model.provider or "").strip()
+                    model = (cfg.model.model or "").strip()
+                    if provider and model:
+                        return provider, model
+            except Exception as exc:
+                logger.warning("No se pudo leer pending de Telegram: %s", exc)
+        try:
+            from backend.agent.session_config import (
+                SessionChatConfig,
+                default_chat_config,
+            )
+
+            cfg = SessionChatConfig.model_validate(default_chat_config())
+            provider = (cfg.model.provider or "").strip()
+            model = (cfg.model.model or "").strip()
+            if provider and model:
+                return provider, model
+        except Exception as exc:
+            logger.warning("No se pudo leer defaults de chat_config: %s", exc)
+        return "google", "gemini-3.5-flash-lite"
 
     @staticmethod
     def _model_supports_audio(provider: str, model: str, mime: str, size: int) -> bool:
