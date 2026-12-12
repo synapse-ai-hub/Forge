@@ -827,9 +827,12 @@ async def upload_files(
     try:
         db = get_vector_db()
         db.get_collection(name)
-    except ValueError as e:
+    except ValueError:
+        logger.warning(
+            "Validación fallida al acceder a la colección '%s'", name, exc_info=True
+        )
         return make_error_response(
-            message=str(e) or f"La colección '{name}' no existe."
+            message=f"La colección '{name}' no existe."
         )
     except Exception:
         logger.exception("Error accediendo a la colección '%s'", name)
