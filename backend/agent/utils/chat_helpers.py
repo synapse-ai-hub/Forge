@@ -19,7 +19,11 @@ from backend.agent.permissions import (
     get_skill_permissions,
     get_tool_permissions,
 )
-from backend.agent.session_config import SessionChatConfig, default_chat_config
+from backend.agent.session_config import (
+    SessionChatConfig,
+    SessionResources,
+    default_chat_config,
+)
 from backend.agent.utils.db import db_transaction
 from backend.agent.utils.error_logger import log_error
 from backend.agent.utils.queries import load_query
@@ -206,3 +210,54 @@ def get_last_assistant_text(session_id: str, turn_number: int) -> str:
         logger.warning("Failed to load last assistant message: %s", exc)
 
     return ""
+
+
+def seed_agent_resources(cfg: SessionChatConfig, agent_name: str | None) -> bool:
+    """Seed per-agent session resources from the agent YAML when missing.
+
+    Fills ``cfg.agent_resources[agent_name]`` in place, but only when the
+    session has no entry for that agent yet. Existing entries (including
+    user edits from the UI or Telegram) are never touched, so a seeded
+    session keeps exactly what was modified afterwards. Values come from
+    the same YAML-derived ``resources`` payload the agents endpoint
+    serves, so panel, runtime and Telegram agree.
+
+    Args:
+        cfg: Session chat configuration to seed in place.
+        agent_name: Agent name to seed resources for (``None`` = router).
+
+    Returns:
+        True when an entry was seeded, False otherwise.
+    """
+    try:
+        if not agent_name or not isinstance(agent_name, str):
+            return False
+        if cfg.agent_resources is None:
+            cfg.agent_resources = {}
+        if agent_name in cfg.agent_resources:
+            return False
+        from backend.agent.utils.agent_helpers import get_agents_list
+
+        for item in get_agents_list() or []:
+            if not isinstance(item, dict) or item.get("name") != agent_name:
+                continue
+            raw = item.get("resources") or {}
+
+            def _names(value: Any) -> list[str]:
+                if not isinstance(value, list):
+                    return []
+                return [n for n in value if isinstance(n, str) and n]
+
+            cfg.agent_resources[agent_name] = SessionResources.model_validate(
+                {
+                    "agentes": _names(raw.get("agentes")),
+                    "tools": _names(raw.get("tools")),
+                    "skills": _names(raw.get("skills")),
+                    "rag": _names(raw.get("rag")),
+                }
+            )
+            return True
+        return False
+    except Exception as exc:
+        log_error(str(exc), source="backend/agent/utils/chat_helpers.py:seed_agent_resources")
+        return False
