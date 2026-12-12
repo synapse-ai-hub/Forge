@@ -45,6 +45,33 @@ _EMBED_BATCH_CHAR_BUDGET = 100000
 _EMBED_BATCH_MAX_TEXTS = 100
 
 
+def _valid_source_number(value: Any) -> int | None:
+    """Validate a stored source_number.
+
+    Args:
+        value: Raw metadata value.
+
+    Returns:
+        The number when it is an int >= 1 (numeric strings and
+        integral floats accepted), else None.
+    """
+    try:
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, float):
+            if not value.is_integer():
+                return None
+            value = int(value)
+        if isinstance(value, int):
+            return value if value >= 1 else None
+        if isinstance(value, str):
+            parsed = int(value.strip())
+            return parsed if parsed >= 1 else None
+        return None
+    except (TypeError, ValueError):
+        return None
+
+
 def split_char_batches(
     texts: list[str],
     budget: int = _EMBED_BATCH_CHAR_BUDGET,
@@ -537,6 +564,8 @@ class VectorDB:
                 embeds everything up front before touching the collection).
         """
         col = self.get_collection(collection_name)
+        if metadatas is not None:
+            metadatas = self.prepare_source_numbers(collection_name, ids, metadatas)
         col.add(
             ids=ids,
             documents=documents,
@@ -572,6 +601,87 @@ class VectorDB:
         except Exception as e:
             logger.warning("No se pudo verificar IDs existentes: %s", e)
             return set()
+
+    def max_source_number(self, collection_name: str) -> int:
+        """Return the highest stored source_number in a collection.
+
+        Args:
+            collection_name: Collection to scan.
+
+        Returns:
+            Highest valid ``source_number`` found, or 0 when the
+            collection holds none (empty or pre-numbering chunks).
+        """
+        highest = 0
+        try:
+            col = self.get_collection(collection_name)
+            data = col.get(include=["metadatas"])
+            for meta in (data.get("metadatas") or []):
+                number = _valid_source_number((meta or {}).get("source_number"))
+                if number is not None and number > highest:
+                    highest = number
+        except Exception as e:
+            logger.warning(
+                "No se pudo leer source_number de '%s': %s", collection_name, e
+            )
+        return highest
+
+    def prepare_source_numbers(
+        self,
+        collection_name: str,
+        ids: list[str],
+        metadatas: list[dict[str, Any]] | None,
+    ) -> list[dict[str, Any]] | None:
+        """Fill missing source_number values, continuing the collection counter.
+
+        Numbers are per collection, incremental from 1: new chunks take
+        ``max + 1`` in input order. Ids already stored keep their metadata
+        untouched (resume-safe); explicit valid numbers are kept and the
+        counter moves past them so later chunks never collide.
+
+        Args:
+            collection_name: Target collection.
+            ids: Chunk ids in ingestion order.
+            metadatas: Metadata per chunk (None = nothing to number).
+
+        Returns:
+            New metadata list with numbers filled, or None when the
+            input was None. Never raises: on any failure the input is
+            returned unchanged.
+        """
+        if metadatas is None:
+            return None
+        try:
+            col = self.get_collection(collection_name)
+            try:
+                stored = set(
+                    (col.get(ids=list(ids), include=[]) or {}).get("ids") or []
+                )
+            except Exception:
+                stored = set()
+            next_number = self.max_source_number(collection_name) + 1
+            prepared: list[dict[str, Any]] = []
+            for doc_id, meta in zip(ids, metadatas):
+                current = dict(meta) if isinstance(meta, dict) else {}
+                if doc_id in stored:
+                    prepared.append(current)
+                    continue
+                explicit = _valid_source_number(current.get("source_number"))
+                if explicit is not None and explicit >= next_number:
+                    next_number = explicit + 1
+                    prepared.append(current)
+                    continue
+                # Missing, stale or colliding numbers take a fresh one:
+                # uniqueness within the collection always wins.
+                current["source_number"] = next_number
+                next_number += 1
+                prepared.append(current)
+            return prepared
+        except Exception as e:
+            logger.warning(
+                "No se pudo numerar chunks de '%s': %s", collection_name, e
+            )
+            return list(metadatas)
 
     async def add_documents_batched(
         self,
@@ -624,6 +734,10 @@ class VectorDB:
             metadatas is not None and len(metadatas) != len(documents)
         ):
             raise ValueError("ids, documents y metadatas deben tener el mismo largo.")
+        if metadatas is not None:
+            metadatas = self.prepare_source_numbers(
+                collection_name, list(ids), list(metadatas)
+            )
         col = self.get_collection(collection_name)
         batches = split_char_batches(list(documents), budget=batch_char_budget)
         total = len(batches)
@@ -885,3 +999,16 @@ def get_vector_db() -> VectorDB:
     if _db_singleton is None:
         _db_singleton = VectorDB()
     return _db_singleton
+
+
+def reset_vector_db() -> None:
+    """Drop the shared VectorDB instance so it rebuilds on next use.
+
+    Called when the Google API key changes: the embedding function holds
+    a ``genai.Client`` bound to the key active at creation time, so the
+    cached instance must be discarded for the new key to take effect.
+    The next :func:`get_vector_db` call recreates it (raising
+    ``ValueError`` if no key is configured).
+    """
+    global _db_singleton
+    _db_singleton = None

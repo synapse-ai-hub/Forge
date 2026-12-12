@@ -105,13 +105,18 @@ export interface VideoBlock {
 
 export type ContentBlock = TextBlock | ReasoningBlock | ToolBlock | ImageBlock | AudioBlock | VideoBlock;
 
-/** Single RAG source backing a superscript citation (1:1 with its number). */
+/** Single RAG source backing an ASCII citation (matched by source_number). */
 export interface RagSource {
   id: string;
+  /** Collection the chunk belongs to (used to fetch its text on demand). */
+  collection: string | null;
   url: string | null;
   filename: string;
   chunk_number: number;
-  excerpt: string;
+  /** Per-collection citable number ([N]); null when the chunk predates numbering. */
+  source_number?: number | null;
+  /** Legacy inline text (old turns); new turns fetch the text from the backend. */
+  excerpt?: string;
 }
 
 export interface SessionMessage {

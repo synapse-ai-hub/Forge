@@ -8,11 +8,11 @@ from backend.agent.utils.rag_rerank import (
     _PLAIN_N_RESULTS,
     _RERANK_N_RESULTS,
     _build_sources,
-    _filter_results,
-    _llm_rerank_order,
+    _llm_answer,
     _numbered_chunks,
     _safe_float,
     _safe_int,
+    _select_cited_sources,
     _strip_html_metadata,
 )
 
@@ -25,28 +25,37 @@ class RagMixin:
     async def rag(self, collection: str, query: str, rerank: bool = False, prompt: str | None = None) -> dict:
         """Query a knowledge base (RAG) collection. Use rerank=true ONLY for complex queries needing precise ranking.
 
-        Finds the chunks most similar to the query inside the given
-        collection and returns the results with their metadata. The agent can
-        only query the collections allowed in its frontmatter
-        (``permission.rag``), just like ``task`` restricts sub-agents.
+    Finds the chunks most similar to the query inside the given
+    collection and answers with an isolated LLM call (never the chat
+    LLM), so the retrieved chunks stay out of the main context. The
+    isolated call receives chunks + metadata, picks the useful ones
+    and answers plain text citing with ``<reference>[N]</reference>``
+    tags, which this tool converts to ``[N]`` backed by ``sources``.
+    The agent can only query the collections allowed in its
+    frontmatter (``permission.rag``), just like ``task`` restricts
+    sub-agents.
 
-        Args:
-            collection: Name of the collection to query.
-            query: Natural language query.
-            rerank: When True, fetch 20 candidates and rerank them with
-                the chat LLM, returning only the relevant ones ordered
-                by relevance. Use only for complex queries; when False
-                (default) the top 5 by similarity are returned.
-            prompt: Optional extra context from the calling agent,
-                injected into the rerank prompt so the ranker knows what
-                to prioritize. Ignored when ``rerank`` is False.
+    Args:
+        collection: Name of the collection to query.
+        query: Natural language query.
+        rerank: When True, fetch 20 candidates for the isolated call
+            to choose from; when False (default) the top 5 by
+            similarity are sent. The agent retries with rerank when
+            the first answer is missing or the query is complex.
+        prompt: Optional user message or extra context from the
+            calling agent, always relative to the search; it helps
+            the isolated call prioritize.
 
-        Returns:
-            dict with ``{status, message, data, usage}``. ``data`` holds
-            ``results`` (Chroma result dict, ``html`` stripped from
-            metadatas) and ``sources`` (``{id, url, filename,
-            chunk_number, excerpt}`` per returned chunk).
-        """
+    Returns:
+        dict with ``{status, message, data, usage}``. ``data`` holds
+        ``answer`` (isolated text with final ``[N]`` citations, empty
+        on sources-only fallback) and ``sources``
+        (``{id, collection, url, filename, chunk_number,
+        source_number}`` per cited chunk, references only). The raw
+        chunk texts never go back to the agent context: only the
+        isolated answer and its cited references are returned; the
+        frontend fetches the full text from Chroma for the modal.
+    """
         try:
             from backend.agent.utils.vector_db import get_vector_db
 
@@ -88,24 +97,6 @@ class RagMixin:
                 )
             except Exception:
                 pass
-            if not rerank:
-                try:
-                    plain_docs = (results.get("documents") or [[]])[0] or []
-                    plain_docs = list(plain_docs) if isinstance(plain_docs, list) else []
-                except Exception:
-                    plain_docs = []
-                sources = _build_sources(results, plain_docs)
-                usage = {
-                    "prompt_tokens": prompt_tokens,
-                    "completion_tokens": 0,
-                    "total_tokens": prompt_tokens,
-                    "total_time": _rag_duration,
-                }
-                return make_success_response(
-                    message=f"Resultados de '{collection}'.",
-                    data={"results": results, "sources": sources},
-                    usage=usage,
-                )
             ids = (results.get("ids") or [[]])[0] or []
             documents = (results.get("documents") or [[]])[0] or []
             metas = (results.get("metadatas") or [[]])[0] or []
@@ -113,7 +104,7 @@ class RagMixin:
             if total == 0:
                 return make_success_response(
                     message=f"Sin resultados en '{collection}'.",
-                    data={"results": results, "sources": []},
+                    data={"answer": "", "sources": []},
                     usage={
                         "prompt_tokens": prompt_tokens,
                         "completion_tokens": 0,
@@ -123,32 +114,23 @@ class RagMixin:
                 )
             chunks_block = _numbered_chunks(documents, metas)
             try:
-                order, llm_usage = await _llm_rerank_order(
-                    query.strip(), extra_context, chunks_block, total
+                # Same model/provider as the calling turn (stashed on the
+                # shared Tools instance by the loop, like _current_session_id).
+                turn_model = getattr(self, "_current_model", None)
+                turn_provider = getattr(self, "_current_provider", None)
+                answer, cited, llm_usage = await _llm_answer(
+                    query.strip(),
+                    extra_context,
+                    chunks_block,
+                    total,
+                    model=turn_model if isinstance(turn_model, str) else None,
+                    provider=turn_provider if isinstance(turn_provider, str) else None,
                 )
             except RuntimeError as e:
                 return make_error_response(
                     message=str(e),
                     usage=zero_usage(),
                 )
-            if order is None:
-                # Any LLM/JSON failure: fallback to top-5 by similarity.
-                order = list(range(min(_PLAIN_N_RESULTS, total)))
-                message = (
-                    f"Resultados de '{collection}' "
-                    "(rerank no disponible, top 5 por similitud)."
-                )
-            elif len(order) == 0:
-                message = f"Sin chunks relevantes en '{collection}'."
-            else:
-                message = f"Resultados de '{collection}' (rerank)."
-            ranked = _filter_results(results, order)
-            try:
-                ranked_docs = (ranked.get("documents") or [[]])[0] or []
-                ranked_docs = list(ranked_docs) if isinstance(ranked_docs, list) else []
-            except Exception:
-                ranked_docs = []
-            sources = _build_sources(ranked, ranked_docs)
             llm_usage = llm_usage if isinstance(llm_usage, dict) else {}
             llm_prompt = _safe_int(llm_usage.get("prompt_tokens"), 0)
             llm_completion = _safe_int(llm_usage.get("completion_tokens"), 0)
@@ -159,9 +141,41 @@ class RagMixin:
                 "total_tokens": prompt_tokens + llm_prompt + llm_completion,
                 "total_time": round(_rag_duration + llm_time, 2),
             }
+            docs = list(documents) if isinstance(documents, list) else []
+            all_sources = _build_sources(results, docs, collection)
+            if answer is None:
+                # Isolated call failed or returned empty text:
+                # cited sources so the main agent still answers.
+                return make_success_response(
+                    message=(
+                        f"Resultados de '{collection}' "
+                        "(sin respuesta aislada, solo fuentes)."
+                    ),
+                    data={"answer": "", "sources": all_sources},
+                    usage=usage,
+                )
+            sources = _select_cited_sources(
+                all_sources, cited if isinstance(cited, list) else []
+            )
+            if cited and not sources:
+                # The isolated answer cites nothing real (every [N]
+                # is outside the sent chunks): cited sources so the
+                # main agent can still answer.
+                return make_success_response(
+                    message=(
+                        f"Resultados de '{collection}' "
+                        "(citas inválidas, solo fuentes)."
+                    ),
+                    data={"answer": "", "sources": all_sources},
+                    usage=usage,
+                )
+            if cited:
+                message = f"Respuesta de '{collection}' (con citas)."
+            else:
+                message = f"Respuesta de '{collection}' (sin citas)."
             return make_success_response(
                 message=message,
-                data={"results": ranked, "sources": sources},
+                data={"answer": answer, "sources": sources},
                 usage=usage,
             )
         except Exception as e:

@@ -441,6 +441,12 @@ class AgentLoop:
             if isinstance(effective_provider, str):
                 effective_provider = effective_provider.strip() or None
 
+            # Track the turn's effective model/provider on the shared Tools
+            # instance (same pattern as _current_session_id above) so tools
+            # running isolated LLM calls (rag) use the session's model.
+            agent.tools._current_model = model
+            agent.tools._current_provider = effective_provider
+
             # Validate structured output against the effective model. If the
             # model declaratively does not support it, fall back to text
             # (warning only — never blocks the loop). Unknown passes.
@@ -1918,6 +1924,8 @@ class AgentLoop:
                     agent.tools._stream_cancel_event = stream_cancel_event
                     agent.tools._current_tool_permissions = tool_permissions or {}
                     agent.tools._current_skill_permissions = caller_skill_permissions
+                    agent.tools._current_model = model
+                    agent.tools._current_provider = effective_provider
 
                     # --- Re-resolve model after subagents (task tool) ---
                     # A subagent may have used a different model and liberated it.
@@ -2314,7 +2322,8 @@ class AgentLoop:
 
                 # SPEC-3: emit turn-level RAG sources next to the final
                 # message (same pattern as generated-media events). The
-                # frontend (SPEC-4) maps superscripts ¹ ² ³ to this list.
+                # frontend (SPEC-4) maps ASCII [N] citations to this list
+                # by source_number.
                 if rag_sources_for_turn:
                     try:
                         yield (

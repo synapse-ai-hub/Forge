@@ -8,6 +8,7 @@ Endpoints:
 - ``DELETE /api/rag/collections/{name}`` — Delete a collection.
 - ``POST /api/rag/collections/{name}/files`` — Upload files (extract text, chunk and store).
 - ``POST /api/rag/collections/{name}/urls`` — Add a web page (fetch, chunk, store and keep URL+HTML in metadata).
+- ``GET /api/rag/collections/{name}/chunks/{chunk_id}`` — Get one chunk text (citation modal).
 
 All responses follow the unified contract (``contract.py``).
 """
@@ -500,6 +501,82 @@ async def list_sources(name: str) -> dict:
     except Exception:
         logger.exception("Error listando fuentes de la colección")
         return make_error_response(message="No se pudieron listar las fuentes.")
+
+
+def _get_chunk_sync(db: VectorDB, name: str, chunk_id: str) -> dict[str, Any] | None:
+    """Fetch one chunk document with its metadata (blocking).
+
+    Args:
+        db: The vector database.
+        name: Collection name.
+        chunk_id: Chroma id of the chunk.
+
+    Returns:
+        Dict with ``{id, document, filename, chunk_number,
+        source_number, url}``, or ``None`` when the id is missing.
+    """
+    data = db.get_collection(name).get(
+        ids=[chunk_id], include=["documents", "metadatas"]
+    )
+    ids = data.get("ids") or []
+    if not ids:
+        return None
+    docs = data.get("documents") or []
+    metas = data.get("metadatas") or []
+    meta = metas[0] if metas and isinstance(metas[0], dict) else {}
+    return {
+        "id": ids[0],
+        "document": docs[0] if docs and isinstance(docs[0], str) else "",
+        "filename": meta.get("filename"),
+        "chunk_number": meta.get("chunk_number"),
+        "source_number": meta.get("source_number"),
+        "url": meta.get("url"),
+    }
+
+
+@router.get("/collections/{name}/chunks/{chunk_id}")
+async def get_chunk(name: str, chunk_id: str) -> dict:
+    """Get the full text of one chunk (citation modal).
+
+    The rag tool returns reference-only sources so the raw texts never
+    reach the agent context; the frontend fetches the text here, on
+    demand, when the user opens a citation.
+
+    Args:
+        name: Collection name.
+        chunk_id: Chroma id of the chunk.
+
+    Returns:
+        Contract with the chunk ``{id, document, filename,
+        chunk_number, source_number, url}``.
+    """
+    try:
+        error = validar_nombre_coleccion(name)
+        if error:
+            return make_error_response(message=error)
+        if not (chunk_id or "").strip():
+            return make_error_response(message="El id del chunk es obligatorio.")
+
+        db = get_vector_db()
+        try:
+            db.get_collection(name)
+        except ValueError:
+            return make_error_response(
+                message=f"La colección '{name}' no existe."
+            )
+        chunk = await asyncio.to_thread(_get_chunk_sync, db, name, chunk_id.strip())
+        if chunk is None:
+            return make_error_response(message="El chunk no existe en la colección.")
+        return validate_response(
+            make_success_response(
+                message="Chunk obtenido.",
+                data=chunk,
+                usage=zero_usage(),
+            )
+        )
+    except Exception:
+        logger.exception("Error obteniendo chunk de la colección")
+        return make_error_response(message="No se pudo obtener el chunk.")
 
 
 @router.delete("/collections/{name}/sources")

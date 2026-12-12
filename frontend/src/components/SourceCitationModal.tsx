@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import type { ReactElement } from "react";
 import { ExternalLink, FileText } from "lucide-react";
 import {
@@ -8,6 +9,7 @@ import {
   DialogDescription,
 } from "./ui/dialog";
 import type { RagSource } from "../services/sessionService";
+import { API_BASE_URL } from "../config/api";
 
 /**
  * Check that a source URL uses a safe HTTP(S) scheme before rendering it.
@@ -50,6 +52,46 @@ export function SourceCitationModal({ source, index, onClose }: SourceCitationMo
     ? `${source.filename} · chunk ${source.chunk_number}`
     : "";
   const hasSafeUrl = isSafeHttpUrl(source?.url);
+  const [chunkText, setChunkText] = useState<string | null>(null);
+  const [loadingChunk, setLoadingChunk] = useState(false);
+
+  // The agent context only carries reference-only sources, so the full
+  // chunk text is fetched on demand from Chroma when the modal opens.
+  // Legacy turns may still carry an inline excerpt: use it as fallback.
+  useEffect(() => {
+    if (!open || hasSafeUrl) return;
+    if (source?.excerpt) {
+      setChunkText(source.excerpt);
+      return;
+    }
+    const collection = source?.collection;
+    const chunkId = source?.id;
+    if (!collection || !chunkId) {
+      setChunkText(null);
+      return;
+    }
+    let cancelled = false;
+    setLoadingChunk(true);
+    setChunkText(null);
+    fetch(
+      `${API_BASE_URL}/api/rag/collections/${encodeURIComponent(collection)}/chunks/${encodeURIComponent(chunkId)}`
+    )
+      .then((response) => response.json())
+      .then((payload) => {
+        if (cancelled) return;
+        const document = payload?.data?.document;
+        setChunkText(typeof document === "string" && document ? document : null);
+      })
+      .catch(() => {
+        if (!cancelled) setChunkText(null);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingChunk(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, hasSafeUrl, source?.collection, source?.id]);
 
   return (
     <Dialog open={open} onOpenChange={(nextOpen) => { if (!nextOpen) onClose(); }}>
@@ -91,7 +133,9 @@ export function SourceCitationModal({ source, index, onClose }: SourceCitationMo
         ) : (
           <div className="space-y-2">
             <div className="bg-app-bg-tertiary p-3 rounded-lg overflow-x-auto whitespace-pre-wrap break-words text-sm text-app-text border border-app-border">
-              {source?.excerpt || "Sin contenido disponible para esta fuente."}
+              {loadingChunk
+                ? "Cargando contenido de la fuente…"
+                : chunkText || "Sin contenido disponible para esta fuente."}
             </div>
           </div>
         )}

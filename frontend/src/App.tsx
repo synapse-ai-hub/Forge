@@ -75,7 +75,7 @@ export interface Message {
   toolCalls?: Array<{ tool: string; parameters: Record<string, any> }>;
   toolResults?: Array<{ tool: string; result: any }>;
   subagentEvents?: Record<string, SubagentEvent>;
-  /** RAG sources backing the superscript citations (1:1 with their number). */
+  /** RAG sources backing the ASCII citations (matched by source_number). */
   sources?: RagSource[];
   /** Turn of the session this answer belongs to (ties it to its feedback). */
   turn?: number;

@@ -184,6 +184,10 @@ function parseRagSources(raw: unknown): RagSource[] | null {
           : {};
       return {
         id: typeof entry.id === "string" ? entry.id : "",
+        collection:
+          typeof entry.collection === "string" && entry.collection
+            ? entry.collection
+            : null,
         url:
           typeof entry.url === "string" && isSafeHttpUrl(entry.url)
             ? entry.url
@@ -191,7 +195,13 @@ function parseRagSources(raw: unknown): RagSource[] | null {
         filename: typeof entry.filename === "string" ? entry.filename : "",
         chunk_number:
           typeof entry.chunk_number === "number" ? entry.chunk_number : 0,
-        excerpt: typeof entry.excerpt === "string" ? entry.excerpt : "",
+        source_number:
+          typeof entry.source_number === "number" &&
+          Number.isInteger(entry.source_number) &&
+          entry.source_number >= 1
+            ? entry.source_number
+            : null,
+        excerpt: typeof entry.excerpt === "string" ? entry.excerpt : undefined,
       };
     });
   } catch {

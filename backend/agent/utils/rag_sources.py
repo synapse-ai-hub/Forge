@@ -1,7 +1,7 @@
 """RAG citation sources transport helpers (SPEC-3).
 
 The ``rag`` tool already returns ``data.sources`` (``{id, url, filename,
-chunk_number, excerpt}``) in its contract. This module is the single place
+chunk_number, source_number, excerpt}``) in its contract. This module is the single place
 that extracts, normalizes and accumulates those sources so the agent loop
 can emit them to the frontend next to the assistant message that cites
 them, and so the history endpoint can rebuild them without a DB migration.
@@ -19,11 +19,13 @@ def normalize_rag_source(raw: Any) -> dict[str, Any] | None:
 
     Args:
         raw: Raw source entry (expected ``dict`` with ``id, url,
-            filename, chunk_number, excerpt`` keys).
+            filename, chunk_number, source_number, excerpt`` keys).
 
     Returns:
-        A ``{id, url, filename, chunk_number, excerpt}`` dict, or
-        ``None`` when ``raw`` is not a usable source entry.
+        A ``{id, url, filename, chunk_number, source_number,
+        excerpt}`` dict, or ``None`` when ``raw`` is not a usable
+        source entry. ``source_number`` is the citable per-collection
+        number (validated int >= 1, else None).
     """
     try:
         if not isinstance(raw, dict):
@@ -35,11 +37,27 @@ def normalize_rag_source(raw: Any) -> dict[str, Any] | None:
         excerpt = raw.get("excerpt")
         if not isinstance(excerpt, str):
             excerpt = ""
+        number = raw.get("source_number")
+        if isinstance(number, bool):
+            number = None
+        elif isinstance(number, float):
+            number = int(number) if number.is_integer() and int(number) >= 1 else None
+        elif isinstance(number, int):
+            number = number if number >= 1 else None
+        elif isinstance(number, str):
+            try:
+                parsed = int(number.strip())
+                number = parsed if parsed >= 1 else None
+            except (TypeError, ValueError):
+                number = None
+        else:
+            number = None
         return {
             "id": source_id,
             "url": _safe_url(url),
             "filename": raw.get("filename"),
             "chunk_number": raw.get("chunk_number"),
+            "source_number": number,
             "excerpt": excerpt,
         }
     except Exception:
@@ -55,7 +73,7 @@ def extract_rag_sources(result: Any) -> list[dict[str, Any]]:
 
     Returns:
         List of normalized ``{id, url, filename, chunk_number,
-        excerpt}`` dicts, preserving tool order. Empty when the
+        source_number, excerpt}`` dicts, preserving tool order. Empty when the
         result holds no usable sources.
     """
     sources: list[dict[str, Any]] = []

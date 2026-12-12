@@ -183,7 +183,7 @@ function FileChip({
 }
 
 /* ------------------------------------------------------------------ */
-/*  Citation helpers (SPEC-4: clickable superscript citations)          */
+/*  Citation helpers (SPEC-4: clickable ASCII citations)                */
 /* ------------------------------------------------------------------ */
 
 /** Map each superscript digit to its plain digit. */
@@ -223,53 +223,42 @@ function superscriptRunToNumber(run: string): number | null {
 }
 
 /**
- * Escape a string for use inside an HTML attribute.
+ * Resolve a cited number to its source index.
+ * Matches by `source_number` first; falls back to the 1-based position
+ * only when no source carries a number (pre-numbering payloads).
  *
- * @param value - Raw attribute value.
- * @returns Escaped value safe for double-quoted attributes.
+ * @param list - Sources backing the message.
+ * @param citationNumber - Cited number from the message text.
+ * @returns Index into `list`, or null when nothing backs the number.
  */
-function escapeHtmlAttr(value: string): string {
+function resolveCitationIndex(list: RagSource[], citationNumber: number): number | null {
   try {
-    return value
-      .replace(/&/g, "&amp;")
-      .replace(/"/g, "&quot;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;");
+    const byNumber = list.findIndex((source) => source?.source_number === citationNumber);
+    if (byNumber >= 0) return byNumber;
+    const hasNumbers = list.some(
+      (source) =>
+        typeof source?.source_number === "number" &&
+        (source.source_number as number) >= 1,
+    );
+    if (!hasNumbers && citationNumber >= 1 && citationNumber <= list.length) {
+      return citationNumber - 1;
+    }
+    return null;
   } catch {
-    return "";
-  }
-}
-
-/**
- * Build the tooltip for a citation link.
- *
- * @param source - Source backing the citation, if any.
- * @param citationNumber - 1-based citation number (fallback label).
- * @returns The source URL, or "archivo · chunk N" for file sources.
- */
-function citationTitle(source: RagSource | undefined, citationNumber: number): string {
-  try {
-    if (!source) return `Ver fuente ${citationNumber}`;
-    const url = typeof source.url === "string" ? source.url.trim() : "";
-    if (url) return url;
-    const filename =
-      typeof source.filename === "string" && source.filename ? source.filename : "chunk";
-    const chunkNumber = source.chunk_number ?? citationNumber;
-    return `${filename} · chunk ${chunkNumber}`;
-  } catch {
-    return `Ver fuente ${citationNumber}`;
+    return null;
   }
 }
 
 /**
  * Replace citations in rendered HTML with clickable links.
- * Supports `[¹]` (brackets + superscript, one per reference, side by side
- * as `[¹][²]`) and bare `¹` for old history. Both render as a plain
- * inline `[N]` link without underline. Numbers outside the sources range keep their original look. Runs inside `<code>` blocks
- * are untouched.
+ * Supports ASCII `[N]` (what the agent emits now) plus legacy `[¹]`
+ * (brackets + superscript) and bare `¹` for old history. All render as
+ * a plain inline `[N]` link without underline and without tooltip.
+ * Numbers with no backing source keep their original look. Runs inside
+ * `<code>` blocks are untouched.
  *
  * @param html - Sanitized-ready HTML from the markdown parser.
- * @param sources - Sources backing the message (1:1 with citation numbers).
+ * @param sources - Sources backing the message (matched by source_number).
  * @returns HTML with citation anchors carrying a data-citation attribute.
  */
 function renderCitations(html: string, sources: RagSource[]): string {
@@ -281,38 +270,34 @@ function renderCitations(html: string, sources: RagSource[]): string {
       .map((part) => {
         if (/^<code(\s|>)/.test(part)) return part;
         return part.replace(
-          /\[([⁰¹²³⁴⁵⁶⁷⁸⁹]+)\]|([⁰¹²³⁴⁵⁶⁷⁸⁹]+)/g,
-          (match: string, bracketed?: string, bare?: string): string => {
+          /\[([⁰¹²³⁴⁵⁶⁷⁸⁹]+)\]|([⁰¹²³⁴⁵⁶⁷⁸⁹]+)|\[(\d+)\]/g,
+          (match: string, bracketedSup?: string, bareSup?: string, ascii?: string): string => {
             try {
-              const run = bracketed ?? bare ?? "";
-              const isBracketed = bracketed !== undefined;
-              const citationNumber = superscriptRunToNumber(run);
-              if (
-                citationNumber === null ||
-                citationNumber < 1 ||
-                citationNumber > sourceCount
-              ) {
+              let citationNumber: number | null = null;
+              let isBracketed = false;
+              let legacyRun = "";
+              if (ascii !== undefined) {
+                citationNumber = Number.parseInt(ascii, 10);
+                if (Number.isNaN(citationNumber)) return match;
+                isBracketed = true;
+              } else {
+                legacyRun = bracketedSup ?? bareSup ?? "";
+                isBracketed = bracketedSup !== undefined;
+                citationNumber = superscriptRunToNumber(legacyRun);
+              }
+              if (citationNumber === null || citationNumber < 1) return match;
+              if (resolveCitationIndex(list, citationNumber) === null) {
                 // Sources arrive in a later SSE event: while streaming there
                 // are none yet, so render the link anyway with the parsed
                 // number (the click handler ignores unknown numbers). Once
-                // sources arrive this re-renders with the real tooltip.
-                if (citationNumber !== null && citationNumber >= 1 && sourceCount === 0) {
-                  const pendingTitle = escapeHtmlAttr(citationTitle(undefined, citationNumber));
-                  return (
-                    `<a href="#" data-citation="${citationNumber}" ` +
-                    `title="${pendingTitle}">` +
-                    `[${citationNumber}]</a>`
-                  );
+                // sources arrive this re-renders and resolves.
+                if (sourceCount === 0) {
+                  return `<a href="#" data-citation="${citationNumber}">[${citationNumber}]</a>`;
                 }
                 if (isBracketed) return match;
-                return `<sup>${run}</sup>`;
+                return `<sup>${legacyRun}</sup>`;
               }
-              const title = escapeHtmlAttr(citationTitle(list[citationNumber - 1], citationNumber));
-              return (
-                `<a href="#" data-citation="${citationNumber}" ` +
-                `title="${title}">` +
-                `[${citationNumber}]</a>`
-              );
+              return `<a href="#" data-citation="${citationNumber}">[${citationNumber}]</a>`;
             } catch {
               return match;
             }
@@ -354,7 +339,7 @@ function MarkdownRenderer({ content, sources, onCitationClick }: { content: stri
   }, [sanitized]);
 
   /**
-   * Open the citation modal when a superscript link is clicked.
+   * Open the citation modal when a citation link is clicked.
    *
    * @param event - Click event inside the rendered markdown.
    */
@@ -1026,27 +1011,27 @@ function MessageRow({
   const lastBlock = message.blocks && message.blocks.length > 0 ? message.blocks[message.blocks.length - 1] : null;
   const isCallingTool = !!lastBlock && lastBlock.type === "tool" && (lastBlock as any).result === undefined && message.isStreaming;
 
-  /* ---- SPEC-4: selected citation opens the source modal (1:1 with sources) ---- */
+  /* ---- SPEC-4: selected citation opens the source modal (matched by source_number) ---- */
   const [selectedCitation, setSelectedCitation] = useState<number | null>(null);
   const citationSources = message.sources ?? [];
   const selectedSource: RagSource | null =
     selectedCitation != null
-      ? citationSources[selectedCitation - 1] ?? null
+      ? citationSources[resolveCitationIndex(citationSources, selectedCitation) ?? -1] ?? null
       : null;
 
   /**
-   * Open the source modal for a clicked superscript citation.
+   * Open the source modal for a clicked ASCII citation.
    *
-   * @param citationNumber - 1-based citation number from the superscript.
+   * @param citationNumber - Cited number from the message text.
    */
   const handleCitationClick = useCallback((citationNumber: number): void => {
     try {
-      if (citationNumber < 1 || citationNumber > citationSources.length) return;
+      if (resolveCitationIndex(citationSources, citationNumber) === null) return;
       setSelectedCitation(citationNumber);
     } catch {
       /* Keep the chat usable when the citation number is unexpected. */
     }
-  }, [citationSources.length]);
+  }, [citationSources]);
 
   /** Close the source modal. */
   const handleCloseSourceModal = useCallback((): void => {
