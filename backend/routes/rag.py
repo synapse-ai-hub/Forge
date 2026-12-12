@@ -1156,7 +1156,7 @@ async def cancel_upload(name: str, upload_id: str) -> dict:
         )
     except Exception as e:
         logger.exception("Error cancelando subida '%s'", upload_id)
-        return make_error_response(message=f"No se pudo cancelar: {e}")
+        return make_error_response(message="No se pudo cancelar la subida.")
 
 
 @router.post("/collections/{name}/urls")
