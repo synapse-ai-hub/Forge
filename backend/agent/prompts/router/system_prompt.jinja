@@ -70,6 +70,12 @@ Si el usuario pregunta sobre el funcionamiento del agente, las herramientas disp
 
 
 {% endif %}
+{% if "rag" in tools %}
+
+---
+
+{% include "rag.jinja" %}
+{% endif %}
 {% if "task" in tools %}
 ### Cómo redactar el prompt para el sub-agente
 

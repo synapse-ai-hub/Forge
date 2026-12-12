@@ -21,6 +21,7 @@ from backend.agent.utils.queries import load_query
 from backend.agent.permissions import get_agent_parameters, get_agent_prompt
 from backend.agent.session_config import SessionChatConfig, default_chat_config
 from backend.agent.utils.media_content import extract_media_blocks
+from backend.agent.utils.rag_sources import collect_turn_rag_sources
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
@@ -437,6 +438,39 @@ async def get_session(session_id: str) -> dict:
                         and m.get("reasoning") != "no mostrado"
                     ]
                     turn_reasoning = "\n\n".join(reasoning_parts) if reasoning_parts else None
+                    # SPEC-3: turn-level RAG sources, rebuilt from the
+                    # already-persisted ``rag`` tool contracts (no migration).
+                    # Mirrors the per-turn ``files`` list on user messages.
+                    try:
+                        stored_results: list[dict] = []
+                        for m in non_user:
+                            try:
+                                trs = m.get("tool_results")
+                                if isinstance(trs, str):
+                                    trs = json.loads(trs)
+                                if isinstance(trs, list):
+                                    stored_results.extend(
+                                        [t for t in trs if isinstance(t, dict)]
+                                    )
+                            except Exception:
+                                continue
+                        for b in blocks:
+                            try:
+                                if (
+                                    isinstance(b, dict)
+                                    and b.get("type") == "tool"
+                                    and b.get("name") == "rag"
+                                    and isinstance(b.get("result"), dict)
+                                ):
+                                    stored_results.append({
+                                        "tool_name": "rag",
+                                        "result": b.get("result"),
+                                    })
+                            except Exception:
+                                continue
+                        turn_sources = collect_turn_rag_sources(stored_results)
+                    except Exception:
+                        turn_sources = []
                     mapped.append({
                         "id": f"turn-{tn}",
                         "type": "assistant",
@@ -444,6 +478,7 @@ async def get_session(session_id: str) -> dict:
                         "blocks": blocks,
                         "reasoning": turn_reasoning,
                         "turn_number": tn,
+                        "sources": turn_sources,
                     })
 
         return validate_response(

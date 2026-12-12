@@ -25,6 +25,11 @@
 
 ## Seguridad
 {{ seguridad }}
+{% endif %}{% if "rag" in tools %}
+
+---
+
+{% include "rag.jinja" %}
 {% endif %}{% if skills_section is defined and skills_section %}
 
 ---
