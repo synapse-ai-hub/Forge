@@ -54,6 +54,7 @@ def normalize_rag_source(raw: Any) -> dict[str, Any] | None:
             number = None
         return {
             "id": source_id,
+            "collection": raw.get("collection"),
             "url": _safe_url(url),
             "filename": raw.get("filename"),
             "chunk_number": raw.get("chunk_number"),
