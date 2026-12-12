@@ -24,6 +24,8 @@ import { renderMermaid } from "../utils/mermaid";
 import { recordingToWav } from "../utils/audioRecording";
 import type { Message, SubagentEvent, SubagentStep } from "../App";
 import type { FeedbackType } from "../services/feedbackService";
+import type { RagSource } from "../services/sessionService";
+import { SourceCitationModal } from "./SourceCitationModal";
 import { API_BASE_URL } from "../config/api";
 
 /* ------------------------------------------------------------------ */
@@ -181,22 +183,169 @@ function FileChip({
 }
 
 /* ------------------------------------------------------------------ */
+/*  Citation helpers (SPEC-4: clickable superscript citations)          */
+/* ------------------------------------------------------------------ */
+
+/** Map each superscript digit to its plain digit. */
+const SUPERSCRIPT_DIGITS: Record<string, string> = {
+  "⁰": "0",
+  "¹": "1",
+  "²": "2",
+  "³": "3",
+  "⁴": "4",
+  "⁵": "5",
+  "⁶": "6",
+  "⁷": "7",
+  "⁸": "8",
+  "⁹": "9",
+};
+
+/**
+ * Convert a run of superscript characters to its citation number.
+ *
+ * @param run - One or more superscript digits (e.g. "¹" or "¹⁰").
+ * @returns The 1-based citation number, or null when it is not a number.
+ */
+function superscriptRunToNumber(run: string): number | null {
+  try {
+    let plain = "";
+    for (const char of run) {
+      const digit = SUPERSCRIPT_DIGITS[char];
+      if (digit === undefined) return null;
+      plain += digit;
+    }
+    if (!plain) return null;
+    const parsed = Number.parseInt(plain, 10);
+    return Number.isNaN(parsed) ? null : parsed;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Escape a string for use inside an HTML attribute.
+ *
+ * @param value - Raw attribute value.
+ * @returns Escaped value safe for double-quoted attributes.
+ */
+function escapeHtmlAttr(value: string): string {
+  try {
+    return value
+      .replace(/&/g, "&amp;")
+      .replace(/"/g, "&quot;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Build the tooltip for a citation link.
+ *
+ * @param source - Source backing the citation, if any.
+ * @param citationNumber - 1-based citation number (fallback label).
+ * @returns The source URL, or "archivo · chunk N" for file sources.
+ */
+function citationTitle(source: RagSource | undefined, citationNumber: number): string {
+  try {
+    if (!source) return `Ver fuente ${citationNumber}`;
+    const url = typeof source.url === "string" ? source.url.trim() : "";
+    if (url) return url;
+    const filename =
+      typeof source.filename === "string" && source.filename ? source.filename : "chunk";
+    const chunkNumber = source.chunk_number ?? citationNumber;
+    return `${filename} · chunk ${chunkNumber}`;
+  } catch {
+    return `Ver fuente ${citationNumber}`;
+  }
+}
+
+/**
+ * Replace citations in rendered HTML with clickable links.
+ * Supports `[¹]` (brackets + superscript, one per reference, side by side
+ * as `[¹][²]`) and bare `¹` for old history. Both render as a plain
+ * inline `[N]` link without underline. Numbers outside the sources range keep their original look. Runs inside `<code>` blocks
+ * are untouched.
+ *
+ * @param html - Sanitized-ready HTML from the markdown parser.
+ * @param sources - Sources backing the message (1:1 with citation numbers).
+ * @returns HTML with citation anchors carrying a data-citation attribute.
+ */
+function renderCitations(html: string, sources: RagSource[]): string {
+  try {
+    const list: RagSource[] = Array.isArray(sources) ? sources : [];
+    const sourceCount = list.length;
+    const parts = html.split(/(<code[\s\S]*?<\/code>)/g);
+    return parts
+      .map((part) => {
+        if (/^<code(\s|>)/.test(part)) return part;
+        return part.replace(
+          /\[([⁰¹²³⁴⁵⁶⁷⁸⁹]+)\]|([⁰¹²³⁴⁵⁶⁷⁸⁹]+)/g,
+          (match: string, bracketed?: string, bare?: string): string => {
+            try {
+              const run = bracketed ?? bare ?? "";
+              const isBracketed = bracketed !== undefined;
+              const citationNumber = superscriptRunToNumber(run);
+              if (
+                citationNumber === null ||
+                citationNumber < 1 ||
+                citationNumber > sourceCount
+              ) {
+                // Sources arrive in a later SSE event: while streaming there
+                // are none yet, so render the link anyway with the parsed
+                // number (the click handler ignores unknown numbers). Once
+                // sources arrive this re-renders with the real tooltip.
+                if (citationNumber !== null && citationNumber >= 1 && sourceCount === 0) {
+                  const pendingTitle = escapeHtmlAttr(citationTitle(undefined, citationNumber));
+                  return (
+                    `<a href="#" data-citation="${citationNumber}" ` +
+                    `title="${pendingTitle}">` +
+                    `[${citationNumber}]</a>`
+                  );
+                }
+                if (isBracketed) return match;
+                return `<sup>${run}</sup>`;
+              }
+              const title = escapeHtmlAttr(citationTitle(list[citationNumber - 1], citationNumber));
+              return (
+                `<a href="#" data-citation="${citationNumber}" ` +
+                `title="${title}">` +
+                `[${citationNumber}]</a>`
+              );
+            } catch {
+              return match;
+            }
+          },
+        );
+      })
+      .join("");
+  } catch {
+    return html;
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /*  MarkdownRenderer                                                  */
 /* ------------------------------------------------------------------ */
 
 /** Renders markdown content to HTML with XSS sanitization + Mermaid diagrams. */
-function MarkdownRenderer({ content }: { content: string }) {
+function MarkdownRenderer({ content, sources, onCitationClick }: { content: string; sources?: RagSource[]; onCitationClick?: (citationNumber: number) => void }) {
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const sourceList: RagSource[] = Array.isArray(sources) ? sources : [];
   const sanitized = useMemo(() => {
     if (!content) return null;
     try {
       const html = marked.parse(content, { async: false }) as string;
       const withDiff = colorDiffHtml(html);
-      return DOMPurify.sanitize(openLinksInNewTab(withDiff), { ADD_ATTR: ["target"] });
+      const withLinks = openLinksInNewTab(withDiff);
+      const withCitations =
+        sourceList.length > 0 ? renderCitations(withLinks, sourceList) : withLinks;
+      return DOMPurify.sanitize(withCitations, { ADD_ATTR: ["target", "data-citation", "title"], FORBID_TAGS: ["script", "iframe", "object", "embed", "form", "style"], ALLOW_DATA_ATTR: false });
     } catch {
       return null;
     }
-  }, [content]);
+  }, [content, sources]);
 
   useLayoutEffect(() => {
     if (sanitized !== null) void renderMermaid();
@@ -204,10 +353,30 @@ function MarkdownRenderer({ content }: { content: string }) {
     if (el) highlightDiffBlocks(el);
   }, [sanitized]);
 
+  /**
+   * Open the citation modal when a superscript link is clicked.
+   *
+   * @param event - Click event inside the rendered markdown.
+   */
+  const handleContainerClick = useCallback((event: React.MouseEvent<HTMLDivElement>): void => {
+    if (!onCitationClick) return;
+    try {
+      const target = event.target as HTMLElement | null;
+      const anchor = target?.closest?.("[data-citation]") as HTMLElement | null;
+      if (!anchor) return;
+      event.preventDefault();
+      const citationNumber = Number.parseInt(anchor.getAttribute("data-citation") || "", 10);
+      if (!Number.isNaN(citationNumber)) onCitationClick(citationNumber);
+    } catch {
+      /* Keep the chat usable when the click target is unexpected. */
+    }
+  }, [onCitationClick]);
+
   if (!content || sanitized === null) return <>{content}</>;
   return (
     <div
       ref={containerRef}
+      onClick={handleContainerClick}
       className="markdown-content text-sm leading-relaxed text-app-text"
       dangerouslySetInnerHTML={{ __html: sanitized }}
     />
@@ -857,6 +1026,33 @@ function MessageRow({
   const lastBlock = message.blocks && message.blocks.length > 0 ? message.blocks[message.blocks.length - 1] : null;
   const isCallingTool = !!lastBlock && lastBlock.type === "tool" && (lastBlock as any).result === undefined && message.isStreaming;
 
+  /* ---- SPEC-4: selected citation opens the source modal (1:1 with sources) ---- */
+  const [selectedCitation, setSelectedCitation] = useState<number | null>(null);
+  const citationSources = message.sources ?? [];
+  const selectedSource: RagSource | null =
+    selectedCitation != null
+      ? citationSources[selectedCitation - 1] ?? null
+      : null;
+
+  /**
+   * Open the source modal for a clicked superscript citation.
+   *
+   * @param citationNumber - 1-based citation number from the superscript.
+   */
+  const handleCitationClick = useCallback((citationNumber: number): void => {
+    try {
+      if (citationNumber < 1 || citationNumber > citationSources.length) return;
+      setSelectedCitation(citationNumber);
+    } catch {
+      /* Keep the chat usable when the citation number is unexpected. */
+    }
+  }, [citationSources.length]);
+
+  /** Close the source modal. */
+  const handleCloseSourceModal = useCallback((): void => {
+    setSelectedCitation(null);
+  }, []);
+
   if (isAssistant) {
     return (
       <div className="flex gap-3 sm:gap-4 items-start">
@@ -884,7 +1080,11 @@ function MessageRow({
                 if (block.type === "text") {
                   return (
                     <div key={i}>
-                      <MarkdownRenderer content={block.content} />
+                      <MarkdownRenderer
+                        content={block.content}
+                        sources={citationSources}
+                        onCitationClick={handleCitationClick}
+                      />
                     </div>
                   );
                 }
@@ -944,7 +1144,11 @@ function MessageRow({
           ) : (
             /* Fallback for legacy messages without blocks (welcome, very old sessions) */
             <>
-              <MarkdownRenderer content={message.content} />
+              <MarkdownRenderer
+                content={message.content}
+                sources={citationSources}
+                onCitationClick={handleCitationClick}
+              />
               {/* Tool calls from legacy format */}
               {verboseMode && message.toolCalls && message.toolCalls.length > 0 && (
                 <div className="mt-2 space-y-2">
@@ -1038,6 +1242,13 @@ function MessageRow({
                 : (!message.blocks || !message.blocks.some(b => b.type === "text"))
             )
           ) && <TypingIndicator label={message.retryNotice || undefined} />}
+
+          {/* SPEC-4: source modal for superscript citations */}
+          <SourceCitationModal
+            source={selectedSource}
+            index={selectedCitation}
+            onClose={handleCloseSourceModal}
+          />
         </div>
       </div>
     );

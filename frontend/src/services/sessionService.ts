@@ -105,6 +105,15 @@ export interface VideoBlock {
 
 export type ContentBlock = TextBlock | ReasoningBlock | ToolBlock | ImageBlock | AudioBlock | VideoBlock;
 
+/** Single RAG source backing a superscript citation (1:1 with its number). */
+export interface RagSource {
+  id: string;
+  url: string | null;
+  filename: string;
+  chunk_number: number;
+  excerpt: string;
+}
+
 export interface SessionMessage {
   id: string;
   type: "user" | "assistant";
@@ -115,6 +124,8 @@ export interface SessionMessage {
   toolCalls?: Array<{ id?: string; name: string; args: Record<string, any> }> | null;
   toolResults?: Array<{ tool_call_id?: string; tool_name: string; result: any }> | null;
   blocks?: ContentBlock[] | null;
+  /** RAG sources for assistant turns (empty when the turn did not use rag). */
+  sources?: RagSource[] | null;
   /** Attached files for user messages (shown as chips) */
   files?: Array<{ id?: number; name: string; size?: number; mime_type?: string | null }> | null;
   /** User message the guardrail blocked (its content is the fixed blocked text). */

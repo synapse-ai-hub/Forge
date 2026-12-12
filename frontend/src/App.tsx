@@ -22,6 +22,7 @@ import sessionService, {
   type SessionChatConfig,
   type SessionMessage,
   type ContentBlock,
+  type RagSource,
 } from "./services/sessionService";
 import configService from "./services/configService";
 import telegramService from "./services/telegramService";
@@ -74,6 +75,8 @@ export interface Message {
   toolCalls?: Array<{ tool: string; parameters: Record<string, any> }>;
   toolResults?: Array<{ tool: string; result: any }>;
   subagentEvents?: Record<string, SubagentEvent>;
+  /** RAG sources backing the superscript citations (1:1 with their number). */
+  sources?: RagSource[];
   /** Turn of the session this answer belongs to (ties it to its feedback). */
   turn?: number;
   /** User message the guardrail blocked (rendered in red). */
@@ -126,6 +129,7 @@ function mapSessionMessages(raw: SessionMessage[], sessionId: string): Message[]
     reasoning: m.reasoning ?? undefined,
     files: m.files ?? undefined,
     blocked: m.blocked ?? undefined,
+    sources: m.sources ?? undefined,
     blocks: m.blocks ?? (
       // Fallback for old sessions without blocks: build from toolCalls + toolResults
       m.type === "assistant" && (m.toolCalls || m.content)
