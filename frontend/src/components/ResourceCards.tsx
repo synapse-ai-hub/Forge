@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactElement } from "react";
 import { ChevronDown, ChevronRight, X } from "lucide-react";
 import configService, { type ToolInfo } from "../services/configService";
 import type { ResourceKind, ResourceSelection } from "../utils/resourceSelection";
+import { syncRagTool } from "../utils/resourceSelection";
 
 interface Option {
   name: string;
@@ -292,6 +293,22 @@ export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled =
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  /**
+   * Emit a selection keeping the `rag` tool coupled to the collections.
+   *
+   * The `rag` tool is never offered nor shown: picking a collection adds
+   * it to the tools array silently, clearing the collections removes it.
+   * Forms without a collections picker pass the selection through.
+   */
+  const emit = (next: ResourceSelection): void => {
+    onChange(kinds.includes("rag") ? syncRagTool(next) : next);
+  };
+
+  /** Tools the user may pick: `rag` follows the collections, it is not offered. */
+  const toolOptions = tools.filter((t) => t.name !== "rag");
+  /** Picked tools shown in the UI: `rag` stays in the data but is not displayed. */
+  const pickedTools = selection.tools.filter((t) => t !== "rag");
+
   return (
     <div className="space-y-3">
       <p className="text-xs text-app-text-secondary">
@@ -308,7 +325,7 @@ export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled =
           picked={selection.agentes}
           loading={loading}
           disabled={disabled}
-          onChange={(names) => onChange({ ...selection, agentes: names })}
+          onChange={(names) => emit({ ...selection, agentes: names })}
         />
       )}
       {kinds.includes("tools") && (
@@ -317,25 +334,25 @@ export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled =
           label="Tools"
           showOptionalLabel={showOptionalLabel}
           hint="Tools existentes que tiene que usar. Abrí cada una para indicar sus argumentos."
-          options={tools}
-          picked={selection.tools}
+          options={toolOptions}
+          picked={pickedTools}
           loading={loading}
           disabled={disabled}
           onChange={(names) => {
             const toolArgs = { ...selection.toolArgs };
             for (const name of Object.keys(toolArgs)) if (!names.includes(name)) delete toolArgs[name];
-            onChange({ ...selection, tools: names, toolArgs });
+            emit({ ...selection, tools: names, toolArgs });
           }}
           renderPicked={hideToolArgs ? undefined : (name) => (
             <ToolCard
               tool={tools.find((t) => t.name === name)}
               name={name}
               args={selection.toolArgs[name] ?? {}}
-              onArgs={(args) => onChange({ ...selection, toolArgs: { ...selection.toolArgs, [name]: args } })}
+              onArgs={(args) => emit({ ...selection, toolArgs: { ...selection.toolArgs, [name]: args } })}
               onRemove={() => {
                 const toolArgs = { ...selection.toolArgs };
                 delete toolArgs[name];
-                onChange({ ...selection, tools: selection.tools.filter((t) => t !== name), toolArgs });
+                emit({ ...selection, tools: selection.tools.filter((t) => t !== name), toolArgs });
               }}
             />
           )}
@@ -351,7 +368,7 @@ export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled =
           picked={selection.skills}
           loading={loading}
           disabled={disabled}
-          onChange={(names) => onChange({ ...selection, skills: names })}
+          onChange={(names) => emit({ ...selection, skills: names })}
         />
       )}
       {kinds.includes("rag") && (
@@ -359,12 +376,12 @@ export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled =
           id={`${idPrefix}-rag`}
           label="Colecciones RAG"
           showOptionalLabel={showOptionalLabel}
-          hint="Colecciones existentes que tiene que consultar."
+          hint="Colecciones existentes que tiene que consultar. Al elegir una se activa rag automáticamente."
           options={rag}
           picked={selection.rag}
           loading={loading}
           disabled={disabled}
-          onChange={(names) => onChange({ ...selection, rag: names })}
+          onChange={(names) => emit({ ...selection, rag: names })}
         />
       )}
     </div>
