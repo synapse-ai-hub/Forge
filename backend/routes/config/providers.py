@@ -186,6 +186,13 @@ async def save_provider_key(provider: str, data: dict[str, Any]) -> JSONResponse
         rebuild = await asyncio.to_thread(agent.rebuild_provider_client, provider)
         if rebuild.get("status") != "success":
             return JSONResponse(status_code=500, content=rebuild)
+    if pid == "google":
+        # The embeddings client (Gemini) caches its genai.Client with the
+        # key active at creation time: drop the VectorDB singleton so the
+        # next RAG call rebuilds it with the new key.
+        from backend.agent.utils.vector_db import reset_vector_db
+
+        await asyncio.to_thread(reset_vector_db)
     return JSONResponse(
         status_code=200,
         content={
@@ -263,4 +270,10 @@ async def delete_provider_key(provider: str) -> JSONResponse:
         rebuild = await asyncio.to_thread(agent.rebuild_provider_client, provider)
         if rebuild.get("status") != "success":
             return JSONResponse(status_code=500, content=rebuild)
+    if pid == "google":
+        # Same as on save: the cached embeddings client holds the deleted
+        # key, so drop it. Next use rebuilds (or raises if no key left).
+        from backend.agent.utils.vector_db import reset_vector_db
+
+        await asyncio.to_thread(reset_vector_db)
     return JSONResponse(status_code=200, content=result)

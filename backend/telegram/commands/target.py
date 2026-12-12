@@ -156,6 +156,10 @@ class TargetCommandsMixin:
                 cfg = self._pending_config(chat_id)
                 cfg.target.type = new_type  # type: ignore[assignment]
                 cfg.target.name = new_name
+                if new_type == "agent" and new_name:
+                    from backend.agent.utils.chat_helpers import seed_agent_resources
+
+                    seed_agent_resources(cfg, new_name)
             except Exception as exc:
                 logger.warning("No se pudo guardar el destino pendiente: %s", exc)
                 await self.send_message(
@@ -184,6 +188,10 @@ class TargetCommandsMixin:
             return
         cfg.target.type = new_type  # type: ignore[assignment]
         cfg.target.name = new_name
+        if new_type == "agent" and new_name:
+            from backend.agent.utils.chat_helpers import seed_agent_resources
+
+            seed_agent_resources(cfg, new_name)
         try:
             from backend.routes.sessions import update_session_config
 

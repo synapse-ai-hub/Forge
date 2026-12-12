@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useState, type ChangeEvent, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent } from "react";
 import { Database, Plus, Trash2, Upload, Link2, FolderOpen, FileText, Globe } from "lucide-react";
 import { configService } from "../services/configService";
 import { API_BASE_URL } from "../config/api";
 import { Collapsible } from "../components/ui/collapsible";
 import { Button } from "../components/ui/button";
+import { TypingIndicator } from "../components/chatBlocks";
 
 const API = API_BASE_URL + "/api";
 
@@ -33,9 +34,18 @@ interface ProcessedItem {
   error?: string;
 }
 
+/** Progreso de subida por tandas (eventos SSE del backend). */
+interface UploadProgress {
+  filename: string;
+  batch: number;
+  total: number;
+}
+
 /** Valores por defecto de chunking (en caracteres). */
 const DEFAULT_CHUNK_SIZE = 500;
 const DEFAULT_OVERLAP = 60;
+/** Un chunk real mide como máximo tamaño + 2 × overlap (ventana del modelo). */
+const MAX_CHUNK_TOTAL_CHARS = 25000;
 
 export function RagInterface() {
   /* ---- state ---- */
@@ -73,6 +83,42 @@ export function RagInterface() {
   const [processing, setProcessing] = useState(false);
   const [resultMsg, setResultMsg] = useState<string | null>(null);
   const [resultType, setResultType] = useState<"success" | "error" | null>(null);
+  const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
+  const [uploadId, setUploadId] = useState<string | null>(null);
+  // Subida en curso (true desde el click hasta que termina el stream,
+  // incluso antes del primer evento: permite cancelar en todo momento).
+  const [uploading, setUploading] = useState(false);
+  // Controla el fetch de subida para abortarlo al cancelar: el backend
+  // puede estar trabado en extracción y el botón debe responder ya mismo.
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  // Guardia contra doble Subir: dos clicks antes del re-render disparan
+  // dos corridas que comparten el estado y solo una puede cancelarse.
+  const uploadBusyRef = useRef(false);
+  // Cronómetro de la subida (segundos, HH:MM:SS). Corre mientras el botón
+  // no es "Subir archivos" y se congela al terminar.
+  const [uploadElapsed, setUploadElapsed] = useState(0);
+  const uploadTimerRef = useRef<number | null>(null);
+  const uploadStartRef = useRef(0);
+  // Segundos finales de la última subida exitosa (null: sin resumen).
+  const [lastUploadSecs, setLastUploadSecs] = useState<number | null>(null);
+
+  /** Formatea segundos como HH:MM:SS. */
+  const formatElapsed = (totalSecs: number): string => {
+    const s = Math.max(0, Math.floor(totalSecs));
+    const h = Math.floor(s / 3600);
+    const m = Math.floor((s % 3600) / 60);
+    const sec = s % 60;
+    const pad = (n: number): string => String(n).padStart(2, "0");
+    return `${pad(h)}:${pad(m)}:${pad(sec)}`;
+  };
+
+  /* Limpia el intervalo del cronómetro si se desmonta a mitad de subida. */
+  useEffect(() => () => {
+    if (uploadTimerRef.current !== null) {
+      window.clearInterval(uploadTimerRef.current);
+      uploadTimerRef.current = null;
+    }
+  }, []);
 
   // Configuración de chunking (aplica a archivos y URLs).
   // Los borradores solo toman efecto al presionar "Aplicar".
@@ -94,11 +140,33 @@ export function RagInterface() {
       setResultMsg("El overlap debe ser un entero mayor o igual a 0.");
       return;
     }
+    if (size + 2 * ov > MAX_CHUNK_TOTAL_CHARS) {
+      setResultType("error");
+      setResultMsg(
+        "El chunk total (tamaño + 2 × overlap) no puede superar 25.000 caracteres (ventana del modelo de embeddings)."
+      );
+      return;
+    }
     setAppliedChunk(size);
     setAppliedOverlap(ov);
     setResultType(null);
     setResultMsg(null);
   }, [chunkDraft, overlapDraft]);
+
+  /* Borrador válido, dentro del límite y distinto de lo aplicado. */
+  const draftSize = Number(chunkDraft);
+  const draftOverlap = Number(overlapDraft);
+  const draftValid =
+    Number.isInteger(draftSize) &&
+    draftSize > 0 &&
+    Number.isInteger(draftOverlap) &&
+    draftOverlap >= 0;
+  const draftOverLimit =
+    draftValid && draftSize + 2 * draftOverlap > MAX_CHUNK_TOTAL_CHARS;
+  const chunkingDirty =
+    draftValid &&
+    !draftOverLimit &&
+    (draftSize !== appliedChunk || draftOverlap !== appliedOverlap);
 
   /* ---- bloqueo: la fuente de conocimiento necesita la clave de Google Gemini ---- */
   const [ragBlocked, setRagBlocked] = useState<boolean | null>(null);
@@ -129,21 +197,25 @@ export function RagInterface() {
   }, []);
 
   /* ---- cargar colecciones ---- */
-  const loadCollections = useCallback(async () => {
-    setLoading(true);
-    setError(null);
+  const loadCollections = useCallback(async (silent = false) => {
+    if (!silent) {
+      setLoading(true);
+      setError(null);
+    }
     try {
       const resp = await fetch(`${API}/rag/collections`);
       const data = await resp.json();
       if (data.status === "success") {
         setCollections(data.data?.collections || []);
-      } else {
+      } else if (!silent) {
         setError(data.message || "Error al listar colecciones.");
       }
     } catch (e) {
-      setError("Error de conexión: " + ((e as Error)?.message || "Error desconocido"));
+      if (!silent) {
+        setError("Error de conexión: " + ((e as Error)?.message || "Error desconocido"));
+      }
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }, []);
 
@@ -152,8 +224,22 @@ export function RagInterface() {
   }, [loadCollections]);
 
   /* ---- fuentes de la colección seleccionada ----
-     Se recargan al cambiar de colección y cada vez que se recarga la lista
-     (después de subir, agregar o borrar). */
+     Carga inicial al cambiar de colección (con spinner). Las
+     actualizaciones posteriores (mutaciones y vivo durante la subida)
+     usan fetchSources + setSources directo, sin spinner. */
+  const fetchSources = useCallback(async (name: string): Promise<Source[] | null> => {
+    try {
+      const resp = await fetch(`${API}/rag/collections/${encodeURIComponent(name)}/sources`);
+      const data = await resp.json();
+      if (data.status === "success") {
+        return (data.data?.sources || []) as Source[];
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  }, []);
+
   useEffect(() => {
     if (!selected) {
       setSources([]);
@@ -162,22 +248,16 @@ export function RagInterface() {
     }
     let cancelled = false;
     setSourcesLoading(true);
-    fetch(`${API}/rag/collections/${encodeURIComponent(selected)}/sources`)
-      .then((resp) => resp.json())
-      .then((data) => {
+    fetchSources(selected)
+      .then((result) => {
         if (cancelled) return;
-        if (data.status === "success") {
-          setSources(data.data?.sources || []);
+        if (result !== null) {
+          setSources(result);
           setSourcesError(null);
         } else {
           setSources([]);
-          setSourcesError(data.message || "Error al listar las fuentes.");
+          setSourcesError("Error al listar las fuentes.");
         }
-      })
-      .catch((e) => {
-        if (cancelled) return;
-        setSources([]);
-        setSourcesError("Error de conexión: " + ((e as Error)?.message || "Error desconocido"));
       })
       .finally(() => {
         if (!cancelled) setSourcesLoading(false);
@@ -185,7 +265,49 @@ export function RagInterface() {
     return () => {
       cancelled = true;
     };
-  }, [selected, collections]);
+  }, [selected, fetchSources]);
+
+  // Generación de la subida en curso: invalida refrescos vivos tardíos
+  // para que no pisen el estado final (done/cancel/error).
+  const uploadRunRef = useRef(0);
+  // Espejo de la colección visible: evita que el vivo de una subida
+  // escriba Fuentes de otra colección si el usuario cambia en el medio.
+  const selectedRef = useRef<string | null>(selected);
+  selectedRef.current = selected;
+
+  /* Recarga Fuentes sin spinner (null = error: se conserva lo previo).
+     Solo aplica si la corrida sigue vigente y la colección sigue
+     siendo la visible. */
+  const reloadSources = useCallback(async (name: string, run?: number) => {
+    if (selectedRef.current !== name) return;
+    if (run !== undefined && uploadRunRef.current !== run) return;
+    const srcs = await fetchSources(name);
+    if (selectedRef.current !== name) return;
+    if (run !== undefined && uploadRunRef.current !== run) return;
+    if (srcs === null) return;
+    setSources(srcs);
+    setSourcesError(null);
+  }, [fetchSources]);
+
+  /* Refresco silencioso (sin spinners) del sidebar y Fuentes durante
+     la subida. Cada setState se aplica solo si la corrida sigue vigente
+     y la colección sigue visible: un GET tardío nunca pisa el estado
+     final ni la vista de otra colección. */
+  const refreshLiveCounts = useCallback(async (name: string, run: number) => {
+    if (uploadRunRef.current !== run) return;
+    try {
+      const resp = await fetch(`${API}/rag/collections`);
+      const data = await resp.json();
+      if (uploadRunRef.current !== run) return;
+      if (data.status === "success") {
+        setCollections(data.data?.collections || []);
+      }
+    } catch {
+      // Vivo: si falla, se reintenta en la próxima tanda.
+    }
+    if (uploadRunRef.current !== run) return;
+    await reloadSources(name, run);
+  }, [reloadSources]);
 
   /* ---- eliminar una fuente ---- */
   const handleDeleteSource = useCallback(
@@ -204,6 +326,7 @@ export function RagInterface() {
           setResultType("success");
           setResultMsg(data.message || "Fuente eliminada.");
           await loadCollections();
+          await reloadSources(selected);
         } else {
           setResultType("error");
           setResultMsg(data.message || "Error al eliminar la fuente.");
@@ -213,7 +336,7 @@ export function RagInterface() {
         setResultMsg("Error de conexión: " + ((e as Error)?.message || "Error desconocido"));
       }
     },
-    [selected, loadCollections],
+    [selected, loadCollections, reloadSources],
   );
 
   /* ---- crear colección ---- */
@@ -254,6 +377,11 @@ export function RagInterface() {
 
   /* ---- editar nombre/descripción de la colección seleccionada ---- */
   const selectedMeta = collections.find((c) => c.name === selected) || null;
+  const selectedDescription =
+    typeof selectedMeta?.metadata?.description === "string" ? selectedMeta.metadata.description : "";
+  // El botón solo se habilita si hay cambios respecto a lo guardado.
+  const editChanged =
+    editName.trim() !== (selected || "") || editDescription !== selectedDescription;
   const handleEditCollection = useCallback(async () => {
     if (ragBlocked) return;
     if (!selected) return;
@@ -358,47 +486,195 @@ export function RagInterface() {
     return () => clearTimeout(timer);
   }, [fileWarning]);
 
-  /* ---- subir archivos ---- */
+  /* ---- subir archivos (SSE: un evento por tanda) ---- */
   const handleUploadFiles = useCallback(async () => {
     if (ragBlocked) return;
     if (!selected || files.length === 0) return;
+    // Segunda corrida superpuesta: se ignora (el botón se deshabilita,
+    // pero un doble click llega antes del re-render).
+    if (uploadBusyRef.current) return;
+    uploadBusyRef.current = true;
+    uploadRunRef.current += 1;
+    const run = uploadRunRef.current;
+    // Reinicia cronómetro y resumen anterior.
+    setLastUploadSecs(null);
+    setUploadElapsed(0);
+    uploadStartRef.current = Date.now();
+    if (uploadTimerRef.current !== null) {
+      window.clearInterval(uploadTimerRef.current);
+    }
+    uploadTimerRef.current = window.setInterval(() => {
+      setUploadElapsed(Math.floor((Date.now() - uploadStartRef.current) / 1000));
+    }, 1000);
     setProcessing(true);
     setResultMsg(null);
     setResultType(null);
+    setUploadProgress(null);
+    // El frontend genera el upload_id y lo manda en el request: el cancel
+    // funciona desde el segundo cero, antes del primer evento SSE.
+    const newUploadId = crypto.randomUUID();
+    setUploadId(newUploadId);
+    setUploading(true);
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+    // Fuera del try para que el catch sepa si ya hubo evento final.
+    let terminal = false;
     try {
       const form = new FormData();
       files.forEach((f) => form.append("files", f));
       form.append("chunk_size", String(appliedChunk));
       form.append("overlap", String(appliedOverlap));
+      form.append("upload_id", newUploadId);
       const resp = await fetch(`${API}/rag/collections/${encodeURIComponent(selected)}/files`, {
         method: "POST",
         body: form,
+        signal: controller.signal,
       });
-      const data = await resp.json();
-      if (data.status === "success") {
-        const processed: ProcessedItem[] = data.data?.processed || [];
-        const errors: ProcessedItem[] = data.data?.errors || [];
-        const okCount = processed.length;
-        const errCount = errors.length;
-        setResultType(errCount > 0 ? "error" : "success");
-        setResultMsg(
-          errCount > 0
-            ? `${okCount} archivo(s) procesado(s), ${errCount} con error.`
-            : `${okCount} archivo(s) procesado(s) en "${selected}".`,
-        );
-        setFiles([]);
-        await loadCollections();
-      } else {
+      if (!resp.ok || !resp.body) {
+        const text = await resp.text().catch(() => "");
         setResultType("error");
-        setResultMsg(data.message || "Error al subir archivos.");
+        setResultMsg(text || "Error al subir archivos.");
+        return;
+      }
+      const reader = resp.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let finished = false;
+      try {
+        while (!finished) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const parts = buffer.split("\n\n");
+          buffer = parts.pop() || "";
+          for (const part of parts) {
+            for (const line of part.split("\n")) {
+              if (!line.startsWith("data: ")) continue;
+              const data = line.slice(6);
+              if (data === "[DONE]") {
+                finished = true;
+                break;
+              }
+              let evt: Record<string, unknown>;
+              try {
+                evt = JSON.parse(data) as Record<string, unknown>;
+              } catch {
+                continue;
+              }
+              if (evt.type === "file" || evt.type === "progress") {
+                if (evt.type === "file" && evt.upload_id) {
+                  setUploadId(String(evt.upload_id));
+                }
+                setUploadProgress({
+                  filename: String(evt.filename || ""),
+                  batch: Number(evt.batch || 0),
+                  total: Number(evt.type === "file" ? evt.batches || 0 : evt.total || 0),
+                });
+                if (evt.type === "progress") {
+                  // Vivo: sidebar y Fuentes con lo ya guardado en Chroma.
+                  await refreshLiveCounts(selected, run);
+                }
+              } else if (evt.type === "cancelled") {
+                terminal = true;
+                uploadRunRef.current += 1;
+                setResultType("success");
+                const deleted = Number(evt.deleted || 0);
+                setResultMsg(
+                  deleted > 0
+                    ? `Subida cancelada. Se descartaron ${deleted} fragmento(s) parcial(es) de esta subida.`
+                    : "Subida cancelada. No se guardó contenido.",
+                );
+                setUploadProgress(null);
+                setUploadId(null);
+                await loadCollections();
+                await reloadSources(selected);
+              } else if (evt.type === "done") {
+                terminal = true;
+                uploadRunRef.current += 1;
+                const processed = (evt.processed as ProcessedItem[]) || [];
+                const errors = (evt.errors as ProcessedItem[]) || [];
+                const okCount = processed.length;
+                const errCount = errors.length;
+                setResultType(errCount > 0 ? "error" : "success");
+                setResultMsg(
+                  errCount > 0
+                    ? `${okCount} archivo(s) procesado(s), ${errCount} con error.`
+                    : `${okCount} archivo(s) procesado(s) en "${selected}".`,
+                );
+                setFiles([]);
+                setUploadProgress(null);
+                setUploadId(null);
+                setLastUploadSecs(Math.floor((Date.now() - uploadStartRef.current) / 1000));
+                await loadCollections();
+                await reloadSources(selected);
+              } else if (evt.type === "error") {
+                terminal = true;
+                uploadRunRef.current += 1;
+                setResultType("error");
+                setResultMsg(String(evt.message || "Error al subir archivos."));
+                setUploadProgress(null);
+                setUploadId(null);
+              }
+            }
+          }
+        }
+      } finally {
+        reader.releaseLock();
+      }
+      if (!terminal) {
+        // El stream se cortó sin evento final: no dejar el botón en "Cancelar".
+        setUploadProgress(null);
+        setUploadId(null);
       }
     } catch (e) {
-      setResultType("error");
-      setResultMsg("Error de conexión: " + ((e as Error)?.message || "Error desconocido"));
+      uploadRunRef.current += 1;
+      if ((e as Error)?.name === "AbortError") {
+        // Cancel del usuario: el stream se cortó a propósito. El backend
+        // ya recibió el flag y borra lo parcial de esta subida en fondo.
+        // Si el done/error ya había llegado, no se pisa el mensaje final.
+        if (!terminal) {
+          setResultType("success");
+          setResultMsg("Subida cancelada.");
+        }
+        setUploadProgress(null);
+        setUploadId(null);
+        await loadCollections();
+        if (selected) await reloadSources(selected);
+      } else {
+        setResultType("error");
+        setResultMsg("Error de conexión: " + ((e as Error)?.message || "Error desconocido"));
+        setUploadProgress(null);
+        setUploadId(null);
+      }
     } finally {
+      if (uploadTimerRef.current !== null) {
+        window.clearInterval(uploadTimerRef.current);
+        uploadTimerRef.current = null;
+      }
       setProcessing(false);
+      setUploading(false);
+      uploadAbortRef.current = null;
+      uploadBusyRef.current = false;
     }
-  }, [selected, files, loadCollections, ragBlocked, appliedChunk, appliedOverlap]);
+  }, [selected, files, loadCollections, refreshLiveCounts, reloadSources, ragBlocked, appliedChunk, appliedOverlap]);
+
+  /* ---- cancelar subida en curso ---- */
+  const handleCancelUpload = useCallback(async () => {
+    if (!selected || !uploadId) return;
+    if (!window.confirm("¿Cancelar la subida? Se borrará lo que ya se subió en esta tanda.")) return;
+    // 1. Avisar al backend para que borre lo parcial de esta subida.
+    // Sin await: el abort no espera al POST.
+    fetch(
+      `${API}/rag/collections/${encodeURIComponent(selected)}/uploads/${encodeURIComponent(uploadId)}/cancel`,
+      { method: "POST" },
+    ).catch(() => {
+      // Igual se aborta: el backend detecta la desconexión y no guarda
+      // nada nuevo (lo parcial previo queda para retomar con reintento).
+    });
+    // 2. Cortar el stream ya mismo: el botón vuelve al estado original
+    // sin esperar a que el backend termine la extracción en curso.
+    uploadAbortRef.current?.abort();
+  }, [selected, uploadId]);
 
   /* ---- agregar URL ---- */
   const handleAddUrl = useCallback(async () => {
@@ -420,6 +696,7 @@ export function RagInterface() {
         setResultMsg(`Página web agregada a "${selected}" (${data.data?.chunks ?? 0} chunks).`);
         setUrl("");
         await loadCollections();
+        await reloadSources(selected);
       } else {
         setResultType("error");
         setResultMsg(data.message || "Error al agregar la URL.");
@@ -430,7 +707,7 @@ export function RagInterface() {
     } finally {
       setProcessing(false);
     }
-  }, [selected, url, loadCollections, ragBlocked, appliedChunk, appliedOverlap]);
+  }, [selected, url, loadCollections, reloadSources, ragBlocked, appliedChunk, appliedOverlap]);
 
   /* ---- render ---- */
   return (
@@ -603,7 +880,7 @@ export function RagInterface() {
                       className="w-full rounded-lg border border-app-border bg-white px-2 py-1 text-xs text-app-text focus:outline-none focus:ring-2 focus:ring-app-primary-light"
                     />
                   </div>
-                  <Button type="button" onClick={handleEditCollection} variant="gradient" className="w-full" disabled={editing}>
+                  <Button type="button" onClick={handleEditCollection} variant="gradient" className="w-full" disabled={editing || !editChanged}>
                     {editing ? "Guardando..." : "Guardar cambios"}
                   </Button>
                 </div>
@@ -641,9 +918,14 @@ export function RagInterface() {
                       className="w-full rounded-lg border border-app-border bg-white px-2 py-1 text-xs text-app-text focus:outline-none focus:ring-2 focus:ring-app-primary-light"
                     />
                   </div>
-                  <Button type="button" onClick={handleApplyChunking} variant="gradient" className="w-full">
+                  <Button type="button" onClick={handleApplyChunking} variant="gradient" className="w-full" disabled={!chunkingDirty}>
                     Aplicar
                   </Button>
+                  {draftOverLimit && (
+                    <p className="text-xs text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+                      El chunk total (tamaño + 2 × overlap) no puede superar 25.000 caracteres (ventana del modelo de embeddings).
+                    </p>
+                  )}
                 </div>
               </Collapsible>
 
@@ -766,12 +1048,64 @@ export function RagInterface() {
 
                 <button
                   type="button"
-                  onClick={handleUploadFiles}
-                  disabled={processing || files.length === 0 || ragBlocked === true}
-                  className="w-full bg-gradient-to-r from-[#4f46e5] to-[#8b5cf6] text-white text-sm font-medium px-4 py-2 rounded-lg hover:opacity-90 disabled:opacity-50"
+                  onClick={uploading ? handleCancelUpload : handleUploadFiles}
+                  disabled={uploading ? false : processing || files.length === 0 || ragBlocked === true}
+                  className={
+                    uploading
+                      ? "w-full bg-[#f97316] hover:bg-[#ea580c] text-white text-sm font-medium px-4 py-2 rounded-lg disabled:opacity-50"
+                      : "w-full bg-gradient-to-r from-[#4f46e5] to-[#8b5cf6] text-white text-sm font-medium px-4 py-2 rounded-lg hover:opacity-90 disabled:opacity-50"
+                  }
                 >
-                  {processing ? "Procesando..." : "Subir archivos"}
+                  {uploading ? "Cancelar subida" : processing ? "Procesando..." : "Subir archivos"}
                 </button>
+
+                {(uploading || processing) && !uploadProgress && (
+                  <div className="space-y-1 bg-white border border-gray-200 rounded-lg px-3 py-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <TypingIndicator label="Preparando archivos…" />
+                      <span className="text-xs text-app-text-secondary tabular-nums">
+                        {formatElapsed(uploadElapsed)}
+                      </span>
+                    </div>
+                  </div>
+                )}
+                {/* La barra solo existe mientras el botón no es "Subir
+                    archivos": se oculta exactamente cuando el botón vuelve
+                    (cancel, done, error o corte), aunque quede progreso
+                    rancio de una corrida superpuesta. */}
+                {(uploading || processing) && uploadProgress && (
+                  <div className="space-y-1 bg-white border border-gray-200 rounded-lg px-3 py-2">
+                    <p className="text-xs text-gray-600 truncate">
+                      {uploadProgress.filename} — tanda {uploadProgress.batch} de {uploadProgress.total}
+                    </p>
+                    <div className="h-2 bg-gray-100 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-gradient-to-r from-[#4f46e5] to-[#8b5cf6] transition-all"
+                        style={{
+                          width: `${uploadProgress.total > 0 ? Math.round((uploadProgress.batch / uploadProgress.total) * 100) : 0}%`,
+                        }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <TypingIndicator label="Procesando…" />
+                      <span className="text-xs text-app-text-secondary tabular-nums">
+                        {formatElapsed(uploadElapsed)}
+                      </span>
+                    </div>
+                  </div>
+                )}
+                {!(uploading || processing) && lastUploadSecs !== null && (
+                  <div className="space-y-1 bg-white border border-gray-200 rounded-lg px-3 py-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs text-app-text-secondary ml-1">
+                        Procesado
+                      </span>
+                      <span className="text-xs text-app-text-secondary tabular-nums">
+                        {formatElapsed(lastUploadSecs)}
+                      </span>
+                    </div>
+                  </div>
+                )}
               </section>
 
               {/* Páginas web */}

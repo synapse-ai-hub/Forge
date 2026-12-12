@@ -35,6 +35,7 @@ import type { AgentInfo } from "../services/configService";
 import sessionService, {
   type SessionChatConfig,
   type SessionMessage,
+  type RagSource,
 } from "../services/sessionService";
 import approvalService from "../services/approvalService";
 import { MemoryApprovalModal, type PendingMemoryApproval } from "../components/MemoryApprovalModal";
@@ -53,6 +54,7 @@ import {
   withOptionalMediaAccept,
 } from "../utils/fileAttachments";
 import { FileChip, FileWarningBanner, MessageRow } from "../components/chatBlocks";
+import { isSafeHttpUrl } from "../components/SourceCitationModal";
 import { ContextGauge } from "../components/ContextGauge";
 import { useSessionFeedback } from "./useSessionFeedback";
 import type { Message, SubagentEvent, SubagentStep, ContentBlock } from "../App";
@@ -126,8 +128,86 @@ function formatNotificationDate(iso: string): string {
 }
 
 /* ------------------------------------------------------------------ */
+/*  Seed per-agent session resources from the agent YAML              */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Seed the session entry for an agent from its YAML resources.
+ *
+ * Only fills `agent_resources[agent.name]` when the session has no entry
+ * for that agent yet; existing entries (including user edits) are never
+ * touched. The values are the same `resources` payload the agents endpoint
+ * serves, so the panel shows the YAML permissions and the runtime (which
+ * already falls back to the YAML when nothing is selected) agrees.
+ *
+ * @param cfg - Current session chat config.
+ * @param agent - Agent whose YAML resources seed the entry.
+ * @returns The same config when an entry exists, or a seeded copy.
+ */
+function seedAgentResources(cfg: SessionChatConfig, agent: AgentInfo): SessionChatConfig {
+  if (cfg.agent_resources?.[agent.name]) return cfg;
+  return {
+    ...cfg,
+    agent_resources: {
+      ...(cfg.agent_resources || {}),
+      [agent.name]: {
+        agentes: [...agent.resources.agentes],
+        tools: [...agent.resources.tools],
+        skills: [...agent.resources.skills],
+        rag: [...agent.resources.rag],
+      },
+    },
+  };
+}
+
+/* ------------------------------------------------------------------ */
 /*  Main Component                                                    */
 /* ------------------------------------------------------------------ */
+
+/**
+ * Normalize the SSE `sources` payload into a list of RAG sources.
+ *
+ * @param raw - Raw `content` of the `sources` event.
+ * @returns The normalized sources, or null when the payload is unusable.
+ */
+function parseRagSources(raw: unknown): RagSource[] | null {
+  try {
+    const container =
+      typeof raw === "object" && raw !== null && "sources" in raw
+        ? (raw as { sources: unknown }).sources
+        : raw;
+    if (!Array.isArray(container)) return null;
+    return container.map((item) => {
+      const entry =
+        typeof item === "object" && item !== null
+          ? (item as Record<string, unknown>)
+          : {};
+      return {
+        id: typeof entry.id === "string" ? entry.id : "",
+        collection:
+          typeof entry.collection === "string" && entry.collection
+            ? entry.collection
+            : null,
+        url:
+          typeof entry.url === "string" && isSafeHttpUrl(entry.url)
+            ? entry.url
+            : null,
+        filename: typeof entry.filename === "string" ? entry.filename : "",
+        chunk_number:
+          typeof entry.chunk_number === "number" ? entry.chunk_number : 0,
+        source_number:
+          typeof entry.source_number === "number" &&
+          Number.isInteger(entry.source_number) &&
+          entry.source_number >= 1
+            ? entry.source_number
+            : null,
+        excerpt: typeof entry.excerpt === "string" ? entry.excerpt : undefined,
+      };
+    });
+  } catch {
+    return null;
+  }
+}
 
 interface ChatInterfaceProps {
   messages: Message[];
@@ -785,21 +865,36 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     if (chatConfig.target.type === "router") {
       const firstAgent = availableAgents[0];
       if (firstAgent) {
-        onChatConfigChange({
-          ...chatConfig,
-          target: { type: "agent", name: firstAgent.name },
-          resources: chatConfig.resources,
-        });
+        onChatConfigChange(
+          seedAgentResources(
+            {
+              ...chatConfig,
+              target: { type: "agent", name: firstAgent.name },
+              resources: chatConfig.resources,
+            },
+            firstAgent,
+          ),
+        );
       }
       return;
     }
     const nextAgent = availableAgents[selectedIndex + 1];
+    if (nextAgent) {
+      onChatConfigChange(
+        seedAgentResources(
+          {
+            ...chatConfig,
+            target: { type: "agent", name: nextAgent.name },
+            resources: chatConfig.resources,
+          },
+          nextAgent,
+        ),
+      );
+      return;
+    }
     onChatConfigChange({
       ...chatConfig,
-      target: nextAgent
-        ? { type: "agent", name: nextAgent.name }
-        : { type: "router", name: null },
-      ...(nextAgent ? { resources: chatConfig.resources } : {}),
+      target: { type: "router", name: null },
     });
   }, [availableAgents, chatConfig, onChatConfigChange]);
 
@@ -1263,6 +1358,19 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
             }
             break;
 
+          case "sources": {
+            const parsed = parseRagSources(event.content);
+            if (parsed) {
+              const snapshot = [...parsed];
+              setMessages((prev) =>
+                prev.map((m) =>
+                  m.id === assistantId ? { ...m, sources: snapshot } : m,
+                ),
+              );
+            }
+            break;
+          }
+
           case "session_title":
             if (activeSessionId && typeof event.content === "string") {
               onSessionTitleUpdate?.(activeSessionId, event.content);
@@ -1434,6 +1542,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
                     })),
                     subagentEvents: undefined,
                     turn: finalTurn.turn_number ?? streamedTurn ?? undefined,
+                    sources: finalTurn.sources ?? undefined,
                     isStreaming: false,
                     retryNotice: null,
                   }

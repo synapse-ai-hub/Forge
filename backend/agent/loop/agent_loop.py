@@ -80,6 +80,10 @@ from backend.agent.utils.media_content import (
     extract_assistant_media,
     render_media_block,
 )
+from backend.agent.utils.rag_sources import (
+    accumulate_rag_sources,
+    extract_rag_sources,
+)
 from backend.agent.utils.media_inputs import (
     build_delegated_media_user_content,
     build_multimodal_user_content,
@@ -238,6 +242,10 @@ class AgentLoop:
             - ``{"type": "reasoning", "content": str}`` — reasoning fragment.
             - ``{"type": "tool_call", "content": {"name", "args"}}`` — tool.
             - ``{"type": "tool_result", "content": {"name", "result"}}``.
+            - ``{"type": "sources", "content": {"sources": [...]}}`` — RAG
+              citation sources accumulated in this turn (same pattern as
+              generated-media events); emitted once with the final
+              message when the turn used the ``rag`` tool.
             - ``{"type": "subagent_call", "content": {"agent_name", "prompt"}}``.
             - ``{"type": "subagent_result", "content": {"agent_name", "result"}}``.
             - ``{"type": "subagent_event", "content": ...}`` — progress of a sub-agent.
@@ -271,6 +279,7 @@ class AgentLoop:
         title_task: asyncio.Task | None = None
         delegated_media_for_turn: list[dict[str, Any]] = []
         generated_media_for_turn: list[dict[str, Any]] = []
+        rag_sources_for_turn: list[dict[str, Any]] = []
 
         try:
             # Use the injected instances (creators pass CreatorSessionManager).
@@ -431,6 +440,12 @@ class AgentLoop:
                 effective_provider = parameters["provider"]
             if isinstance(effective_provider, str):
                 effective_provider = effective_provider.strip() or None
+
+            # Track the turn's effective model/provider on the shared Tools
+            # instance (same pattern as _current_session_id above) so tools
+            # running isolated LLM calls (rag) use the session's model.
+            agent.tools._current_model = model
+            agent.tools._current_provider = effective_provider
 
             # Validate structured output against the effective model. If the
             # model declaratively does not support it, fall back to text
@@ -1909,6 +1924,8 @@ class AgentLoop:
                     agent.tools._stream_cancel_event = stream_cancel_event
                     agent.tools._current_tool_permissions = tool_permissions or {}
                     agent.tools._current_skill_permissions = caller_skill_permissions
+                    agent.tools._current_model = model
+                    agent.tools._current_provider = effective_provider
 
                     # --- Re-resolve model after subagents (task tool) ---
                     # A subagent may have used a different model and liberated it.
@@ -2100,6 +2117,23 @@ class AgentLoop:
                             "result": result_data,
                         })
 
+                        # SPEC-3: accumulate RAG citation sources for the
+                        # turn. Every successful direct ``rag`` call appends
+                        # its ``data.sources`` in commit order (deduplicated
+                        # by id); sub-agent sources stay in the child session.
+                        if (
+                            tc.get("name") == "rag"
+                            and isinstance(result_data, dict)
+                            and result_data.get("status") != "error"
+                        ):
+                            try:
+                                accumulate_rag_sources(
+                                    rag_sources_for_turn,
+                                    extract_rag_sources(result_data),
+                                )
+                            except Exception:
+                                pass
+
                     # Update assistant message with tool_results so frontend can display them on history load
                     session_manager.update_message_tool_results(session_id, turn_number, tool_results, step=step)
 
@@ -2285,6 +2319,18 @@ class AgentLoop:
                     yield (
                         f"data: {json.dumps({'type': media_block['type'], 'content': media_payload}, ensure_ascii=False)}\n\n"
                     )
+
+                # SPEC-3: emit turn-level RAG sources next to the final
+                # message (same pattern as generated-media events). The
+                # frontend (SPEC-4) maps ASCII [N] citations to this list
+                # by source_number.
+                if rag_sources_for_turn:
+                    try:
+                        yield (
+                            f"data: {json.dumps({'type': 'sources', 'content': {'sources': rag_sources_for_turn}}, ensure_ascii=False)}\n\n"
+                        )
+                    except Exception:
+                        pass
 
                 # --- 6c-bis. Index the completed turn into long-term memory ---
                 # Fire-and-forget: runs in the background, never blocks or

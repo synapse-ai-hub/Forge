@@ -53,7 +53,11 @@ class ResourceCommandsMixin:
             )
 
             available["skills"] = [str(s.get("name")) for s in (get_skills_list() or []) if s.get("name")]
-            available["tools"] = [str(t.get("name")) for t in (get_tools_list() or []) if t.get("name")]
+            available["tools"] = [
+                str(t.get("name"))
+                for t in (get_tools_list() or [])
+                if t.get("name") and str(t.get("name")) != "rag"
+            ]
             available["agentes"] = [str(a.get("name")) for a in (get_agents_list() or []) if a.get("name")]
         except Exception as exc:
             logger.warning("No se pudieron listar recursos: %s", exc)
@@ -261,6 +265,15 @@ class ResourceCommandsMixin:
         if field not in _RESOURCE_FIELDS:
             await self.send_message(chat_id, "Flujo inválido, empezá de nuevo con /recursos.")
             return
+        if self._is_manual_rag(field, [t for t in text.split(",")]):
+            self._mode_data[chat_id] = {"recursos_field": field}
+            self._awaiting[chat_id] = "recursos_valor"
+            await self.send_message(
+                chat_id,
+                "La tool `rag` no se elige a mano: se activa sola al elegir "
+                "una colección (campo `rag`) y se saca sola al vaciarlo.",
+            )
+            return
         stripped = text.strip()
         if stripped.lower() in ("limpiar", "limpiar todo", "todo"):
             await self._apply_recursos(chat_id, "limpiar")
@@ -310,6 +323,11 @@ class ResourceCommandsMixin:
                 final.append(name)
         for name in wanted_remove:
             final = [x for x in final if x != name]
+        if field == "tools":
+            # The `rag` tool follows the collections (it may be in the
+            # current values): drop it here so the direct path does not
+            # mistake it for a hand pick; `_mutate` re-adds it.
+            final = [x for x in final if x != "rag"]
         await self._apply_recursos(chat_id, f"{field}={','.join(final)}")
 
     def _resolve_resource_name(self, name: str, available: list[str]) -> str | None:
@@ -362,6 +380,11 @@ class ResourceCommandsMixin:
         if field not in _RESOURCE_FIELDS:
             return None, f"Campo inválido. Usá: {', '.join(_RESOURCE_FIELDS)}."
         tokens = [n.strip() for n in names.split(",") if n.strip()]
+        if self._is_manual_rag(field, tokens):
+            return None, (
+                "La tool `rag` no se elige a mano: se activa sola al elegir "
+                "una colección (campo `rag`) y se saca sola al vaciarlo."
+            )
         available = self._available_resources().get(field, [])
         if not tokens:
             return {field: []}, None
@@ -397,8 +420,11 @@ class ResourceCommandsMixin:
     def _mutate_recursos_config(self, cfg: SessionChatConfig, fields: dict[str, list[str]]) -> str:
         """Apply parsed resource fields to a chat configuration.
 
-        Same scope rule as the UI resources panel: ``resources`` when the
+        Same storage as the UI resources panel: ``resources`` when the
         target is the router, ``agent_resources[name]`` when it is an agent.
+        The ``rag`` tool follows the collections like in the UI: it is
+        added to ``tools`` when at least one collection is selected and
+        removed when none is, and it can never be picked by hand.
 
         Args:
             cfg: Configuration to mutate in place.
@@ -414,13 +440,56 @@ class ResourceCommandsMixin:
             data = res.model_dump(mode="json") if res is not None else {f: [] for f in _RESOURCE_FIELDS}
             for f, vals in fields.items():
                 data[f] = vals
+            data["tools"] = self._sync_rag_tool(data.get("tools"), data.get("rag"))
             cfg.agent_resources[cfg.target.name] = SessionResources.model_validate(data)
             return f"agente {cfg.target.name}"
         data = cfg.resources.model_dump(mode="json")
         for f, vals in fields.items():
             data[f] = vals
+        data["tools"] = self._sync_rag_tool(data.get("tools"), data.get("rag"))
         cfg.resources = SessionResources.model_validate(data)
         return "router"
+
+    @staticmethod
+    def _sync_rag_tool(tools: object, rag: object) -> list[str]:
+        """Couple the ``rag`` tool to the selected collections.
+
+        Mirrors the UI ``ResourceCards`` behavior: the tool is added when
+        at least one collection is selected and removed when none is.
+
+        Args:
+            tools: Current tools list (anything else is dropped).
+            rag: Current collections list.
+
+        Returns:
+            The tools list with ``rag`` synced to the collections.
+        """
+        names = [t for t in tools if isinstance(t, str)] if isinstance(tools, list) else []
+        names = [t for t in names if t != "rag"]
+        if isinstance(rag, list) and any(isinstance(c, str) and c for c in rag):
+            names.append("rag")
+        return names
+
+    @staticmethod
+    def _is_manual_rag(field: str, tokens: list[str]) -> bool:
+        """Tell whether the user tries to pick the ``rag`` tool by hand.
+
+        Args:
+            field: Resource field being edited.
+            tokens: Raw user tokens (``-`` prefix allowed for removals).
+
+        Returns:
+            True when the field is ``tools`` and any token names ``rag``.
+        """
+        if field != "tools":
+            return False
+        for token in tokens:
+            text = token.strip()
+            if text.startswith("-"):
+                text = text[1:].strip()
+            if text.lower() == "rag":
+                return True
+        return False
 
     async def _apply_recursos(self, chat_id: int, text: str) -> None:
         """Apply a resource change from ``"<campo>=<n1,n2>"`` or ``"limpiar"``.

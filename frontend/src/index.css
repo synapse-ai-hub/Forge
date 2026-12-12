@@ -150,9 +150,13 @@ body {
 .markdown-content a {
   background-color: var(--color-app-primary);
   color: var(--color-app-primary-text);
-  text-decoration: underline;
+  text-decoration: none;
   padding: 0 2px;
   border-radius: 3px;
+}
+.markdown-content a[data-citation],
+.markdown-content a[data-citation]:hover {
+  text-decoration: none;
 }
 .markdown-content blockquote {
   border-left: 4px solid var(--color-app-border);

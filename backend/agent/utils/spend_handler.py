@@ -752,6 +752,74 @@ def record_external_usage(
         return False
 
 
+def record_external_detail(
+    kind: str,
+    provider: str | None,
+    model: str | None,
+    units: int = 1,
+    duration: float | None = None,
+    prompt_tokens: int = 0,
+    completion_tokens: int = 0,
+    session_id: str | None = None,
+    turn_number: int | None = None,
+    step: int | None = None,
+) -> bool:
+    """Record a detail-only row in ``external_usage`` (no ``spend`` touch).
+
+    For calls whose spend is already recorded elsewhere (e.g. an LLM call
+    via ``_record_spend`` inside ``llm_process``). Aggregating here too
+    would double count the cost in the billing tabs, which read only the
+    ``spend`` table.
+
+    Args:
+        kind: Usage kind (e.g. ``"rerank"``).
+        provider: The provider name.
+        model: The model identifier.
+        units: Processed units this call counts (default 1).
+        duration: Measured wall-clock seconds for the call, if known.
+        prompt_tokens: Input tokens reported by the call.
+        completion_tokens: Output tokens reported by the call.
+        session_id: Optional session identifier if called within a chat turn.
+        turn_number: Optional turn number if called within a chat turn.
+        step: Optional step number if called within a chat turn.
+
+    Returns:
+        True if the row was recorded successfully, False otherwise.
+    """
+    try:
+        kind_value = (kind or "").strip().lower()
+        provider_value = (provider or "unknown").strip()
+        model_value = (model or "unknown").strip()
+        units_value = units or 0
+        prompt_value = int(prompt_tokens or 0)
+        completion_value = int(completion_tokens or 0)
+        now = datetime.now().isoformat()
+
+        if session_id is None or turn_number is None:
+            try:
+                from backend.agent.utils.error_logger import get_error_context
+                ctx = get_error_context()
+                if ctx:
+                    if session_id is None:
+                        session_id = ctx.get("session_id")
+                    if turn_number is None:
+                        turn_number = ctx.get("turn_number")
+            except Exception:
+                pass
+
+        with db_transaction() as conn:
+            conn.execute(
+                load_query("spend/insert_external_detail.sql"),
+                (kind_value, provider_value, model_value, units_value, prompt_value, completion_value, duration, session_id, turn_number, step, now),
+            )
+        return True
+
+    except Exception as e:
+        log_error(str(e), source="spend_handler.py:record_external_detail")
+        logger.error("Failed to record external detail: %s", e)
+        return False
+
+
 def record_creator_call(
     caller: str,
     provider: str | None,

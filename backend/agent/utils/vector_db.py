@@ -22,8 +22,10 @@ Typical usage::
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from typing import Any
+import time
+from typing import Any, AsyncIterator, Callable
 
 import chromadb
 from chromadb import Documents, EmbeddingFunction, Embeddings
@@ -35,18 +37,93 @@ from backend.agent.utils.error_logger import log_error
 logger = logging.getLogger(__name__)
 
 _DEFAULT_MODEL = "gemini-embedding-2"
-_BATCH_SIZE = 32  # texts per embeddings request
+# Presupuesto por request de embeddings: ~30000 tokens de cuota por minuto
+# a ~3 chars/token, con margen. Se acumulan chunks enteros hasta el tope.
+_EMBED_BATCH_CHAR_BUDGET = 100000
+# Tope de textos por request: la API batchEmbedContents acepta como máximo
+# 100 requests por llamada. Se aplica junto al presupuesto por caracteres.
+_EMBED_BATCH_MAX_TEXTS = 100
+
+
+def _valid_source_number(value: Any) -> int | None:
+    """Validate a stored source_number.
+
+    Args:
+        value: Raw metadata value.
+
+    Returns:
+        The number when it is an int >= 1 (numeric strings and
+        integral floats accepted), else None.
+    """
+    try:
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, float):
+            if not value.is_integer():
+                return None
+            value = int(value)
+        if isinstance(value, int):
+            return value if value >= 1 else None
+        if isinstance(value, str):
+            parsed = int(value.strip())
+            return parsed if parsed >= 1 else None
+        return None
+    except (TypeError, ValueError):
+        return None
+
+
+def split_char_batches(
+    texts: list[str],
+    budget: int = _EMBED_BATCH_CHAR_BUDGET,
+    max_texts: int = _EMBED_BATCH_MAX_TEXTS,
+) -> list[list[str]]:
+    """Split texts into batches capped by total characters and count.
+
+    Whole texts only, never truncated: texts accumulate until adding the
+    next one would exceed ``budget`` or the batch already holds
+    ``max_texts`` texts. A single text larger than the budget goes alone.
+
+    Args:
+        texts: Texts to batch.
+        budget: Maximum characters per batch.
+        max_texts: Maximum texts per batch (API limit).
+
+    Returns:
+        List of batches (each a list of texts).
+    """
+    try:
+        batches: list[list[str]] = []
+        current: list[str] = []
+        total = 0
+        for text in texts:
+            size = len(text or "")
+            if current and (total + size > budget or len(current) >= max_texts):
+                batches.append(current)
+                current = []
+                total = 0
+            current.append(text)
+            total += size
+        if current:
+            batches.append(current)
+        return batches
+    except Exception:
+        # Fallback defensivo: partir por conteo para no violar nunca el
+        # límite de 100 requests por llamada de la API.
+        step = max(1, max_texts)
+        return [texts[i:i + step] for i in range(0, len(texts), step)] if texts else []
 
 
 class GeminiEmbeddingFunction(EmbeddingFunction[Documents]):
     """Chroma embedding function backed by the Gemini Embedding 2 API.
 
-    Sends texts in batches to ``client.models.embed_content`` using the
-    ``google-genai`` SDK and returns the resulting vectors.
+    Sends texts in batches capped by total characters
+    (``_EMBED_BATCH_CHAR_BUDGET``, whole texts only) and by count
+    (``_EMBED_BATCH_MAX_TEXTS``, API limit) to
+    ``client.models.embed_content`` using the ``google-genai`` SDK
+    and returns the resulting vectors.
 
     Attributes:
         model_name: Gemini embedding model identifier.
-        batch_size: Maximum number of texts sent per request.
     """
 
     def __init__(self, api_key: str, model_name: str = _DEFAULT_MODEL) -> None:
@@ -79,11 +156,7 @@ class GeminiEmbeddingFunction(EmbeddingFunction[Documents]):
 
         vectors: list[list[float]] = []
         try:
-            for start in range(0, len(input), _BATCH_SIZE):
-                batch = list(input[start:start + _BATCH_SIZE])
-                # gemini-embedding-2 is multimodal: a plain list in ``contents``
-                # is ONE input and returns ONE aggregated vector. Wrapping each
-                # text in its own Content gives one vector per text.
+            for batch in split_char_batches(list(input)):
                 resp = self.client.models.embed_content(
                     model=self.model_name,
                     contents=[
@@ -491,6 +564,8 @@ class VectorDB:
                 embeds everything up front before touching the collection).
         """
         col = self.get_collection(collection_name)
+        if metadatas is not None:
+            metadatas = self.prepare_source_numbers(collection_name, ids, metadatas)
         col.add(
             ids=ids,
             documents=documents,
@@ -502,6 +577,260 @@ class VectorDB:
             len(ids),
             collection_name,
         )
+
+    def existing_ids(
+        self,
+        collection_name: str,
+        ids: list[str],
+    ) -> set[str]:
+        """Return which of the given IDs are already stored.
+
+        Args:
+            collection_name: Collection to check.
+            ids: IDs to look up.
+
+        Returns:
+            Subset of ``ids`` already present in the collection.
+        """
+        try:
+            if not ids:
+                return set()
+            col = self.get_collection(collection_name)
+            data = col.get(ids=list(ids), include=[])
+            return set(data.get("ids") or [])
+        except Exception as e:
+            logger.warning("No se pudo verificar IDs existentes: %s", e)
+            return set()
+
+    def max_source_number(self, collection_name: str) -> int:
+        """Return the highest stored source_number in a collection.
+
+        Args:
+            collection_name: Collection to scan.
+
+        Returns:
+            Highest valid ``source_number`` found, or 0 when the
+            collection holds none (empty or pre-numbering chunks).
+        """
+        highest = 0
+        try:
+            col = self.get_collection(collection_name)
+            data = col.get(include=["metadatas"])
+            for meta in (data.get("metadatas") or []):
+                number = _valid_source_number((meta or {}).get("source_number"))
+                if number is not None and number > highest:
+                    highest = number
+        except Exception as e:
+            logger.warning(
+                "No se pudo leer source_number de '%s': %s", collection_name, e
+            )
+        return highest
+
+    def prepare_source_numbers(
+        self,
+        collection_name: str,
+        ids: list[str],
+        metadatas: list[dict[str, Any]] | None,
+    ) -> list[dict[str, Any]] | None:
+        """Fill missing source_number values, continuing the collection counter.
+
+        Numbers are per collection, incremental from 1: new chunks take
+        ``max + 1`` in input order. Ids already stored keep their metadata
+        untouched (resume-safe); explicit valid numbers are kept and the
+        counter moves past them so later chunks never collide.
+
+        Args:
+            collection_name: Target collection.
+            ids: Chunk ids in ingestion order.
+            metadatas: Metadata per chunk (None = nothing to number).
+
+        Returns:
+            New metadata list with numbers filled, or None when the
+            input was None. Never raises: on any failure the input is
+            returned unchanged.
+        """
+        if metadatas is None:
+            return None
+        try:
+            col = self.get_collection(collection_name)
+            try:
+                stored = set(
+                    (col.get(ids=list(ids), include=[]) or {}).get("ids") or []
+                )
+            except Exception:
+                stored = set()
+            next_number = self.max_source_number(collection_name) + 1
+            prepared: list[dict[str, Any]] = []
+            for doc_id, meta in zip(ids, metadatas):
+                current = dict(meta) if isinstance(meta, dict) else {}
+                if doc_id in stored:
+                    prepared.append(current)
+                    continue
+                explicit = _valid_source_number(current.get("source_number"))
+                if explicit is not None and explicit >= next_number:
+                    next_number = explicit + 1
+                    prepared.append(current)
+                    continue
+                # Missing, stale or colliding numbers take a fresh one:
+                # uniqueness within the collection always wins.
+                current["source_number"] = next_number
+                next_number += 1
+                prepared.append(current)
+            return prepared
+        except Exception as e:
+            logger.warning(
+                "No se pudo numerar chunks de '%s': %s", collection_name, e
+            )
+            return list(metadatas)
+
+    async def add_documents_batched(
+        self,
+        collection_name: str,
+        ids: list[str],
+        documents: list[str],
+        metadatas: list[dict[str, Any]] | None = None,
+        batch_char_budget: int = _EMBED_BATCH_CHAR_BUDGET,
+        pace_seconds: float = 60.0,
+        safety_seconds: float = 2.0,
+        max_retries: int = 2,
+        should_cancel: Callable[[], bool] | None = None,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Add documents batch by batch, persisting each batch.
+
+        Batches hold whole texts up to ``batch_char_budget`` characters
+        and at most ``_EMBED_BATCH_MAX_TEXTS`` texts (API limit).
+        IDs already stored are skipped, so retrying resumes where it
+        stopped without re-vectorizing. Each embedding batch starts at
+        least ``pace_seconds + safety_seconds`` after the previous
+        embedding batch started (per-minute embedding quota).
+
+        When ``should_cancel`` is provided it is polled before every
+        batch and during the pacing waits (1s granularity); a ``True``
+        result raises ``asyncio.CancelledError`` so the caller can stop
+        and clean up.
+
+        Args:
+            collection_name: Target collection.
+            ids: Stable unique IDs (one per document).
+            documents: Texts to index.
+            metadatas: Optional metadata per document.
+            batch_char_budget: Maximum characters per batch.
+            pace_seconds: Minimum gap between embedding batches.
+            safety_seconds: Extra margin added to the gap.
+            max_retries: Retries per batch before raising.
+            should_cancel: Optional callback; ``True`` cancels the upload.
+
+        Yields:
+            Progress dicts ``{batch, total, chunks, embedded,
+            embedded_ids}`` per batch (``embedded_ids`` holds only the
+            IDs newly stored by that batch).
+
+        Raises:
+            asyncio.CancelledError: If ``should_cancel`` returns ``True``.
+            RuntimeError: If a batch still fails after ``max_retries``.
+            ValueError: If ``ids``/``documents``/``metadatas`` lengths differ.
+        """
+        if len(ids) != len(documents) or (
+            metadatas is not None and len(metadatas) != len(documents)
+        ):
+            raise ValueError("ids, documents y metadatas deben tener el mismo largo.")
+        if metadatas is not None:
+            metadatas = self.prepare_source_numbers(
+                collection_name, list(ids), list(metadatas)
+            )
+        col = self.get_collection(collection_name)
+        batches = split_char_batches(list(documents), budget=batch_char_budget)
+        total = len(batches)
+        if total == 0:
+            return
+
+        async def _paced_sleep(seconds: float) -> None:
+            """Sleep in 1s steps so a cancel request takes effect quickly."""
+            end = time.monotonic() + max(0.0, seconds)
+            while True:
+                if should_cancel is not None and should_cancel():
+                    raise asyncio.CancelledError("upload cancelled by user")
+                remaining = end - time.monotonic()
+                if remaining <= 0:
+                    return
+                await asyncio.sleep(min(1.0, remaining))
+
+        try:
+            stored = await asyncio.to_thread(self.existing_ids, collection_name, list(ids))
+        except Exception:
+            stored = set()
+        # Map each batch back to its document indexes (same split rule).
+        index = 0
+        last_embed_start: float | None = None
+        for number, batch_docs in enumerate(batches, 1):
+            if should_cancel is not None and should_cancel():
+                raise asyncio.CancelledError("upload cancelled by user")
+            batch_ids = list(ids[index:index + len(batch_docs)])
+            batch_metas = (
+                list(metadatas[index:index + len(batch_docs)])
+                if metadatas is not None else None
+            )
+            index += len(batch_docs)
+            pending = [
+                (doc_id, doc, meta)
+                for doc_id, doc, meta in zip(
+                    batch_ids,
+                    batch_docs,
+                    batch_metas if batch_metas is not None else [None] * len(batch_ids),
+                )
+                if doc_id not in stored
+            ]
+            embedded = 0
+            new_ids: list[str] = []
+            if pending:
+                if last_embed_start is not None:
+                    wait = (last_embed_start + pace_seconds + safety_seconds) - time.monotonic()
+                    if wait > 0:
+                        await _paced_sleep(wait)
+                new_ids = [doc_id for doc_id, _, _ in pending]
+                new_docs = [doc for _, doc, _ in pending]
+                new_metas = (
+                    [meta for _, _, meta in pending]
+                    if batch_metas is not None else None
+                )
+                attempt = 0
+                while True:
+                    try:
+                        last_embed_start = time.monotonic()
+                        await asyncio.to_thread(
+                            col.add,
+                            ids=new_ids,
+                            documents=new_docs,
+                            metadatas=new_metas,
+                        )
+                        break
+                    except Exception as e:
+                        attempt += 1
+                        if attempt > max_retries:
+                            raise RuntimeError(
+                                f"No se pudo guardar la tanda {number}/{total}: {e}"
+                            ) from e
+                        await _paced_sleep(pace_seconds + safety_seconds)
+                stored.update(new_ids)
+                embedded = len(new_ids)
+                logger.info(
+                    "Tanda %d/%d guardada en '%s' (%d chunks).",
+                    number,
+                    total,
+                    collection_name,
+                    embedded,
+                )
+            yield {
+                "batch": number,
+                "total": total,
+                "chunks": len(batch_ids),
+                "embedded": embedded,
+                "embedded_ids": list(new_ids),
+            }
+        # A cancel arriving during the last in-flight batch must still
+        # surface: otherwise the caller would report success.
+        if should_cancel is not None and should_cancel():
+            raise asyncio.CancelledError("upload cancelled by user")
 
     def update_documents(
         self,
@@ -670,3 +999,16 @@ def get_vector_db() -> VectorDB:
     if _db_singleton is None:
         _db_singleton = VectorDB()
     return _db_singleton
+
+
+def reset_vector_db() -> None:
+    """Drop the shared VectorDB instance so it rebuilds on next use.
+
+    Called when the Google API key changes: the embedding function holds
+    a ``genai.Client`` bound to the key active at creation time, so the
+    cached instance must be discarded for the new key to take effect.
+    The next :func:`get_vector_db` call recreates it (raising
+    ``ValueError`` if no key is configured).
+    """
+    global _db_singleton
+    _db_singleton = None

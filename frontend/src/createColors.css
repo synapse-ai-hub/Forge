@@ -39,7 +39,7 @@
      ese mismo índigo, así que sin esto fondo y letra quedaban iguales. */
   background-color: transparent;
   color: #4f46e5;
-  text-decoration: underline;
+  text-decoration: none;
   padding: 0;
 }
 .markdown-content blockquote {

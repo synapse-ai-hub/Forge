@@ -105,6 +105,20 @@ export interface VideoBlock {
 
 export type ContentBlock = TextBlock | ReasoningBlock | ToolBlock | ImageBlock | AudioBlock | VideoBlock;
 
+/** Single RAG source backing an ASCII citation (matched by source_number). */
+export interface RagSource {
+  id: string;
+  /** Collection the chunk belongs to (used to fetch its text on demand). */
+  collection: string | null;
+  url: string | null;
+  filename: string;
+  chunk_number: number;
+  /** Per-collection citable number ([N]); null when the chunk predates numbering. */
+  source_number?: number | null;
+  /** Legacy inline text (old turns); new turns fetch the text from the backend. */
+  excerpt?: string;
+}
+
 export interface SessionMessage {
   id: string;
   type: "user" | "assistant";
@@ -115,6 +129,8 @@ export interface SessionMessage {
   toolCalls?: Array<{ id?: string; name: string; args: Record<string, any> }> | null;
   toolResults?: Array<{ tool_call_id?: string; tool_name: string; result: any }> | null;
   blocks?: ContentBlock[] | null;
+  /** RAG sources for assistant turns (empty when the turn did not use rag). */
+  sources?: RagSource[] | null;
   /** Attached files for user messages (shown as chips) */
   files?: Array<{ id?: number; name: string; size?: number; mime_type?: string | null }> | null;
   /** User message the guardrail blocked (its content is the fixed blocked text). */

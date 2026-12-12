@@ -5,11 +5,11 @@ ProspectingAgent. The logic is:
 
 1. **Base chunk**: fixed size (``chunk_size_chars``), no heuristic cutting.
 2. **Overlap**: extension before/after that CAN cut by heuristic
-   (delimiters ``.``, ``!``, ``?`` and space).
+   (sentence delimiters ``.``, ``!`` and ``?``).
 3. The next base chunk starts where the previous base chunk ended.
 
 The defaults (500/60) produce chunks of roughly 125-150 tokens, well within
-the 512-token document window of the current embedding model
+the 8192-token input limit of the current embedding model
 (``gemini-embedding-2``, served via Gemini Embedding 2 SDK) while
 keeping retrieval granularity fine-grained.
 
@@ -22,13 +22,14 @@ Typical usage::
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import uuid
 from typing import Any
 
 logger = logging.getLogger(__name__)
 
-_DELIMITERS = [".", "!", "?", " "]
+_DELIMITERS = [".", "!", "?"]
 
 
 def _find_best_cut(text: str, start: int, end: int, find_last: bool = False) -> int:
@@ -153,3 +154,23 @@ def chunk_file_content(
         overlap_chars,
     )
     return chunks
+
+
+def stable_chunk_id(source: str, size: int, ov: int, number: int, text: str) -> str:
+    """Build a stable chunk ID so upload retries resume without re-vectorizing.
+
+    Args:
+        source: File name or URL the chunk belongs to.
+        size: Chunk size in chars used for this upload.
+        ov: Overlap in chars used for this upload.
+        number: Chunk number within the source.
+        text: Chunk text.
+
+    Returns:
+        Hex digest identifying this exact chunk.
+    """
+    try:
+        raw = f"{source}|{size}|{ov}|{number}|{text}".encode("utf-8")
+        return hashlib.sha1(raw).hexdigest()
+    except Exception:
+        return str(uuid.uuid4())
