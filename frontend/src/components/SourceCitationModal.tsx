@@ -70,26 +70,29 @@ export function SourceCitationModal({ source, index, onClose }: SourceCitationMo
       setChunkText(null);
       return;
     }
-    let cancelled = false;
+    const controller = new AbortController();
     setLoadingChunk(true);
     setChunkText(null);
     fetch(
-      `${API_BASE_URL}/api/rag/collections/${encodeURIComponent(collection)}/chunks/${encodeURIComponent(chunkId)}`
+      `${API_BASE_URL}/api/rag/collections/${encodeURIComponent(collection)}/chunks/${encodeURIComponent(chunkId)}`,
+      { signal: controller.signal }
     )
-      .then((response) => response.json())
+      .then((response) => {
+        if (!response.ok) throw new Error(`Chunk request failed: ${response.status}`);
+        return response.json();
+      })
       .then((payload) => {
-        if (cancelled) return;
         const document = payload?.data?.document;
         setChunkText(typeof document === "string" && document ? document : null);
       })
-      .catch(() => {
-        if (!cancelled) setChunkText(null);
+      .catch((err) => {
+        if (err?.name !== "AbortError") setChunkText(null);
       })
       .finally(() => {
-        if (!cancelled) setLoadingChunk(false);
+        if (!controller.signal.aborted) setLoadingChunk(false);
       });
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [open, hasSafeUrl, source?.collection, source?.id]);
 
