@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 
+from collections.abc import Callable
 from pathlib import Path
 
 from .input_handler import get_user_input
@@ -18,7 +19,11 @@ from .logo_handler import handle_logo
 from .placeholder_handler import replace_all_placeholders
 
 
-def run(target_dir: str, config: dict | None = None) -> None:
+def run(
+    target_dir: str,
+    config: dict | None = None,
+    on_step: Callable[[int, int], None] | None = None,
+) -> None:
     """Execute the full init pipeline inside *target_dir*.
 
     When *config* is provided the pipeline uses it directly (GUI mode)
@@ -30,6 +35,8 @@ def run(target_dir: str, config: dict | None = None) -> None:
         target_dir: Absolute or relative path to the (empty) project directory.
         config: Pre-collected configuration dict (from GUI). When ``None``
             the pipeline prompts via terminal.
+        on_step: Optional callback ``on_step(done, total)`` invoked after
+            each of the 11 steps (used by the GUI progress bar).
     """
     target = Path(target_dir).resolve()
     created_dir = False
@@ -43,6 +50,15 @@ def run(target_dir: str, config: dict | None = None) -> None:
     print("  synapseForge — Init Pipeline")
     print("=" * 60)
 
+    def _report(done: int) -> None:
+        """Notify progress to the optional callback.
+
+        Args:
+            done: Number of the finished step (1-based).
+        """
+        if on_step is not None:
+            on_step(done, 11)
+
     try:
         # Step 1: User input
         if config is None:
@@ -50,52 +66,73 @@ def run(target_dir: str, config: dict | None = None) -> None:
             config = get_user_input()
         else:
             print("\n[1/11] Using provided configuration ...")
+        _report(1)
 
         # Step 2: Download & extract template
         print("\n[2/11] Downloading & extracting template ...")
         extract_template(target)
+        _report(2)
 
         # Step 3: Create virtual environment
         print("\n[3/11] Creating virtual environment ...")
         venv_path = setup_venv(target, config["repo"])
+        _report(3)
 
         # Step 4: Install Python requirements
         print("\n[4/11] Installing Python requirements ...")
         install_requirements(venv_path, target)
+        _report(4)
 
         # Step 5: npm install
         print("\n[5/11] Installing npm dependencies ...")
         _run_npm_install(target)
+        _report(5)
 
         # Step 6: Copy logos
         print("\n[6/11] Copying logos ...")
         company_logo_dest = target / "frontend" / "src" / "assets" / "logo_empresa.png"
-        handle_logo(config, company_logo_dest, config_key="logo.path")
         company_logo_root = target / "src" / "logo_empresa.png"
-        handle_logo(config, company_logo_root, config_key="logo.path")
+        company_src = config.get("logo", {}).get("path")
+        if company_src:
+            handle_logo(config, company_logo_dest, config_key="logo.path")
+            handle_logo(config, company_logo_root, config_key="logo.path")
+        elif config.get("logo_cliente"):
+            # No company logo: reuse the client logo for the README only,
+            # so it is not duplicated in the sidebar (which already shows
+            # the client logo in the header).
+            print("  No company logo: using client logo for README only ...")
+            handle_logo(config, company_logo_root, config_key="logo_cliente")
+        else:
+            print("  WARNING: no logos provided, skipping")
         client_logo_dest = target / "frontend" / "src" / "assets" / "logo_cliente.png"
         handle_logo(config, client_logo_dest, config_key="logo_cliente")
+        _report(6)
 
         # Step 7: Generate .ico from client logo
         print("\n[7/11] Generating favicon (.ico) ...")
         _run_generate_ico(venv_path, client_logo_dest)
+        _report(7)
 
         # Step 8: Extract colors from client logo
         print("\n[8/11] Resolving colors ...")
         _resolve_colors(config, client_logo_dest)
+        _report(8)
 
         # Step 9: Save user config (colors already in dict)
         print("\n[9/11] Saving configuration ...")
         save_config(target, config)
+        _report(9)
 
         # Step 10: Replace placeholders
         print("\n[10/11] Replacing placeholders ...")
         replace_all_placeholders(target, config)
+        _report(10)
 
         # Step 11: Initialize database schema (ddl_setup)
         print("\n[11/11] Initializing database schema (ddl_setup) and help collection ...")
         run_ddl_setup(target, venv_path)
         run_seed_collections(target, venv_path)
+        _report(11)
 
     except Exception as exc:
         print(f"\n  ERROR: Init failed at step — {exc}")

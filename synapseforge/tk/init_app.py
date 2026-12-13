@@ -104,6 +104,9 @@ def _set_app_user_model_id() -> None:
 _set_app_user_model_id()
 
 
+_BASE_TITLE = "synapseForge — Init"
+
+
 class InitApp:
     """GUI for collecting project configuration for synapseforge init."""
 
@@ -115,10 +118,14 @@ class InitApp:
         """
         self.target_dir = target_dir
         self.result: Optional[Dict[str, Any]] = None
+        self._running = False
+        self._current_step = 0
+        self._total_steps = 11
+        self._spin_index = 0
 
         # Crear la ventana
         self.root = tk.Tk()
-        self.root.title("synapseForge — Init")
+        self.root.title(_BASE_TITLE)
         self.root.resizable(False, False)
 
         # ── Configurar el ícono (con retraso para asegurar que la ventana esté lista) ──
@@ -133,14 +140,30 @@ class InitApp:
 
         self._build_project_tab()
         self._build_logos_tab()
+        self._desc_labels: list = []
         self._build_colors_tab()
 
         # ── Bottom frame (progress + buttons) ────────────────────────
         bottom = ttk.Frame(self.root)
         bottom.pack(fill="x", padx=10, pady=(0, 10))
 
-        self.progress = ttk.Progressbar(bottom, mode="indeterminate", length=400)
-        self.progress.pack(side="left", fill="x", expand=True, padx=(0, 10))
+        # Custom canvas bar: ttk styling is ignored on some Windows
+        # themes/PCs (bar renders green), canvas guarantees violet.
+        self._bar_fraction = 0.0
+        self._bar_canvas = tk.Canvas(
+            bottom, height=16, width=100, bg="#E5E7EB",
+            highlightthickness=1, highlightbackground="#D1D5DB",
+        )
+        self._bar_canvas.pack(side="left", fill="x", expand=True, padx=(0, 6))
+        self._bar_fill = self._bar_canvas.create_rectangle(
+            0, 0, 0, 18, fill="#8B5CF6", outline=""
+        )
+        self._bar_canvas.bind("<Configure>", lambda _e: self._draw_bar())
+
+        self.spinner_label = ttk.Label(bottom, text="", font=("", 9), width=2, anchor="center")
+        self.spinner_label.pack(side="left", padx=(0, 2))
+        self.progress_label = ttk.Label(bottom, text="", font=("", 9), width=4, anchor="e")
+        self.progress_label.pack(side="left", padx=(0, 10))
 
         self.btn_cancel = ttk.Button(bottom, text="Cancelar", command=self._on_cancel)
         self.btn_cancel.pack(side="right", padx=(5, 0))
@@ -149,7 +172,7 @@ class InitApp:
         self.btn_submit.pack(side="right")
 
         # ── Center window ────────────────────────────────────────────
-        self._center(640, 800)
+        self._center(640, 690)
 
     # ──────────────────────────────────────────────────────────────────
     # Configuración robusta del ícono usando ctypes
@@ -241,8 +264,8 @@ class InitApp:
         tab = ttk.Frame(self.notebook, padding=15)
         self.notebook.add(tab, text="Logos")
 
-        # ── Logo empresa (required) ──────────────────────────────────
-        ttk.Label(tab, text="Logo de la empresa (para README) *").grid(
+        # ── Logo empresa (optional, falls back to client logo) ──────
+        ttk.Label(tab, text="Logo de la empresa (para README)").grid(
             row=0, column=0, sticky="w", pady=3
         )
         self._logo_path_var = tk.StringVar()
@@ -253,8 +276,8 @@ class InitApp:
             row=0, column=2, pady=3
         )
 
-        # ── Logo cliente (optional) ──────────────────────────────────
-        ttk.Label(tab, text="Logo del cliente (para la app)").grid(
+        # ── Logo cliente (required) ──────────────────────────────────
+        ttk.Label(tab, text="Logo del cliente (para la app) *").grid(
             row=1, column=0, sticky="w", pady=(15, 3)
         )
         self._logo_cliente_var = tk.StringVar()
@@ -303,10 +326,10 @@ class InitApp:
         for i, (key, desc) in enumerate(COLOR_TAB_FIELDS, start=1):
             row = i * 2
 
-            # Explanation (wraps so it doesn't push the selector out of view)
-            ttk.Label(tab, text=desc, wraplength=420, justify="left").grid(
-                row=row, column=0, columnspan=4, sticky="w", pady=(6, 0), padx=(0, 8)
-            )
+            # Explanation (wraps to the real tab width so it never clips)
+            lbl = ttk.Label(tab, text=desc, wraplength=420, justify="left")
+            lbl.grid(row=row, column=0, columnspan=4, sticky="w", pady=(6, 0), padx=(0, 8))
+            self._desc_labels.append(lbl)
 
             # Preview square (16×16)
             cv = tk.Canvas(tab, width=18, height=18, highlightthickness=1,
@@ -341,6 +364,18 @@ class InitApp:
             font=("", 8, "italic"),
             foreground="#888",
         ).grid(row=len(COLOR_TAB_FIELDS) * 2 + 3, column=0, columnspan=4, sticky="w")
+
+        tab.bind("<Configure>", self._fit_descriptions)
+
+    def _fit_descriptions(self, event) -> None:
+        """Adjust description wraplength to the real tab width.
+
+        Args:
+            event: Configure event carrying the current tab width.
+        """
+        width = max(200, event.width - 40)
+        for lbl in self._desc_labels:
+            lbl.configure(wraplength=width)
 
     def _pick_color(self, key: str) -> None:
         """Open OS color chooser, fill entry and update preview.
@@ -402,26 +437,31 @@ class InitApp:
                 return None
             config[key] = val
 
-        # ── Logo empresa ──────────────────────────────────────────────
-        logo_path = self._logo_path_var.get().strip()
-        if not logo_path:
+        # ── Logo cliente (required) ─────────────────────────────────
+        logo_cliente = self._logo_cliente_var.get().strip()
+        if not logo_cliente:
             messagebox.showwarning("Campo requerido",
-                                   "El logo de la empresa es obligatorio.", parent=self.root)
+                                   "El logo del cliente es obligatorio.", parent=self.root)
             return None
         from pathlib import Path
-        logo_resolved = Path(logo_path).resolve()
-        if not logo_resolved.is_file():
+        logo_cliente_resolved = Path(logo_cliente).resolve()
+        if not logo_cliente_resolved.is_file():
             messagebox.showwarning("Archivo no encontrado",
-                                   f"No se encontró: {logo_resolved}", parent=self.root)
+                                   f"No se encontró: {logo_cliente_resolved}", parent=self.root)
             return None
+        config["logo_cliente"] = str(logo_cliente_resolved)
 
-        config["logo"] = {
-            "path": str(logo_resolved),
-        }
-
-        # ── Logo cliente ──────────────────────────────────────────────
-        logo_cliente = self._logo_cliente_var.get().strip()
-        config["logo_cliente"] = logo_cliente or None
+        # ── Logo empresa (optional, falls back to client logo for README only)
+        logo_path = self._logo_path_var.get().strip()
+        if logo_path:
+            logo_resolved = Path(logo_path).resolve()
+            if not logo_resolved.is_file():
+                messagebox.showwarning("Archivo no encontrado",
+                                       f"No se encontró: {logo_resolved}", parent=self.root)
+                return None
+            config["logo"] = {"path": str(logo_resolved)}
+        else:
+            config["logo"] = {"path": ""}
 
         # ── Colors (required) ─────────────────────────────────────────
         colors: Dict[str, str] = {}
@@ -458,13 +498,70 @@ class InitApp:
         if config is None:
             return  # validation failed
 
-        # Disable UI and start progress
+        # Disable UI and reset progress (bar stays empty until Crear)
         self._set_ui_enabled(False)
-        self.progress.start(15)
+        self._bar_fraction = 0.0
+        self._draw_bar()
+        self.spinner_label.config(text="")
+        self.progress_label.config(text="")
+        self._current_step = 0
+        self._running = True
+        self._spin_index = 0
+        self._animate_spinner()
 
         # Run pipeline in daemon thread
         t = threading.Thread(target=self._run_pipeline, args=(config,), daemon=True)
         t.start()
+
+    def _animate_spinner(self) -> None:
+        """Advance the spinner frame while the pipeline runs."""
+        if not self._running:
+            return
+        frames = ["|", "/", "—", "\\"]
+        self._spin_index = (self._spin_index + 1) % len(frames)
+        self._refresh_status()
+        self.root.after(80, self._animate_spinner)
+
+    def _refresh_status(self) -> None:
+        """Redraw the spinner and % label (window title stays fixed)."""
+        frames = ["|", "/", "—", "\\"]
+        if not self._running:
+            return
+        frame = frames[self._spin_index]
+        self.spinner_label.config(text=frame)
+        pct = round(self._bar_fraction * 100)
+        self.progress_label.config(text=f"{pct}%")
+
+    def _on_step(self, done: int, total: int) -> None:
+        """Receive pipeline progress from the worker thread.
+
+        Args:
+            done: Number of the finished step (1-based).
+            total: Total number of steps.
+        """
+        self.root.after(0, lambda d=done, t=total: self._update_progress(d, t))
+
+    def _draw_bar(self) -> None:
+        """Redraw the violet fill according to the stored fraction."""
+        try:
+            w = self._bar_canvas.winfo_width()
+            h = self._bar_canvas.winfo_height()
+            self._bar_canvas.coords(self._bar_fill, 0, 0, w * self._bar_fraction, h)
+        except Exception:
+            pass
+
+    def _update_progress(self, done: int, total: int) -> None:
+        """Update bar, percentage and title (runs in the UI thread).
+
+        Args:
+            done: Number of the finished step (1-based).
+            total: Total number of steps.
+        """
+        self._current_step = done
+        self._total_steps = total
+        self._bar_fraction = done / total if total else 0.0
+        self._draw_bar()
+        self._refresh_status()
 
     def _run_pipeline(self, config: Dict[str, Any]) -> None:
         """Execute init pipeline in background thread.
@@ -474,7 +571,7 @@ class InitApp:
         """
         try:
             from pipeline.init.main import run
-            run(self.target_dir, config=config)
+            run(self.target_dir, config=config, on_step=self._on_step)
             self.result = config
             self.root.after(0, self._on_success)
         except Exception as exc:
@@ -485,7 +582,11 @@ class InitApp:
 
     def _on_success(self) -> None:
         """Tell the user the project was created and close the window."""
-        self.progress.stop()
+        self._running = False
+        self._bar_fraction = 1.0
+        self._draw_bar()
+        self.spinner_label.config(text="")
+        self.progress_label.config(text="100%")
         self.root.destroy()
 
     def _on_error(self, msg: str) -> None:
@@ -494,7 +595,11 @@ class InitApp:
         Args:
             msg: Description of the error.
         """
-        self.progress.stop()
+        self._running = False
+        self._bar_fraction = 0.0
+        self._draw_bar()
+        self.spinner_label.config(text="")
+        self.progress_label.config(text="")
         messagebox.showerror("Error", msg, parent=self.root)
         self._set_ui_enabled(True)
 

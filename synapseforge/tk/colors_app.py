@@ -145,7 +145,7 @@ class ColorsApp:
         ttk.Button(bottom, text="Guardar", command=self._on_save).pack(side="right")
 
         # ── Center ───────────────────────────────────────────────────
-        self._center(660, 800)
+        self._center(660, 615)
 
     # ──────────────────────────────────────────────────────────────────
     # Configuración robusta del ícono usando ctypes

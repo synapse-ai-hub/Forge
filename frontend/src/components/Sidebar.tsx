@@ -65,6 +65,7 @@ export function Sidebar({
   const [pendingSessions, setPendingSessions] = useState<ChatSession[]>([]);
   const [isLoading, setIsLoading] = useState(true);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [logoOk, setLogoOk] = useState(true);
 
   // Other components (e.g. the "configure a provider" banner in the chat)
   // can request the config tab via this window event.
@@ -173,11 +174,14 @@ export function Sidebar({
         className="flex items-center gap-3 px-4 shrink-0 border-b border-app-border bg-white"
         style={{ height: "95px" }}
       >
-        <img
-          src={EmpresaLogo}
-          alt="Logo empresa"
-          className="h-14 sm:h-[75px] w-auto"
-        />
+        {logoOk && (
+          <img
+            src={EmpresaLogo}
+            alt="Logo empresa"
+            className="h-14 sm:h-[75px] w-auto"
+            onError={() => setLogoOk(false)}
+          />
+        )}
         <div className="flex flex-col min-w-0">
           <span className="text-base font-semibold text-app-text truncate">
             {/* @ts-ignore */}
