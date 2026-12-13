@@ -938,15 +938,7 @@ synapseForge run .</code></pre>
         <section id="deploy-cloud">
           <h2>Deploy en cloud</h2>
           <h3>Introducción</h3>
-          <p>Para distribuir el agente como producto terminado, synapseForge ofrece varias modalidades: una <strong>app de escritorio / zip portable</strong> (con el comando <code>launch</code>) o un <strong>contenedor Docker</strong>.</p>
-          <h3>Build con el comando launch</h3>
-          <pre><code>synapseForge launch -p ./mi-proyecto -n "MiApp"</code></pre>
-          <p>Este comando hace tres cosas:</p>
-          <ol>
-            <li><strong>Compila el backend</strong> en un ejecutable standalone que incluye todas las dependencias de Python.</li>
-            <li><strong>Compila el frontend</strong> en archivos estáticos optimizados para producción.</li>
-            <li><strong>Empaqueta todo</strong> en una app de escritorio / zip distribuible: el ejecutable, el frontend compilado, el entorno virtual, el launcher, la configuración, la licencia, el README y la documentación.</li>
-          </ol>
+          <p>Para distribuir el agente como servicio, synapseForge ofrece <strong>contenedor Docker</strong> o despliegue en servidor propio.</p>
           <h3>Checklist previo al build</h3>
           <p>Antes de generar el build, asegurate de que la configuración de producción esté lista:</p>
           <ul>
@@ -976,10 +968,15 @@ synapseForge run .</code></pre>
     }
 }</code></pre>
           <h3>Despliegue con Docker</h3>
-          <p>Si preferís usar contenedores, synapseForge incluye una configuración lista para usar con dos targets:</p>
-          <pre><code>docker compose up -d --build</code></pre>
+          <p>La imagen de Docker preserva los artefactos generados en dev. Todo lo que se encuentra en <code>~/.config/synapseForge/</code> del host (<code>agents/</code>, <code>skills/</code>, <code>tools/</code>, <code>workflows/</code>, <code>knowledge/</code>, <code>mcp.json</code>) se copia dentro de la imagen en <code>/root/.config/synapseForge/</code> al momento del build.</p>
+          <p>Para guardar lo local en la imagen, verificar el contenido de la ruta local y ejecutar el script de build:</p>
+          <pre><code>dir $env:USERPROFILE\.config\synapseForge
+.\docker\docker-up.ps1</code></pre>
+          <p>El script asigna el contexto <code>user_config</code> a la ruta local y ejecuta <code>build + up</code> del servicio <code>backend</code>. Con <code>-db</code> se incluye además un snapshot de <code>agent.db</code>:</p>
+          <pre><code>.\docker\docker-up.ps1 -db</code></pre>
+          <p>La recreación del contenedor a partir de la misma imagen conserva los artefactos. Para actualizarlos, modificar en dev y generar un nuevo build. No existe volumen montado sobre esa ruta.</p>
           <ul>
-            <li><strong><code>app</code></strong> — autocontenido: compila el frontend y lo sirve desde el backend en una sola aplicación. Exponé el puerto 8080 en el host.</li>
+            <li><strong><code>app</code></strong> — autocontenido: compila el frontend y lo sirve desde el backend. Puerto 8080.</li>
             <li><strong><code>backend</code></strong> — solo backend, para despliegues separados (ej. ACI).</li>
           </ul>
           <h3>Plataformas cloud recomendadas</h3>
@@ -988,6 +985,26 @@ synapseForge run .</code></pre>
             <li><strong>Servicios de contenedores</strong> (AWS ECS, Google Cloud Run, Azure Container Apps) — Para escalar según demanda. Pagás solo por lo que usás.</li>
             <li><strong>Plataformas de deploy simplificado</strong> (Fly.io, Railway) — Deploy directo desde el repositorio de Git. Ideales para iterar rápido.</li>
           </ul>
+        </section>
+
+        <section id="deploy-desktop">
+          <h2>Distribución como app de escritorio (zip portable)</h2>
+          <h3>Qué genera el comando launch</h3>
+          <pre><code>synapseForge launch -p ./mi-proyecto -n "MiApp"</code></pre>
+          <p>Genera <code>mi-proyecto-vX.Y.Z.zip</code> con: ejecutable, <code>backend/</code>, <code>frontend/dist/</code>, <code>python/</code> (embebido + dependencias de <code>requirements.txt</code>, incluye Chroma), <code>.env</code>, <code>LICENSE</code>, <code>README.md</code>.</p>
+          <p>El zip no incluye <code>~/.config/synapseForge/</code>. Los artefactos se pasan por separado.</p>
+          <h3>Cómo pasar los artefactos</h3>
+          <ol>
+            <li>En dev, verificar el origen: <code>~/.config/synapseForge/</code> con <code>agents/ skills/ tools/ workflows/ knowledge/ mcp.json config.json</code>.</li>
+            <li>Copiar esas carpetas y archivos al cliente por cualquier vía (junto al zip, drive, etc.). Incluir <code>knowledge/</code> si usa RAG.</li>
+            <li>En la máquina del cliente, copiar el contenido en su ruta local: Windows <code>C:\Users\&lt;cliente&gt;\.config\synapseForge\</code>, Linux <code>~/.config/synapseForge/</code>. No copiar <code>.secret_key</code> ni <code>agent.db</code>.</li>
+          </ol>
+          <h3>Arranque en el cliente</h3>
+          <ol>
+            <li>Descomprimir el zip en la ubicación elegida.</li>
+            <li>Ejecutar el <code>.exe</code> con doble click. Abre el navegador en <code>http://localhost:8080</code>.</li>
+            <li>Cargar las API keys desde Configuración → Providers. Quedan cifradas en la base interna.</li>
+          </ol>
         </section>
 
       </article>
