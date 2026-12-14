@@ -48,6 +48,7 @@ export interface AgentInfo {
     tools: string[];
     skills: string[];
     rag: string[];
+    mcp: string[];
   };
 }
 

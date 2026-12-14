@@ -155,10 +155,11 @@ function seedAgentResources(cfg: SessionChatConfig, agent: AgentInfo): SessionCh
     agent_resources: {
       ...(cfg.agent_resources || {}),
       [agent.name]: {
-        agentes: [...agent.resources.agentes],
-        tools: [...agent.resources.tools],
-        skills: [...agent.resources.skills],
-        rag: [...agent.resources.rag],
+        agentes: [...(agent.resources.agentes ?? [])],
+        tools: [...(agent.resources.tools ?? [])],
+        skills: [...(agent.resources.skills ?? [])],
+        rag: [...(agent.resources.rag ?? [])],
+        mcp: [...(agent.resources.mcp ?? [])],
       },
     },
   };
@@ -1111,6 +1112,8 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       }
 
       const currentFiles = [...outgoingFiles];
+      setInput("");
+      setFiles([]);
       onComposerReset?.();
 
       // Add user message with attached files
@@ -2695,7 +2698,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
                     ? "Grabando audio..."
                     : isProcessingAudio
                       ? "Procesando audio..."
-                  : "Escribí tu consulta... ( / para comandos)"
+                  : "Escribí tu consulta... ( / para cambiar agentes)"
               }
               rows={1}
               className="block w-full resize-none rounded-t-2xl border-0

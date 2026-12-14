@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactElement } from "react";
 import { ChevronDown, ChevronRight, X } from "lucide-react";
-import configService, { type ToolInfo } from "../services/configService";
+import configService, { type McpServerStatus, type ToolInfo } from "../services/configService";
 import type { ResourceKind, ResourceSelection } from "../utils/resourceSelection";
 import { syncRagTool } from "../utils/resourceSelection";
 
@@ -259,7 +259,7 @@ interface ResourceCardsProps {
 
 /**
  * Permission cards of the creators and of the scheduled tasks: agents, tools (with their parameters),
- * skills and RAG collections. What the user picks is mandatory for the creator, which may add others.
+ * skills, RAG collections and MCP servers. What the user picks is mandatory for the creator, which may add others.
  *
  * @param props - Kinds to offer, what is picked and how to change it.
  * @returns The cards.
@@ -269,6 +269,7 @@ export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled =
   const [tools, setTools] = useState<ToolInfo[]>([]);
   const [skills, setSkills] = useState<Option[]>([]);
   const [rag, setRag] = useState<Option[]>([]);
+  const [servers, setServers] = useState<McpServerStatus[]>([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
@@ -278,12 +279,14 @@ export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled =
       kinds.includes("tools") ? configService.getTools().catch(() => []) : Promise.resolve([]),
       kinds.includes("skills") ? configService.getSkills().catch(() => []) : Promise.resolve([]),
       kinds.includes("rag") ? configService.listKnowledge().catch(() => []) : Promise.resolve([]),
-    ]).then(([a, t, s, k]) => {
+      kinds.includes("mcp") ? configService.getMcp().catch(() => ({ servers: [], error: null })) : Promise.resolve({ servers: [], error: null }),
+    ]).then(([a, t, s, k, m]) => {
       if (cancelled) return;
       setAgentes(a as Option[]);
       setTools(t as ToolInfo[]);
       setSkills(s as Option[]);
       setRag((k as string[]).map((name) => ({ name })));
+      setServers((m as { servers: McpServerStatus[] }).servers ?? []);
       setLoading(false);
     });
     return () => {
@@ -308,6 +311,8 @@ export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled =
   const toolOptions = tools.filter((t) => t.name !== "rag");
   /** Picked tools shown in the UI: `rag` stays in the data but is not displayed. */
   const pickedTools = selection.tools.filter((t) => t !== "rag");
+  /** MCP servers offered: every configured server (permitted ones arrive pre-picked via the seed). */
+  const mcpOptions: Option[] = servers.map((s) => ({ name: s.label, description: `Estado: ${s.status}${s.error ? ` — ${s.error}` : ""}` }));
 
   return (
     <div className="space-y-3">
@@ -382,6 +387,19 @@ export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled =
           loading={loading}
           disabled={disabled}
           onChange={(names) => emit({ ...selection, rag: names })}
+        />
+      )}
+      {kinds.includes("mcp") && (
+        <Picker
+          id={`${idPrefix}-mcp`}
+          label="Servidores MCP"
+          showOptionalLabel={showOptionalLabel}
+          hint="Servidores MCP que tiene que usar. Elegir uno habilita todas sus tools."
+          options={mcpOptions}
+          picked={selection.mcp ?? []}
+          loading={loading}
+          disabled={disabled}
+          onChange={(names) => emit({ ...selection, mcp: names })}
         />
       )}
     </div>

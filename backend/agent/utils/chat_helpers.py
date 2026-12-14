@@ -97,7 +97,7 @@ def resolve_direct_agent_config(
         ValueError: If the agent YAML configuration cannot be resolved.
     """
     parameters = agent_config_data(get_agent_parameters(agent_name), "agent parameters")
-    selected = any(resources.get(key) for key in ("agentes", "tools", "skills", "rag"))
+    selected = any(resources.get(key) for key in ("agentes", "tools", "skills", "rag", "mcp"))
     if not selected:
         tool_permissions = agent_config_data(
             get_tool_permissions(agent_name), "agent tool permissions"
@@ -112,6 +112,9 @@ def resolve_direct_agent_config(
         for name in resources.get("tools", [])
         if isinstance(name, str) and name not in ("task", "rag")
     }
+    for label in resources.get("mcp", []):
+        if isinstance(label, str) and label and label not in tool_permissions:
+            tool_permissions[label] = {"*": "allow"}
     agentes_list = [
         name for name in resources.get("agentes", [])
         if isinstance(name, str) and name != agent_name
@@ -236,7 +239,7 @@ def seed_agent_resources(cfg: SessionChatConfig, agent_name: str | None) -> bool
             cfg.agent_resources = {}
         if agent_name in cfg.agent_resources:
             return False
-        from backend.agent.utils.agent_helpers import get_agents_list
+        from backend.agent.utils.agent_helpers import get_agents_list, mcp_labels_for_tools
 
         for item in get_agents_list() or []:
             if not isinstance(item, dict) or item.get("name") != agent_name:
@@ -248,12 +251,14 @@ def seed_agent_resources(cfg: SessionChatConfig, agent_name: str | None) -> bool
                     return []
                 return [n for n in value if isinstance(n, str) and n]
 
+            expanded_tools = _names(raw.get("tools"))
             cfg.agent_resources[agent_name] = SessionResources.model_validate(
                 {
                     "agentes": _names(raw.get("agentes")),
-                    "tools": _names(raw.get("tools")),
+                    "tools": expanded_tools,
                     "skills": _names(raw.get("skills")),
                     "rag": _names(raw.get("rag")),
+                    "mcp": mcp_labels_for_tools(expanded_tools),
                 }
             )
             return True

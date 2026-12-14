@@ -14,6 +14,7 @@ export interface SessionResources {
   tools: string[];
   skills: string[];
   rag: string[];
+  mcp: string[];
 }
 
 export interface SessionChatConfig {
@@ -60,7 +61,7 @@ export const DEFAULT_SESSION_CHAT_CONFIG: SessionChatConfig = {
       voice_format: null,
     },
   },
-  resources: { agentes: [], tools: [], skills: [], rag: [] },
+  resources: { agentes: [], tools: [], skills: [], rag: [], mcp: [] },
 };
 
 export interface TextBlock {

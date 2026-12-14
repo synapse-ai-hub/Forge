@@ -156,11 +156,14 @@ def save_router_selection(selection: dict[str, Any]) -> bool:
         return False
 
 
-def selection_to_router_perms(selection: dict[str, Any]) -> dict[str, dict[str, str]]:
+def selection_to_router_perms(selection: dict[str, Any]) -> dict[str, dict[str, Any]]:
     """Convert the pick lists of the sidebar panel to a permissions dict.
 
     Args:
-        selection: ``{"agentes", "tools", "skills", "rag"}`` lists of names.
+        selection: ``{"agentes", "tools", "skills", "rag", "mcp"}`` lists of
+            names. Each ``mcp`` label becomes a nested group granting every
+            tool of that server (``{label: {"*": "allow"}}``), the same
+            all-or-nothing semantics the agent YAML groups use.
 
     Returns:
         Permissions dict (names mapped to ``"allow"``).
@@ -170,8 +173,15 @@ def selection_to_router_perms(selection: dict[str, Any]) -> dict[str, dict[str, 
             return {}
         return {str(n): "allow" for n in names if isinstance(n, str) and n}
 
+    tools = _allow(selection.get("tools"))
+    mcp = selection.get("mcp")
+    if isinstance(mcp, list):
+        for label in mcp:
+            if isinstance(label, str) and label and label not in tools:
+                tools[label] = {"*": "allow"}
+
     return {
-        "tools": _allow(selection.get("tools")),
+        "tools": tools,
         "tasks": _allow(selection.get("agentes")),
         "skills": _allow(selection.get("skills")),
         "rag": _allow(selection.get("rag")),

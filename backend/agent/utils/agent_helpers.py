@@ -240,7 +240,38 @@ def get_agents_list() -> list[dict[str, Any]]:
                 )
             ),
         }
+        item["resources"]["mcp"] = mcp_labels_for_tools(item["resources"]["tools"])
     return data
+
+
+def mcp_labels_for_tools(tool_names: list[str]) -> list[str]:
+    """Map expanded tool names to their MCP server labels.
+
+    A tool belongs to the server whose label prefixes its name
+    (``<label>_<tool>``), the same convention the registry, the
+    permissions and the UI picker use.
+
+    Args:
+        tool_names: Expanded tool names (as listed in ``resources``).
+
+    Returns:
+        Sorted server labels owning at least one of the tools.
+    """
+    try:
+        from backend.agent.utils.config_dir import load_mcp_servers
+
+        labels = [
+            str(server.get("label"))
+            for server in (load_mcp_servers() or [])
+            if isinstance(server, dict) and server.get("label")
+        ]
+    except Exception as exc:
+        logger.warning("No se pudieron leer los servidores MCP: %s", exc)
+        return []
+    names = [name for name in tool_names if isinstance(name, str) and name]
+    return sorted(
+        {label for label in labels for name in names if name.startswith(label + "_")}
+    )
 
 
 async def get_mcp_list() -> list[dict[str, str | int | None]]:

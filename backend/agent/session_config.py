@@ -16,6 +16,7 @@ class SessionResources(BaseModel):
     tools: list[str] = Field(default_factory=list)
     skills: list[str] = Field(default_factory=list)
     rag: list[str] = Field(default_factory=list)
+    mcp: list[str] = Field(default_factory=list)
 
     @field_validator("tools")
     @classmethod
