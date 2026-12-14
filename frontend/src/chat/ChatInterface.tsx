@@ -3,12 +3,16 @@ import {
   useRef,
   useEffect,
   useCallback,
+  useMemo,
   forwardRef,
   useImperativeHandle,
   type ClipboardEvent,
   type KeyboardEvent,
   type ForwardedRef,
 } from "react";
+import { ChatComposer } from "./ChatComposer";
+import { ChatMessages } from "./ChatMessages";
+import { ChatHeader } from "./ChatHeader";
 import {
   Send,
   Square,
@@ -32,6 +36,7 @@ import LogoImage from "../assets/logo_cliente.png";
 import chatService from "../services/chatService";
 import configService from "../services/configService";
 import type { AgentInfo } from "../services/configService";
+import { API_BASE_URL } from "../config/api";
 import sessionService, {
   type SessionChatConfig,
   type SessionMessage,
@@ -58,7 +63,6 @@ import { isSafeHttpUrl } from "../components/SourceCitationModal";
 import { ContextGauge } from "../components/ContextGauge";
 import { useSessionFeedback } from "./useSessionFeedback";
 import type { Message, SubagentEvent, SubagentStep, ContentBlock } from "../App";
-import { API_BASE_URL } from "../config/api";
 
 /* ------------------------------------------------------------------ */
 /*  Exported welcome message for App initialization                   */
@@ -342,7 +346,6 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   const [isRecordingAudio, setIsRecordingAudio] = useState(false);
   const [isProcessingAudio, setIsProcessingAudio] = useState(false);
   const [recordedAudioFile, setRecordedAudioFile] = useState<File | null>(null);
-  /* Decision gate notice (continuity discard): amber banner above the textarea. */
   const [decisionNotice, setDecisionNotice] = useState<string | null>(null);
   const [contextPercent, setContextPercent] = useState(0);
   const [contextWindow, setContextWindow] = useState<number | null>(null);
@@ -356,6 +359,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   const [currentModel, setCurrentModel] = useState<string | null>(null);
   const [availableAgents, setAvailableAgents] = useState<AgentInfo[]>([]);
   const [agentLoadError, setAgentLoadError] = useState<string | null>(null);
+  const [agentPaletteIndex, setAgentPaletteIndex] = useState(0);
   const agentLoadSequence = useRef(0);
   const selectedAgent = availableAgents.find(
     (item) => item.name === chatConfig.target.name,
@@ -379,12 +383,8 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   );
   /* Bell dropdown: notifications of workflow runs and scheduled tasks. */
   const [showNotifications, setShowNotifications] = useState(false);
-  /* Ids that were unread when the bell opened (opening marks them as read,
-   * but they stay highlighted until it closes). */
   const [freshNotificationIds, setFreshNotificationIds] = useState<number[]>([]);
   const unreadCount = notifications.filter((n) => !n.read).length;
-
-  /** Open or close the bell: opening marks the notifications as read and keeps the new ones highlighted. */
   const toggleNotifications = (): void => {
     if (showNotifications) {
       setShowNotifications(false);
@@ -898,6 +898,146 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     });
   }, [availableAgents, chatConfig, onChatConfigChange]);
 
+  /* ---- slash commands palette (/agent /skill /tool /rag /proveedor /modelo /decision /mcp /workflow) ---- */
+  type SlashKind = "agent";
+  const SLASH_COMMANDS: Array<{ name: string; desc: string; kind: SlashKind }> = [
+    { name: "/agent", desc: "Cambiar agente activo (Router o agente)", kind: "agent" },
+  ];
+  const normalizeSlashCmd = (raw: string): SlashKind | null => {
+    const c = raw.toLowerCase();
+    if (["/agent", "/agente", "/agents", "/agentes"].includes(c)) return "agent";
+    return null;
+  };
+  const slashStarts = input.startsWith("/");
+  const slashSpaceIdx = input.indexOf(" ");
+  const slashRawCmd = !slashStarts ? "" : slashSpaceIdx === -1 ? input : input.slice(0, slashSpaceIdx);
+  const slashQueryRaw = !slashStarts ? "" : slashSpaceIdx === -1 ? "" : input.slice(slashSpaceIdx + 1);
+  const slashQuery = slashQueryRaw.trim().toLowerCase();
+  const slashKind: SlashKind | null = slashStarts ? normalizeSlashCmd(slashRawCmd) : null;
+  const slashIsExact = slashKind !== null && (slashSpaceIdx !== -1 || ["/agent", "/agente", "/agents", "/agentes"].includes(slashRawCmd.toLowerCase()));
+  // When typing a partial like "/sk" show filtered command list (autocomplete).
+  const slashCommandList = slashStarts && !slashIsExact
+    ? SLASH_COMMANDS.filter((c) => c.name.startsWith(slashRawCmd.toLowerCase()) || slashRawCmd === "/")
+    : [];
+  const slashShowsCommands = slashCommandList.length > 0;
+
+  // Solo /agent: no hay prefetch de skills/tools/rag (van por panel Recursos).
+
+  type SlashOption =
+    | { key: string; label: string; sub?: string; badge?: string; dataKind: SlashKind; value: string };
+  // useMemo: antes se filtraba en cada render (incluso al mover flechas),
+  // con muchos agentes/tools eso trababa el keydown (violations 250ms).
+  // Además se limita a 80 para no renderizar cientos de filas.
+  const slashOptions: SlashOption[] = useMemo(() => {
+    const out: SlashOption[] = [];
+    if (slashShowsCommands) {
+      return slashCommandList.map((c) => ({
+        key: c.name, label: c.name, sub: c.desc, dataKind: c.kind, value: c.name,
+      }));
+    }
+    if (slashKind === "agent" && slashIsExact) {
+      const agents = availableAgents.filter((item) => {
+        if (!slashQuery) return true;
+        return item.name.toLowerCase().startsWith(slashQuery);
+      });
+      if (!slashQuery || "router".startsWith(slashQuery)) {
+        out.push({
+          key: "router", label: "Router", sub: "Deriva automáticamente al mejor agente",
+          badge: chatConfig.target.type === "router" ? "actual" : undefined,
+          dataKind: "agent", value: "router",
+        });
+      }
+      for (const a of agents) {
+        out.push({
+          key: a.name, label: a.name, sub: a.description || undefined,
+          badge: chatConfig.target.type === "agent" && chatConfig.target.name === a.name ? "actual" : undefined,
+          dataKind: "agent", value: a.name,
+        });
+        if (out.length >= 80) break;
+      }
+      return out.slice(0, 80);
+    }
+    // Solo /agent.
+    return out;
+  }, [slashShowsCommands, slashCommandList, slashKind, slashIsExact, slashQuery, availableAgents, chatConfig.target]);
+  const slashEmptyExact = slashStarts && slashIsExact && !slashShowsCommands && slashOptions.length === 0;
+  const agentPaletteOpen = slashStarts && (slashOptions.length > 0 || slashEmptyExact);
+  const agentPaletteOptions = slashOptions;
+  const safePaletteIndex = agentPaletteOptions.length === 0
+    ? 0
+    : Math.min(Math.max(agentPaletteIndex, 0), agentPaletteOptions.length - 1);
+  // Refs frescas para el teclado: evitan closures viejos cuando la lista
+  // cambia por fetch async (skills/tools/rag/modelos) entre renders.
+  const paletteOpenRef = useRef(false);
+  paletteOpenRef.current = agentPaletteOpen;
+  const paletteOptionsRef = useRef(agentPaletteOptions);
+  paletteOptionsRef.current = agentPaletteOptions;
+  const paletteIndexRef = useRef(agentPaletteIndex);
+  paletteIndexRef.current = agentPaletteIndex;
+  const selectRef = useRef<(index: number) => void>(() => undefined);
+  // Marcar siempre lo primero al abrir o filtrar: el índice vuelve a 0
+  // cuando cambia el comando o la query, y si la lista se achica.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    setAgentPaletteIndex(0);
+  }, [slashRawCmd, slashQuery]);
+  useEffect(() => {
+    if (agentPaletteIndex >= agentPaletteOptions.length && agentPaletteOptions.length > 0) {
+      setAgentPaletteIndex(0);
+    }
+  }, [agentPaletteOptions.length, agentPaletteIndex]);
+  // Mantener visible el item activo al navegar con flechas.
+  useEffect(() => {
+    if (!agentPaletteOpen) return;
+    requestAnimationFrame(() => {
+      document
+        .querySelector(`[data-palette-idx="${safePaletteIndex}"]`)
+        ?.scrollIntoView({ block: "nearest" });
+    });
+  }, [safePaletteIndex, agentPaletteOpen]);
+  // Sin captura global: todo el teclado va por el textarea (foco siempre
+  // ahí: filas son div no focuseables, botones con tabIndex -1).
+  // Flechas mueven, Espacio/Enter seleccionan agente, Esc cierra.
+
+  const selectAgentPaletteOption = useCallback(
+    (index: number): void => {
+      const option = agentPaletteOptions[index];
+      if (!option) return;
+      // Solo /agent: autocomplete "/agent " o selección directa.
+      if (option.value.startsWith("/")) {
+        setInput(`${option.value} `);
+        setAgentPaletteIndex(0);
+        requestAnimationFrame(() => textareaRef.current?.focus());
+        return;
+      }
+      if (option.value === "router") {
+        onChatConfigChange({ ...chatConfig, target: { type: "router", name: null } });
+      } else {
+        const ag = availableAgents.find((a) => a.name === option.value);
+        if (ag) {
+          onChatConfigChange(seedAgentResources({ ...chatConfig, target: { type: "agent", name: ag.name }, resources: chatConfig.resources }, ag));
+        } else {
+          onChatConfigChange({ ...chatConfig, target: { type: "agent", name: option.value } });
+        }
+      }
+      setAgentPaletteIndex(0);
+      setInput("");
+      requestAnimationFrame(() => textareaRef.current?.focus());
+    },
+    [agentPaletteOptions, chatConfig, onChatConfigChange, availableAgents],
+  );
+  // Asignación síncrona en render (no en efecto): si Space llega entre
+  // render y efecto, el ref ya está fresco y no hace "nada".
+  selectRef.current = selectAgentPaletteOption;
+
+  const handleAgentInputChange = useCallback(
+    (value: string): void => {
+      setInput(value);
+      setAgentPaletteIndex(0);
+    },
+    [],
+  );
+
   /* ---- send message ---- */
   const sendMessage = useCallback(
     async (
@@ -912,7 +1052,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       const _t0 = performance.now();
       // console.log(`[DEBUG_TIEMPO_SSE] sendMessage called — t=${_t0}`);
       const trimmed = text.trim();
-      const outgoingFiles = filesOverride ?? files;
+      const outgoingFiles = filesOverride ?? [];
       if (!trimmed && outgoingFiles.length === 0) return false;
       if (isStreaming) {
         // Telegram origin (chatId present): queue for after the current
@@ -938,32 +1078,16 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
         }
         return false;
       }
-      if (outgoingFiles.length > MAX_FILES) {
-        setFileWarning(`Máximo ${MAX_FILES} archivos permitidos.`);
-        return false;
-      }
-      if (
-        outgoingFiles.reduce((sum, file) => sum + file.size, 0) > MAX_TOTAL_SIZE
-      ) {
-        setFileWarning("Los archivos superan el límite total de 100 MB.");
-        return false;
-      }
+      if (outgoingFiles.length > MAX_FILES) return false;
+      if (outgoingFiles.reduce((sum, file) => sum + file.size, 0) > MAX_TOTAL_SIZE) return false;
       // Telegram images bypass this gate: the backend OCR-fallbacks images
       // for models without image support (same as POST /api/chat), and the
       // bot pre-validation intentionally lets images through, so dropping
       // them here would lose the Telegram message silently.
-      if (!telegramChatId && !imageInputSupported && outgoingFiles.some(isSupportedImageFile)) {
-        setFileWarning("El modelo seleccionado no admite imágenes; quitá las imágenes adjuntas antes de enviar.");
-        return false;
-      }
-      if (!videoInputSupported && outgoingFiles.some(isSupportedVideoFile)) {
-        setFileWarning("El modelo seleccionado no admite videos; quitá los videos adjuntos antes de enviar.");
-        return false;
-      }
-      if (!audioInputSupported && outgoingFiles.some(isSupportedAudioFile)) {
-        setFileWarning("El modelo seleccionado no admite adjuntos de audio; quitá los audios adjuntos antes de enviar.");
-        return false;
-      }
+      // (La validación visible vive en ChatComposer, que sí tiene fileWarning.)
+      if (!telegramChatId && !imageInputSupported && outgoingFiles.some(isSupportedImageFile)) return false;
+      if (!videoInputSupported && outgoingFiles.some(isSupportedVideoFile)) return false;
+      if (!audioInputSupported && outgoingFiles.some(isSupportedAudioFile)) return false;
 
       // Ensure we have a session id for this conversation
       let activeSessionId = telegramSessionId || sessionId;
@@ -986,9 +1110,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
         onSessionStart(telegramSessionId, true);
       }
 
-      setInput("");
       const currentFiles = [...outgoingFiles];
-      setFiles([]);
       onComposerReset?.();
 
       // Add user message with attached files
@@ -1015,9 +1137,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     };
     // console.log(`[DEBUG_TIEMPO_SSE] assistantMessage id: ${assistantMessage.id} — t=${performance.now()}`);
     setMessages((prev) => [...prev, assistantMessage]);
-    // Forzar auto-scroll al enviar mensaje (como ProspectingAgent)
-    setAutoScrollEnabled(true);
-    setDecisionNotice(null);
+    // Auto-scroll lo maneja ChatMessages al cambiar messages.
     setIsStreaming(true);
 
     let accumulatedContent = "";
@@ -1660,6 +1780,8 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   /* ---- send button / Enter ---- */
   const handleSend = useCallback(() => {
     if (chatBlocked || isStreaming || isRecordingAudio || isProcessingAudio) return;
+    // Slash commands are not chat messages: they configure the session.
+    if (input.trim().startsWith("/")) return;
     const recordedAudio = recordedAudioFile;
     if (!recordedAudio) {
       void sendMessage(input);
@@ -1956,6 +2078,87 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   /* ---- keyboard ---- */
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLTextAreaElement>) => {
+      // Usar refs + valor actual del textarea: el callback puede quedar
+      // con un closure viejo justo cuando la lista se actualiza por fetch.
+      const liveValue = e.currentTarget.value;
+      const liveOpen = liveValue.startsWith("/") && paletteOptionsRef.current.length > 0;
+      const open = agentPaletteOpen || liveOpen;
+      if (open) {
+        const len = paletteOptionsRef.current.length || agentPaletteOptions.length;
+        // Letra con lista exacta de agentes (/agent ): no se escribe en el
+        // textarea, reemplaza la inicial del filtro (b -> los que empiezan
+        // con b; después f -> los que empiezan con f). Va antes del chequeo
+        // de lista vacía: si la inicial no encontró nada, la siguiente letra
+        // igual reemplaza en vez de acumularse (f + j = j, no fj).
+        if (
+          e.key.length === 1 &&
+          !e.ctrlKey && !e.metaKey && !e.altKey &&
+          /[a-zA-ZñÑ]/.test(e.key)
+        ) {
+          const spaceIdx = liveValue.indexOf(" ");
+          const rawCmd = spaceIdx === -1 ? liveValue : liveValue.slice(0, spaceIdx);
+          if (spaceIdx !== -1 && normalizeSlashCmd(rawCmd) === "agent") {
+            e.preventDefault();
+            e.stopPropagation();
+            setInput(`${rawCmd} ${e.key.toLowerCase()}`);
+            setAgentPaletteIndex(0);
+            return;
+          }
+        }
+        // Sin opciones: no frenar teclas, que se vea
+        // que no hay nada para elegir en vez de parecer muerto.
+        if (len === 0) {
+          if (e.key === "Escape") {
+            e.preventDefault();
+            e.stopPropagation();
+            setAgentPaletteIndex(0);
+            setInput("");
+          }
+          return;
+        }
+        // Flechas: solo mueven el resaltado, nunca tocan recursos.
+        if (e.key === "ArrowDown") {
+          e.preventDefault();
+          e.stopPropagation();
+          setAgentPaletteIndex((prev) => (prev + 1) % len);
+          return;
+        }
+        if (e.key === "ArrowUp") {
+          e.preventDefault();
+          e.stopPropagation();
+          setAgentPaletteIndex((prev) => (prev - 1 + len) % len);
+          return;
+        }
+        // Espacio: si hay opciones es del desplegable, nunca del textarea.
+        // Hace lo mismo que Enter (toggle/select).
+        if (e.key === " " || (e as unknown as { code?: string }).code === "Space") {
+          e.preventDefault();
+          e.stopPropagation();
+          const idx =
+            paletteIndexRef.current >= 0 && paletteIndexRef.current < len
+              ? paletteIndexRef.current
+              : safePaletteIndex;
+          selectAgentPaletteOption(idx);
+          return;
+        }
+        if (e.key === "Enter" || e.key === "Tab") {
+          e.preventDefault();
+          e.stopPropagation();
+          const idx =
+            paletteIndexRef.current >= 0 && paletteIndexRef.current < len
+              ? paletteIndexRef.current
+              : safePaletteIndex;
+          selectAgentPaletteOption(idx);
+          return;
+        }
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          setAgentPaletteIndex(0);
+          setInput("");
+          return;
+        }
+      }
       if (e.key === "Tab") {
         e.preventDefault();
         cycleChatTarget();
@@ -1966,7 +2169,14 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
         handleSend();
       }
     },
-    [cycleChatTarget, handleSend],
+    [
+      agentPaletteOpen,
+      agentPaletteOptions.length,
+      cycleChatTarget,
+      handleSend,
+      safePaletteIndex,
+      selectAgentPaletteOption,
+    ],
   );
 
   /* ---- render ---- */
@@ -2395,10 +2605,86 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
           />
 
           <div className="relative min-w-0 rounded-2xl border border-app-border bg-white transition-colors focus-within:border-app-primary focus-within:ring-2 focus-within:ring-app-primary/30">
+            {agentPaletteOpen && (
+              <div
+                role="listbox"
+                aria-label="Comandos"
+                className="absolute left-2 right-2 bottom-full z-30 mb-2 max-h-64 overflow-y-auto rounded-xl border border-app-border bg-white shadow-lg"
+              >
+                <p className="px-3 pt-2 text-[11px] font-semibold uppercase tracking-wide text-app-text-secondary">
+                  {slashShowsCommands
+                    ? "Comandos — escribí para filtrar"
+                    : "Agentes — Enter para cambiar"}
+                </p>
+                {agentPaletteOptions.length === 0 ? (
+                  <p className="px-3 py-3 text-sm text-app-text-secondary">
+                    Sin resultados para ese filtro.
+                  </p>
+                ) : (
+                <ul className="py-1">
+                  {agentPaletteOptions.map((option, index) => {
+                    const isActive = index === safePaletteIndex;
+                    const isAdded = option.badge === "actual";
+                    return (
+                      <li key={option.key}>
+                        <div
+                          role="option"
+                          aria-selected={isActive}
+                          data-palette-idx={index}
+                          data-active={isActive ? "true" : "false"}
+                          onMouseMove={() => {
+                            if (agentPaletteIndex !== index) setAgentPaletteIndex(index);
+                          }}
+                          onClick={() => selectAgentPaletteOption(index)}
+                          className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm transition-colors cursor-pointer ${
+                            isActive
+                              ? "bg-app-primary text-app-primary-text"
+                              : isAdded
+                                ? "bg-app-primary/5 text-app-text"
+                                : "text-app-text"
+                          }`}
+                        >
+                          <span className="min-w-0 flex-1">
+                            <span className="block truncate font-medium">
+                              {isAdded ? "✓ " : ""}
+                              {option.label}
+                            </span>
+                            {option.sub && (
+                              <span
+                                className={`block truncate text-xs ${
+                                  isActive ? "text-app-primary-text/80" : "text-app-text-secondary"
+                                }`}
+                              >
+                                {option.sub}
+                              </span>
+                            )}
+                          </span>
+                          {option.badge && (
+                            <span
+                              className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-semibold ${
+                                isActive
+                                  ? "bg-app-primary-text/20 text-app-primary-text"
+                                  : "bg-app-primary/10 text-app-primary"
+                              }`}
+                            >
+                              {option.badge}
+                            </span>
+                          )}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+                )}
+                <p className="px-3 pb-2 text-[11px] text-app-text-secondary">
+                  ↑↓ mueven · letra filtra por inicial · Enter o Espacio elige · Esc cierra
+                </p>
+              </div>
+            )}
             <textarea
               ref={textareaRef}
               value={input}
-              onChange={(e) => setInput(e.target.value)}
+              onChange={(e) => handleAgentInputChange(e.target.value)}
               onPaste={handlePaste}
               onKeyDown={handleKeyDown}
               disabled={chatBlocked || isRecordingAudio || isProcessingAudio}
@@ -2409,7 +2695,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
                     ? "Grabando audio..."
                     : isProcessingAudio
                       ? "Procesando audio..."
-                  : "Escribí tu consulta..."
+                  : "Escribí tu consulta... ( / para comandos)"
               }
               rows={1}
               className="block w-full resize-none rounded-t-2xl border-0
@@ -2536,6 +2822,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
                     onClick={handleSend}
                     disabled={
                       (!input.trim() && files.length === 0 && !recordedAudioFile) ||
+                      input.trim().startsWith("/") ||
                       chatBlocked ||
                       isRecordingAudio ||
                       isProcessingAudio
