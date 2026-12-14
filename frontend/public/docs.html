@@ -482,64 +482,109 @@ synapseForge init d:/proyectos/nuevo    # también acepta rutas absolutas</code>
         <section id="subagentes">
           <h2>Sub-agentes</h2>
           <h3>¿Qué es un sub-agente?</h3>
-          <p>El sistema permite que un agente delegue tareas a <strong>sub-agentes especializados</strong>. Cada sub-agente es una configuración completa con su propio prompt, sus propias tools permitidas, sus propias skills permitidas, sus propias colecciones RAG permitidas y sus propios parámetros del modelo.</p>
-          <p>Esto te permite construir sistemas complejos donde cada agente se enfoca en lo que sabe hacer, en lugar de tener un solo agente gigante que intenta hacer todo.</p>
-          <h3>¿Cómo se define un agente?</h3>
-          <p>Cada agente es un archivo <code>.md</code> dentro de <code>~/.config/synapseForge/agents/</code>. El archivo tiene dos partes: metadatos al inicio (en formato YAML) y el cuerpo con la instrucción del agente (en Markdown).</p>
-          <h3>Metadatos del agente</h3>
-          <p>Los metadatos se escriben al principio del archivo, entre líneas de guiones. Incluyen:</p>
+          <p>Un <strong>sub-agente</strong> es un agente especializado: tiene su propio rol, sus propias herramientas permitidas, sus propias skills y sus propias bases de conocimiento. Cuando le pedís algo al asistente, él puede apoyarse en estos especialistas para resolver partes de la tarea.</p>
+          <p>Cada sub-agente se define en un archivo <code>.md</code> dentro de la carpeta <code>~/.config/synapseForge/agents/</code>. El nombre del archivo (sin el <code>.md</code>) es el identificador del agente: <code>redactor-notas.md</code> define al agente <code>redactor-notas</code>.</p>
+          <h3>El archivo tiene dos partes</h3>
+          <p>La <strong>primera parte</strong> es el encabezado YAML (entre dos líneas de guiones <code>---</code>): ahí van el nombre, la descripción y los permisos, es decir, qué puede usar el agente. La <strong>segunda parte</strong> es el cuerpo: la instrucción en lenguaje natural que define su rol, sus reglas y el formato de sus respuestas.</p>
+          <h3>El encabezado YAML, campo por campo</h3>
           <ul>
-            <li><strong>Nombre</strong> — Identificador del agente. Tiene que coincidir con el nombre del archivo (sin la extensión <code>.md</code>).</li>
-            <li><strong>Descripción</strong> — Una línea que describe qué hace el agente. Se usa en listados y búsquedas.</li>
-            <li><strong>Color</strong> — Campo opcional con un hexadecimal entre comillas, debajo de <code>description</code>, por ejemplo <code>color: "#2F80ED"</code>. Se muestra como color del agente.</li>
-            <li><strong>Parámetros del modelo</strong> — Temperatura, top-p, modelo, semilla, etc.</li>
-            <li><strong>Permisos</strong> — Bloque <code>permissions</code> con <code>tools</code> (incluye las colecciones RAG y los servidores MCP), <code>skills</code> y <code>tasks</code> (a qué sub-agentes puede delegar).</li>
+            <li><strong>name</strong> — El nombre del agente, con guiones medios (por ejemplo <code>redactor-notas</code>). Tiene que ser igual al nombre del archivo: si no coinciden, el agente no funciona.</li>
+            <li><strong>description</strong> — Una línea que diga qué hace y cuándo conviene usarlo. Sirve para encontrarlo en los listados.</li>
+            <li><strong>color</strong> — Opcional. Un color para identificarlo, como hexadecimal entre comillas y justo debajo de <code>description</code> (por ejemplo <code>color: "#2F80ED"</code>). Las comillas son obligatorias: sin ellas el <code>#</code> se interpreta como comentario y el color se pierde.</li>
+            <li><strong>parameters</strong> — Opcional. Ajustes del modelo solo para este agente: <code>temperature</code> y <code>top_p</code> (qué tan creativo o determinista es), y solo si hace falta, <code>model</code>, <code>provider</code>, <code>max_tokens</code> y <code>seed</code>. Si se omiten, el agente usa los valores generales. Van siempre dentro del bloque <code>parameters</code>, nunca sueltos.</li>
+            <li><strong>permissions</strong> — Qué puede usar el agente: herramientas (<code>tools</code>), skills (<code>skills</code>) y otros sub-agentes (<code>tasks</code>). Se explica en detalle abajo.</li>
           </ul>
-          <h3>Parámetros del modelo</h3>
-          <p>Podés ajustar cómo se comporta el modelo cuando ejecuta este agente:</p>
-          <table>
-            <thead>
-              <tr><th>Parámetro</th><th>Qué controla</th></tr>
-            </thead>
-            <tbody>
-              <tr><td>Temperatura</td><td>Qué tan creativas o deterministas son las respuestas (0 = muy determinista, 1 = muy creativo).</td></tr>
-              <tr><td>Top-p</td><td>Cuánta variedad de palabras se consideran al generar.</td></tr>
-              <tr><td>Modelo</td><td>Qué modelo usar. Si no se especifica, hereda el del agente padre.</td></tr>
-              <tr><td>Proveedor</td><td>Qué proveedor usar para el modelo. Normalmente se omite, salvo que el agente necesite un modelo específico.</td></tr>
-              <tr><td>Máximo de tokens</td><td>Límite de la longitud de la respuesta.</td></tr>
-              <tr><td>Semilla</td><td>Para generación reproducible (útil en testing).</td></tr>
-              <tr><td>Reasoning</td><td>Nivel de razonamiento del modelo (si lo soporta). Si el modelo no lo soporta, se omite.</td></tr>
-              <tr><td>Salida estructurada (JSON)</td><td>Formato de salida del modelo: texto o JSON (solo si el modelo lo soporta).</td></tr>
-            </tbody>
-          </table>
-          <h3>Permisos</h3>
-          <p>El sistema de permisos te permite controlar qué tools, skills y colecciones RAG están disponibles para cada agente. <strong>Deny by default</strong>: si un agente no declara permisos, no tiene acceso a recursos comunes. La excepción son <code>search_memory</code> y <code>save_user_memory</code>, que siempre están disponibles y ocultas de la interfaz.</p>
-          <blockquote>
-            <strong>Nota sobre contexto:</strong> tanto las tools como las skills disponibles consumen contexto de ventana. Se recomienda que cada agente declare solo las que realmente necesita para sus tareas específicas.
-          </blockquote>
-          <h3>El cuerpo del agente (system prompt)</h3>
-          <p>Todo el texto debajo de los metadatos es la instrucción del agente. Acá definís:</p>
+          <h3>Permisos: qué puede usar cada agente</h3>
+          <p>El sistema aplica <strong>deny by default</strong>: si algo no está declarado en <code>permissions</code>, el agente no puede usarlo. Un agente sin permisos no tiene ninguna herramienta ni skill. Las únicas excepciones son <code>search_memory</code> y <code>save_user_memory</code> (memoria de preferencias), que están siempre disponibles y no se declaran nunca.</p>
+          <p>El bloque <code>permissions</code> tiene tres sub-bloques, siempre en plural y siempre como lista de <code>nombre: allow</code> (nunca como lista entre corchetes):</p>
           <ul>
-            <li>El rol y la personalidad del agente.</li>
-            <li>Las reglas de negocio que tiene que seguir.</li>
-            <li>El formato esperado de las respuestas.</li>
-            <li>Las instrucciones sobre cómo usar las tools disponibles.</li>
-            <li>Cualquier contexto específico del dominio.</li>
+            <li><strong>tools</strong> — Las herramientas, una por línea (por ejemplo <code>read: allow</code>, <code>shell: allow</code>). Con <code>"*": allow</code> se permiten todas.</li>
+            <li><strong>skills</strong> — Las skills, una por línea (por ejemplo <code>code-reviewer: allow</code>).</li>
+            <li><strong>tasks</strong> — Los sub-agentes que este agente puede usar, uno por línea (por ejemplo <code>buscador-datos: allow</code>).</li>
           </ul>
-          <p>No hay límite de extensión: escribí todo lo que haga falta para que el agente entienda qué tiene que hacer.</p>
-          <hr/>
+          <p>Dos casos especiales van <strong>dentro de <code>tools</code></strong>:</p>
+          <ul>
+            <li><strong>Bases de conocimiento (RAG)</strong> — con el grupo <code>rag</code>, una línea por colección (por ejemplo <code>rag:</code> y debajo <code>ventas-2026: allow</code>).</li>
+            <li><strong>Servidores MCP</strong> — con un grupo por servidor (por ejemplo el servidor <code>mi-servidor</code> con <code>"*": allow</code> debajo para permitir todas sus herramientas).</li>
+          </ul>
+          <h3>Errores comunes al armar el YAML</h3>
+          <ul>
+            <li>Escribir los permisos como lista (<code>tools: [read, shell]</code>): el sistema no la interpreta y el agente queda sin herramientas. Siempre una línea por permiso con <code>: allow</code>.</li>
+            <li>Poner <code>temperature</code> u otros parámetros sueltos, fuera del bloque <code>parameters</code>: se ignoran.</li>
+            <li>Que el <code>name</code> no coincida con el nombre del archivo.</li>
+            <li>El <code>color</code> sin comillas, o en otro lugar que no sea debajo de <code>description</code>.</li>
+          </ul>
+          <h3>Ejemplo 1: agente simple con herramientas y una skill</h3>
+          <p>Un redactor que lee archivos y recibe ayuda de una skill de revisión:</p>
+<pre><code>---
+name: redactor-notas
+description: Redacta notas y resúmenes a partir de archivos de texto.
+color: "#2F80ED"
+parameters:
+  temperature: 0.3
+  top_p: 0.8
+permissions:
+  tools:
+    read: allow
+    write: allow
+  skills:
+    code-reviewer: allow
+---
+
+# Rol
+
+Sos un redactor especializado en notas claras y breves...
+
+(Reglas, formato de respuesta y límites del agente.)
+</code></pre>
+          <h3>Ejemplo 2: agente con base de conocimiento (RAG)</h3>
+          <p>Un consultor que responde usando la colección <code>ventas-2026</code>:</p>
+<pre><code>---
+name: consultor-ventas
+description: Responde preguntas sobre ventas usando la base de conocimiento.
+permissions:
+  tools:
+    rag:
+      ventas-2026: allow
+---
+
+# Rol
+
+Sos un consultor de ventas. Respondé usando la base de conocimiento...
+
+(Si la respuesta no está en la base, decilo en lugar de inventar.)
+</code></pre>
+          <h3>Ejemplo 3: agente que usa otros sub-agentes y un servidor MCP</h3>
+          <p>Un coordinador que delega búsqueda y análisis, y usa las herramientas de un servidor MCP:</p>
+<pre><code>---
+name: coordinador-soporte
+description: Coordina respuestas de soporte usando búsqueda y análisis.
+permissions:
+  tools:
+    read: allow
+    mi-servidor:
+      "*": allow
+  tasks:
+    buscador-datos: allow
+    analizador-reclamos: allow
+---
+
+# Rol
+
+Sos el coordinador de soporte. Recibís el reclamo, pedís los datos...
+
+(Reglas de cuándo pedir datos, cuándo pedir análisis y cómo unirlos.)
+</code></pre>
+          <h3>El cuerpo: la instrucción del agente</h3>
+          <p>Todo lo que va debajo del encabezado es la instrucción del agente, en lenguaje natural. Ahí definís su rol, sus reglas, el formato de sus respuestas y sus límites (por ejemplo, qué hacer si no encuentra algo). No hay límite de extensión, pero conviene ser concreto: cada regla rinde más si explica el porqué, no solo el qué.</p>
           <h3>Cómo crear un agente</h3>
           <ol>
-            <li>Creá un archivo <code>nombre-agente.md</code> directamente en <code>~/.config/synapseForge/agents/</code>. El nombre del archivo (sin <code>.md</code>) es el identificador.</li>
-            <li>Al inicio del archivo, escribí los metadatos en frontmatter YAML: nombre (debe coincidir con el archivo), descripción, parámetros del modelo y permisos (<code>permissions</code>: <code>tools</code>, <code>skills</code> y <code>tasks</code>).</li>
-            <li>Debajo, escribí el cuerpo con la instrucción del agente: personalidad, reglas, formato de respuesta, etc.</li>
-            <li>El agente queda disponible para ser invocado por otros agentes (incluido el principal) usando el comando de delegación de tareas.</li>
-            <li>No hace falta reiniciar: los agentes se leen cada vez que se usan.</li>
+            <li><strong>Con el creador de la interfaz</strong>: te hace una entrevista (nombre, descripción, recursos, color) y genera el archivo por vos.</li>
+            <li><strong>A mano</strong>: creá el archivo <code>nombre-agente.md</code> en <code>~/.config/synapseForge/agents/</code>, con el encabezado YAML y el cuerpo como en los ejemplos.</li>
           </ol>
+          <p>No hace falta reiniciar: los agentes se leen cada vez que se usan.</p>
           <h3>AGENT.md — comportamiento general</h3>
-          <p>El archivo <code>AGENT.md</code> (si existe en <code>~/.config/synapseForge/agents/</code>) se inyecta como sección <code>## Behavior</code> en el system prompt de <strong>todos</strong> los agentes (el principal y los sub-agentes), <strong>antes</strong> de la sección <code>## MANDATORY:</code>. No reemplaza el system prompt de nadie: el principal usa su prompt base y cada sub-agente usa su propio <code>.md</code>. Sirve para definir el comportamiento general del proyecto (compatibilidad con opencode/claude code).</p>
-          <p>Además, al final del system prompt de todos los agentes se inyecta la sección <code>## MANDATORY:</code> con las reglas obligatorias de fidelidad: ejecutar el objetivo del usuario sin agregar ni inventar nada, formular preguntas si hay dudas, e iterar con tools o sub-agentes hasta cumplirlo.</p>
-          <p>A continuación se inyecta la sección <code>## Seguridad</code> con las reglas contra prompt injection, fuga de datos y comandos o SQL peligrosos; las reglas de cada tool aparecen solo si el agente la tiene. Con el modelo de decisión habilitado, el agente principal no lleva estas reglas en su prompt: las evalúa el modelo de decisión sobre el mensaje del usuario (ver la sección Checkpoints y modelo de decisión). Los sub-agentes siempre las llevan.</p>
+          <p>El archivo <code>AGENT.md</code> (si existe en la misma carpeta) define el comportamiento general del proyecto y se aplica a todos los agentes. Sirve para reglas que valen para todos, en lugar de repetirlas en cada archivo.</p>
         </section>
 
         <section id="workflows">
