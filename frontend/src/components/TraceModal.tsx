@@ -156,6 +156,13 @@ export function TraceModal({ onClose }: { onClose: () => void }) {
               )}
             </div>
 
+            {selectedNode.details?.message && (
+              <div className="flex flex-col gap-1 text-xs">
+                <strong className="text-gray-800">Mensaje:</strong>
+                <pre className="bg-gray-100 p-3 rounded text-xs overflow-x-auto max-h-48 whitespace-pre-wrap">{selectedNode.details.message}</pre>
+              </div>
+            )}
+
             {selectedNode.details?.content && (
               <div className="flex flex-col gap-1 text-xs">
                 <strong className="text-gray-800">Contenido:</strong>

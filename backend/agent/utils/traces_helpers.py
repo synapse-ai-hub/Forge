@@ -94,6 +94,189 @@ def _assistant_parts(
     return parts
 
 
+def _unwrap_tool_output(content: Any) -> str:
+    """Remove the ``<tool_output>`` wrapper stored around tool payloads.
+
+    The loop persists tool rows as
+    ``<tool_output name="x">\\n<payload>\\n</tool_output>``; only the
+    payload matters when deciding whether the result adds information.
+
+    Args:
+        content: Stored tool row content.
+
+    Returns:
+        The unwrapped payload stripped of surrounding whitespace.
+    """
+    try:
+        text = content if isinstance(content, str) else ("" if content is None else str(content))
+        lines = text.splitlines()
+        if lines and lines[0].lstrip().startswith("<tool_output"):
+            lines = lines[1:]
+        if lines and lines[-1].strip() == "</tool_output>":
+            lines = lines[:-1]
+        return "\n".join(lines).strip()
+    except Exception:
+        try:
+            return str(content or "").strip()
+        except Exception:
+            return ""
+
+
+def _iter_leaves(value: Any) -> Any:
+    """Yield every scalar leaf of nested dicts/lists.
+
+    Args:
+        value: Parsed JSON value.
+
+    Returns:
+        Generator of leaf values.
+    """
+    if isinstance(value, dict):
+        for v in value.values():
+            yield from _iter_leaves(v)
+    elif isinstance(value, (list, tuple)):
+        for v in value:
+            yield from _iter_leaves(v)
+    else:
+        yield value
+
+
+def _find_call_args(tool_calls: Any, tool_call_id: Any, tool_name: Any) -> tuple[Any, str]:
+    """Locate the args of one call inside a stored tool_calls JSON list.
+
+    Args:
+        tool_calls: Stored tool_calls value (JSON string or list).
+        tool_call_id: Tool call id to match, if any.
+        tool_name: Tool name to match as fallback.
+
+    Returns:
+        Tuple of (args dict or None, raw tool_calls text as fallback).
+    """
+    raw = tool_calls if isinstance(tool_calls, str) else ""
+    if not raw:
+        try:
+            raw = json.dumps(tool_calls, ensure_ascii=False)
+        except Exception:
+            raw = ""
+    try:
+        data = json.loads(raw) if raw else None
+    except Exception:
+        data = None
+    items = data if isinstance(data, list) else []
+    chosen: Any = None
+    try:
+        for item in items:
+            if isinstance(item, dict) and tool_call_id and item.get("id") == tool_call_id:
+                chosen = item.get("args")
+                break
+        if chosen is None:
+            for item in items:
+                if isinstance(item, dict) and tool_name and item.get("name") == tool_name:
+                    chosen = item.get("args")
+                    break
+        if chosen is None and len(items) == 1 and isinstance(items[0], dict):
+            chosen = items[0].get("args")
+    except Exception:
+        chosen = None
+    return chosen, raw
+
+
+def _payload_is_echo(payload: str, args: Any, raw_calls: str) -> bool:
+    """Decide whether a tool result only echoes the call arguments.
+
+    Collapse rule: empty payloads, empty containers and payloads whose
+    every leaf value already appears inside the call arguments carry no
+    new information (e.g. write/edit returning ``{"file_path": ...}``).
+    Anything else (read returning file content, skill returning
+    SKILL.md, error messages) keeps its own node.
+
+    Args:
+        payload: Unwrapped tool result payload.
+        args: Args dict of the matching call, or None.
+        raw_calls: Raw tool_calls text used as fallback haystack.
+
+    Returns:
+        True when the result adds nothing over the call arguments.
+    """
+    try:
+        text = (payload or "").strip()
+        if not text:
+            return True
+        try:
+            data = json.loads(text)
+        except Exception:
+            data = None
+        if data is None:
+            # Plain-text payload: a short string ("a", "ok", "1") is a
+            # substring of almost any args dump, so substring alone would
+            # wrongly collapse informative results. Require equality with
+            # an argument value, or a minimum length for substring match.
+            if isinstance(args, (dict, list)):
+                arg_leaves = [str(a) for a in _iter_leaves(args)]
+            elif args is not None:
+                arg_leaves = [str(args)]
+            else:
+                arg_leaves = []
+            if text in arg_leaves:
+                return True
+            if len(text) < 4:
+                return False
+            try:
+                hay = json.dumps(args, ensure_ascii=False) if args is not None else (raw_calls or "")
+            except Exception:
+                hay = raw_calls or ""
+            return bool(hay) and text in hay
+        leaves = [leaf for leaf in _iter_leaves(data)]
+        if not leaves:
+            return True
+        if isinstance(args, (dict, list)):
+            haystacks = [str(a) for a in _iter_leaves(args)]
+        elif args is not None:
+            haystacks = [str(args)]
+        else:
+            haystacks = [raw_calls or ""]
+        for leaf in leaves:
+            if isinstance(leaf, str) and leaf == "":
+                continue
+            needle = str(leaf)
+            if not needle:
+                continue
+            if not any(needle in hay for hay in haystacks):
+                return False
+        return True
+    except Exception:
+        return False
+
+
+def _find_call_node(nodes: list[dict[str, Any]], turn: Any, step: Any) -> dict[str, Any] | None:
+    """Return the most recent ``llamada_a_tool`` node of a turn/step.
+
+    Args:
+        nodes: Graph nodes built so far, in stored order.
+        turn: Turn number to match.
+        step: Step number to match.
+
+    Returns:
+        The matching call node dict, or None when absent.
+    """
+    try:
+        for node in reversed(nodes):
+            if not isinstance(node, dict):
+                continue
+            details = node.get("details", {})
+            if not isinstance(details, dict):
+                continue
+            if (
+                node.get("type") == "llamada_a_tool"
+                and details.get("turn_number") == turn
+                and details.get("step") == step
+            ):
+                return node
+    except Exception:
+        return None
+    return None
+
+
 def load_attachments(conn: Any, sid: str) -> list[dict[str, Any]]:
     """Load attachment rows of a session.
 
@@ -184,6 +367,35 @@ def build_creator_nodes(
             for suffix, pntype, lname, pc, pr, ptc in parts:
                 if is_error:
                     pntype = "error"
+                # Echo results collapse into their call node: a tool_result
+                # that only repeats the call arguments (write/edit returning
+                # {"file_path": ...}) adds no information, so it is dropped
+                # and its status is propagated to the call node, which
+                # already carries the args and the outcome. Results with new
+                # content (read, skill) and errors keep their own node; on
+                # error the call node is also marked so the state is visible
+                # on both steps.
+                if role == "tool":
+                    call_node = _find_call_node(nodes, t_num, step)
+                    if call_node is not None:
+                        if is_error:
+                            call_node["status"] = "error"
+                            if msg:
+                                call_node["details"]["message"] = msg
+                        else:
+                            c_args, c_raw = _find_call_args(
+                                call_node["details"].get("tool_calls"),
+                                tool_call_id,
+                                tname,
+                            )
+                            if _payload_is_echo(_unwrap_tool_output(pc), c_args, c_raw):
+                                # Never downgrade: an echo arriving after an
+                                # error on the same turn/step must not hide it.
+                                if call_node.get("status") != "error":
+                                    call_node["status"] = "success"
+                                if msg:
+                                    call_node["details"]["message"] = msg
+                                continue
                 if step is None:
                     label = f"Turn {t_num} [{lname}]"
                 else:
@@ -272,6 +484,35 @@ def build_session_nodes(
             for suffix, pntype, lname, pc, pr, ptc in parts:
                 if is_error:
                     pntype = "error"
+                # Echo results collapse into their call node: a tool_result
+                # that only repeats the call arguments (write/edit returning
+                # {"file_path": ...}) adds no information, so it is dropped
+                # and its status is propagated to the call node, which
+                # already carries the args and the outcome. Results with new
+                # content (read, skill) and errors keep their own node; on
+                # error the call node is also marked so the state is visible
+                # on both steps.
+                if role == "tool":
+                    call_node = _find_call_node(nodes, t_num, step)
+                    if call_node is not None:
+                        if is_error:
+                            call_node["status"] = "error"
+                            if msg_text:
+                                call_node["details"]["message"] = msg_text
+                        else:
+                            c_args, c_raw = _find_call_args(
+                                call_node["details"].get("tool_calls"),
+                                tool_call_id,
+                                tname,
+                            )
+                            if _payload_is_echo(_unwrap_tool_output(pc), c_args, c_raw):
+                                # Never downgrade: an echo arriving after an
+                                # error on the same turn/step must not hide it.
+                                if call_node.get("status") != "error":
+                                    call_node["status"] = "success"
+                                if msg_text:
+                                    call_node["details"]["message"] = msg_text
+                                continue
                 if step is None:
                     label = f"Turn {t_num} [{lname}]"
                 else:
