@@ -1,7 +1,9 @@
 """Extract plain text from the files the user uploads.
 
-Supports text formats, PDF (with OCR for scanned pages), Word and Excel, validating the
-extension and the size before extracting.
+Binary formats with a dedicated extractor (PDF, Word, Excel) are dispatched by
+extension; anything else is decoded as text (UTF-8, UTF-16 or Latin-1) and only
+rejected when the content is not readable text. No text extension is hardcoded:
+any source file or text format is accepted.
 """
 
 import io
@@ -11,11 +13,9 @@ import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass
-from typing import Optional, Tuple
+from typing import Optional
 
 from backend.agent.utils.error_logger import log_error
-
-from backend.agent.utils.media_rag import SUPPORTED_MEDIA_EXTENSIONS
 
 from typing import TYPE_CHECKING
 
@@ -84,28 +84,6 @@ class MissingDependencyError(FileTextExtractionError):
     '''Raised when a required third-party library is not available.'''
 
 
-SUPPORTED_TEXT_EXTENSIONS = {
-    ".txt",
-    ".md",
-    ".csv",
-    ".json",
-    ".xml",
-    ".yaml",
-    ".yml",
-    ".py",
-}
-
-ALLOWED_EXTENSIONS = SUPPORTED_TEXT_EXTENSIONS.union({".pdf", ".docx", ".doc", ".xlsx", ".xls"})
-
-# Media extensions accepted by the RAG uploader (vectorized from their
-# bytes with the multimodal embedding model, not from extracted text).
-# They are listed here so ``is_extension_allowed`` passes them; the
-# actual handling branches to ``media_rag`` in the upload route.
-# Single source of truth: ``backend.agent.utils.media_rag``.
-ALLOWED_MEDIA_EXTENSIONS = frozenset(SUPPORTED_MEDIA_EXTENSIONS)
-
-ALLOWED_EXTENSIONS = ALLOWED_EXTENSIONS.union(ALLOWED_MEDIA_EXTENSIONS)
-
 # Default limits - can be overridden via env vars if necessary.
 MAX_UPLOAD_SIZE_MB = float(os.getenv("FILE_UPLOAD_MAX_MB", "50"))
 MAX_OCR_PAGES = int(os.getenv("FILE_UPLOAD_OCR_MAX_PAGES", "10"))
@@ -141,27 +119,6 @@ def detect_extension(filename: str) -> str:
     return os.path.splitext(filename)[1].lower()
 
 
-def validate_extension(extension: str, filename: str) -> None:
-    """Verify that ``extension`` is allowed for upload.
-
-    If the extension is not present in ``ALLOWED_EXTENSIONS``, an
-    ``UnsupportedFileTypeError`` is raised with a message that lists the
-    permitted extensions.
-
-    Args:
-        extension: The file extension to validate (including the leading dot).
-        filename: The original filename, used only for constructing the error message.
-
-    Raises:
-        UnsupportedFileTypeError: If ``extension`` is not in ``ALLOWED_EXTENSIONS``.
-    """
-    if extension not in ALLOWED_EXTENSIONS:
-        raise UnsupportedFileTypeError(
-            f"Formato no soportado para {filename}. Formatos permitidos: "
-            f"{', '.join(sorted(ALLOWED_EXTENSIONS))}"
-        )
-
-
 def validate_size(file_size_bytes: int, filename: str) -> None:
     """Ensure that the uploaded file does not exceed ``MAX_UPLOAD_SIZE_MB``.
 
@@ -180,14 +137,13 @@ def validate_size(file_size_bytes: int, filename: str) -> None:
 
 
 def extract_text_from_bytes(filename: str, data: bytes) -> ExtractionResult:
-    """Extract plain text from a file represented by ``data`` according to its extension.
+    """Extract plain text from a file represented by ``data``.
 
-    The function determines the file type, validates the extension and size,
-    and then dispatches to a format-specific extractor.  Supported formats
-    include plain-text files, Markdown, CSV, JSON, XML, YAML, Python source,
-    Microsoft Word (``.docx`` and ``.doc``), Excel (``.xlsx`` and ``.xls``),
-    and PDF.  For PDFs, a fallback OCR step is performed when the extracted
-    text is below ``PDF_TEXT_THRESHOLD`` characters.
+    Binary formats with a dedicated extractor (PDF, Word, Excel) are
+    dispatched by extension. Anything else is decoded as text: any source
+    file or text format is accepted, and only content that is not readable
+    text is rejected. For PDFs, a fallback OCR step is performed when the
+    extracted text is below ``PDF_TEXT_THRESHOLD`` characters.
 
     All validation and extraction errors are caught and transformed into an
     ``ExtractionResult`` with ``success=False`` and appropriate ``error_detail``
@@ -203,10 +159,7 @@ def extract_text_from_bytes(filename: str, data: bytes) -> ExtractionResult:
     """
     extension = detect_extension(filename)
     try:
-        validate_extension(extension, filename)
         validate_size(len(data), filename)
-        if extension in SUPPORTED_TEXT_EXTENSIONS:
-            return ExtractionResult(True, _decode_text_bytes(data))
         if extension == ".docx":
             return ExtractionResult(True, _extract_docx_bytes(data))
         if extension == ".doc":
@@ -218,9 +171,12 @@ def extract_text_from_bytes(filename: str, data: bytes) -> ExtractionResult:
         if extension == ".pdf":
             text = _extract_pdf_bytes(data, filename)
             return ExtractionResult(True, text)
-        raise UnsupportedFileTypeError(
-            f"Formato no soportado para {filename}."
-        )
+        text = _decode_text_bytes(data)
+        if _looks_like_binary(text):
+            raise UnsupportedFileTypeError(
+                f"El archivo {filename} no es un archivo de texto legible."
+            )
+        return ExtractionResult(True, text)
     except FileTooLargeError as exc:
         log_error(str(exc), source="file_text_extractor.py")
         logger.warning("Archivo demasiado grande %s: %s", filename, exc)
@@ -269,7 +225,10 @@ def extract_text_from_bytes(filename: str, data: bytes) -> ExtractionResult:
 
 
 def _decode_text_bytes(data: bytes) -> str:
-    """Decode a ``bytes`` object to ``str`` using UTF-8, falling back to Latin-1.
+    """Decode a ``bytes`` object to ``str``.
+
+    Tries UTF-8 (with BOM), then UTF-16 (with BOM), then Latin-1 (which
+    decodes any byte sequence).
 
     Args:
         data: Raw text data.
@@ -278,19 +237,41 @@ def _decode_text_bytes(data: bytes) -> str:
         Decoded text.
 
     Raises:
-        FileTextExtractionError: If the data cannot be decoded with either UTF-8 or Latin-1.
+        FileTextExtractionError: If the data cannot be decoded.
     """
+    for encoding in ("utf-8-sig", "utf-16"):
+        try:
+            return data.decode(encoding)
+        except (UnicodeDecodeError, UnicodeError):
+            continue
     try:
-        return data.decode("utf-8")
+        return data.decode("latin-1")
     except UnicodeDecodeError as e:
         log_error(str(e), source="file_text_extractor.py")
-        try:
-            return data.decode("latin-1")
-        except UnicodeDecodeError as e:
-            log_error(str(e), source="file_text_extractor.py")
-            raise FileTextExtractionError(
-                "No se logró decodificar el archivo como texto plano."
-            )
+        raise FileTextExtractionError(
+            "No se logró decodificar el archivo como texto plano."
+        )
+
+
+def _looks_like_binary(text: str) -> bool:
+    """Check whether decoded text is actually binary garbage.
+
+    Binary files decoded as Latin-1 contain NUL bytes or a high ratio of
+    control characters; real text (including source code) does not.
+
+    Args:
+        text: Decoded file content.
+
+    Returns:
+        True when the content looks like binary data.
+    """
+    if "\x00" in text:
+        return True
+    sample = text[:8000]
+    if not sample:
+        return False
+    controls = sum(1 for ch in sample if ord(ch) < 32 and ch not in "\t\n\r\f")
+    return (controls / len(sample)) > 0.30
 
 
 def _extract_docx_bytes(data: bytes) -> str:
@@ -639,16 +620,3 @@ def _extract_pdf_via_ocr(data: bytes, filename: str) -> str:
         )
 
     return "\n\n".join(ocr_results)
-
-
-def is_extension_allowed(filename: str) -> Tuple[bool, str]:
-    """Determine whether a file's extension is permitted for upload.
-
-    Args:
-        filename: Name of the file to check.
-
-    Returns:
-        A tuple where the first element is ``True`` if the extension is in ``ALLOWED_EXTENSIONS`` and ``False`` otherwise; the second element is the detected lower-case extension.
-    """
-    extension = detect_extension(filename)
-    return extension in ALLOWED_EXTENSIONS, extension

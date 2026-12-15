@@ -10,9 +10,6 @@ import {
   type KeyboardEvent,
   type ForwardedRef,
 } from "react";
-import { ChatComposer } from "./ChatComposer";
-import { ChatMessages } from "./ChatMessages";
-import { ChatHeader } from "./ChatHeader";
 import {
   Send,
   Square,
@@ -56,7 +53,6 @@ import {
   isSupportedAudioFile,
   isSupportedImageFile,
   isSupportedVideoFile,
-  withOptionalMediaAccept,
 } from "../utils/fileAttachments";
 import { FileChip, FileWarningBanner, MessageRow } from "../components/chatBlocks";
 import { isSafeHttpUrl } from "../components/SourceCitationModal";
@@ -83,26 +79,12 @@ export const WELCOME_MESSAGE: Message = {
 
 
 
-const ALLOWED_FILE_TYPES = [
-  "text/csv",
-  "text/plain",
-  "text/markdown",
-  "application/pdf",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  "application/vnd.ms-excel",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "application/msword",
-  "application/json",
-  "application/xml",
-  "text/xml",
-];
 const MAX_FILE_SIZE = 10 * 1024 * 1024; // 10 MB per file
 const MAX_VIDEO_FILE_SIZE = 100 * 1024 * 1024; // 100 MB per video
 const MAX_AUDIO_INPUT_SIZE = 25_000_000;
 const MAX_FILES = 10;
 const MAX_TOTAL_SIZE = 100 * 1024 * 1024; // 100 MB total
 const MAX_TELEGRAM_QUEUE = 5;
-const CHAT_DOCUMENT_ACCEPT = ".csv,.xlsx,.xls,.pdf,.docx,.doc,.txt,.md,.json,.xml";
 const CHAT_INPUT_MAX_HEIGHT = 180;
 
 /* ------------------------------------------------------------------ */
@@ -776,16 +758,6 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
           warning = `El modelo seleccionado no admite adjuntos de audio: ${f.name}.`;
           continue;
         }
-        if (
-          !ALLOWED_FILE_TYPES.includes(f.type) &&
-          !f.name.match(/\.(csv|xlsx|xls)$/i) &&
-          !isAudio &&
-          !(imageInputSupported && isImage) &&
-          !(videoInputSupported && isVideo)
-        ) {
-          warning = `Tipo de archivo no soportado: ${f.name}.`;
-          continue;
-        }
         const maxFileSize = isVideo
           ? MAX_VIDEO_FILE_SIZE
           : isAudio
@@ -1053,7 +1025,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       const _t0 = performance.now();
       // console.log(`[DEBUG_TIEMPO_SSE] sendMessage called — t=${_t0}`);
       const trimmed = text.trim();
-      const outgoingFiles = filesOverride ?? [];
+      const outgoingFiles = filesOverride ?? files;
       if (!trimmed && outgoingFiles.length === 0) return false;
       if (isStreaming) {
         // Telegram origin (chatId present): queue for after the current
@@ -2602,7 +2574,6 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
             ref={fileInputRef}
             type="file"
             multiple
-            accept={withOptionalMediaAccept(CHAT_DOCUMENT_ACCEPT, imageInputSupported, videoInputSupported, audioInputSupported)}
             className="hidden"
             onChange={handleFilesSelected}
           />

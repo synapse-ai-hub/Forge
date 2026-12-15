@@ -35,33 +35,17 @@ import {
 } from "../hooks/useMediaInputSupport";
 import {
   getPastedImageFiles,
-  isSupportedAudioFile,
   isSupportedImageFile,
   isSupportedVideoFile,
-  withOptionalMediaAccept,
 } from "../utils/fileAttachments";
 import { useAudioPreviewBlocks } from "../hooks/useAudioPreviewBlocks";
 import workflowService from "../services/workflowService";
 
 const API = API_BASE_URL + "/api";
 
-const ALLOWED_FILE_TYPES = [
-  "text/csv",
-  "text/plain",
-  "text/markdown",
-  "application/pdf",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  "application/vnd.ms-excel",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "application/msword",
-  "application/json",
-  "application/xml",
-  "text/xml",
-];
 const MAX_FILES = 10;
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
 const MAX_TOTAL_SIZE = 25 * 1024 * 1024;
-const CREATOR_DOCUMENT_ACCEPT = ".md,.txt,.json,.csv,.yaml,.yml,.xml,.pdf,.docx,.doc,.xlsx,.xls";
 
 /** Generate a unique ID with safe fallback when crypto is unavailable. */
 function generateId(): string {
@@ -270,23 +254,12 @@ export function WorkflowInterface() {
       for (const f of selected) {
         const isImage = isSupportedImageFile(f);
         const isVideo = isSupportedVideoFile(f);
-        const isAudio = isSupportedAudioFile(f);
         if (isImage && !imageInputSupported) {
           warning = `El modelo seleccionado no admite imágenes: ${f.name}.`;
           continue;
         }
         if (isVideo && !videoInputSupported) {
           warning = `El modelo seleccionado no admite videos: ${f.name}.`;
-          continue;
-        }
-        if (
-          !ALLOWED_FILE_TYPES.includes(f.type) &&
-          !f.name.match(/\.(csv|xlsx|xls|md|txt|json|xml|yaml|yml|pdf|docx|doc)$/i) &&
-          !isAudio &&
-          !(imageInputSupported && isImage) &&
-          !(videoInputSupported && isVideo)
-        ) {
-          warning = `Tipo de archivo no soportado: ${f.name}.`;
           continue;
         }
         if (f.size > MAX_FILE_SIZE) {
@@ -1057,7 +1030,6 @@ export function WorkflowInterface() {
                   ref={setupFileInputRef}
                   type="file"
                   multiple
-                  accept={withOptionalMediaAccept(CREATOR_DOCUMENT_ACCEPT, imageInputSupported, videoInputSupported)}
                   className="hidden"
                   onChange={handleFilesSelected}
                 />
@@ -1171,7 +1143,6 @@ export function WorkflowInterface() {
                     ref={fileInputRef}
                     type="file"
                     multiple
-                    accept={withOptionalMediaAccept(CREATOR_DOCUMENT_ACCEPT, imageInputSupported, videoInputSupported)}
                     className="hidden"
                     onChange={handleFilesSelected}
                   />
