@@ -56,7 +56,7 @@ class ResourceCommandsMixin:
             available["tools"] = [
                 str(t.get("name"))
                 for t in (get_tools_list() or [])
-                if t.get("name") and str(t.get("name")) != "rag"
+                if t.get("name") and str(t.get("name")) not in ("rag", "task")
             ]
             available["agentes"] = [str(a.get("name")) for a in (get_agents_list() or []) if a.get("name")]
         except Exception as exc:
@@ -324,10 +324,11 @@ class ResourceCommandsMixin:
         for name in wanted_remove:
             final = [x for x in final if x != name]
         if field == "tools":
-            # The `rag` tool follows the collections (it may be in the
-            # current values): drop it here so the direct path does not
-            # mistake it for a hand pick; `_mutate` re-adds it.
-            final = [x for x in final if x != "rag"]
+            # The `rag` tool follows the collections and the `task` tool
+            # follows the subagents (they may be in the current values):
+            # drop them here so the direct path does not mistake them for
+            # a hand pick; `_mutate` re-adds them.
+            final = [x for x in final if x not in ("rag", "task")]
         await self._apply_recursos(chat_id, f"{field}={','.join(final)}")
 
     def _resolve_resource_name(self, name: str, available: list[str]) -> str | None:
@@ -424,7 +425,8 @@ class ResourceCommandsMixin:
         target is the router, ``agent_resources[name]`` when it is an agent.
         The ``rag`` tool follows the collections like in the UI: it is
         added to ``tools`` when at least one collection is selected and
-        removed when none is, and it can never be picked by hand.
+        removed when none is, and it can never be picked by hand. The
+        ``task`` tool follows the subagents the same way.
 
         Args:
             cfg: Configuration to mutate in place.
@@ -440,13 +442,19 @@ class ResourceCommandsMixin:
             data = res.model_dump(mode="json") if res is not None else {f: [] for f in _RESOURCE_FIELDS}
             for f, vals in fields.items():
                 data[f] = vals
-            data["tools"] = self._sync_rag_tool(data.get("tools"), data.get("rag"))
+            data["tools"] = self._sync_task_tool(
+                self._sync_rag_tool(data.get("tools"), data.get("rag")),
+                data.get("agentes"),
+            )
             cfg.agent_resources[cfg.target.name] = SessionResources.model_validate(data)
             return f"agente {cfg.target.name}"
         data = cfg.resources.model_dump(mode="json")
         for f, vals in fields.items():
             data[f] = vals
-        data["tools"] = self._sync_rag_tool(data.get("tools"), data.get("rag"))
+        data["tools"] = self._sync_task_tool(
+            self._sync_rag_tool(data.get("tools"), data.get("rag")),
+            data.get("agentes"),
+        )
         cfg.resources = SessionResources.model_validate(data)
         return "router"
 
@@ -468,6 +476,26 @@ class ResourceCommandsMixin:
         names = [t for t in names if t != "rag"]
         if isinstance(rag, list) and any(isinstance(c, str) and c for c in rag):
             names.append("rag")
+        return names
+
+    @staticmethod
+    def _sync_task_tool(tools: object, agentes: object) -> list[str]:
+        """Couple the ``task`` tool to the selected subagents.
+
+        Mirrors the UI ``ResourceCards`` behavior: the tool is added when
+        at least one subagent is selected and removed when none is.
+
+        Args:
+            tools: Current tools list (anything else is dropped).
+            agentes: Current subagents list.
+
+        Returns:
+            The tools list with ``task`` synced to the subagents.
+        """
+        names = [t for t in tools if isinstance(t, str)] if isinstance(tools, list) else []
+        names = [t for t in names if t != "task"]
+        if isinstance(agentes, list) and any(isinstance(a, str) and a for a in agentes):
+            names.append("task")
         return names
 
     @staticmethod

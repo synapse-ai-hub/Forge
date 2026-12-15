@@ -34,14 +34,14 @@ export type ResourceKind = "agentes" | "tools" | "skills" | "rag" | "mcp";
 export function selectionFromSetup(setup: Record<string, unknown>): ResourceSelection {
   const list = (value: unknown): string[] => (Array.isArray(value) ? (value as string[]) : []);
   const args = setup.tool_args;
-  return syncRagTool({
+  return syncTaskTool(syncRagTool({
     agentes: list(setup.agentes),
     tools: list(setup.tools),
     toolArgs: args && typeof args === "object" ? (args as ResourceSelection["toolArgs"]) : {},
     skills: list(setup.skills),
     rag: list(setup.rag),
     mcp: list(setup.mcp),
-  });
+  }));
 }
 
 /**
@@ -60,6 +60,25 @@ export function syncRagTool(selection: ResourceSelection): ResourceSelection {
   if (selection.rag.some((c) => c)) tools.push("rag");
   const toolArgs = { ...selection.toolArgs };
   delete toolArgs["rag"];
+  return { ...selection, tools, toolArgs };
+}
+
+/**
+ * Keep the `task` tool coupled to the selected subagents.
+ *
+ * Picking at least one subagent auto-enables the `task` tool inside
+ * the tools array; with no subagents the tool is removed. The tool is
+ * never offered in the UI: it follows the agents silently, so the
+ * creator (and the runtime) sees it as selected without showing it.
+ *
+ * @param selection - Current resource selection.
+ * @returns A copy with the `task` tool synced to the subagents.
+ */
+export function syncTaskTool(selection: ResourceSelection): ResourceSelection {
+  const tools = selection.tools.filter((t) => t !== "task");
+  if (selection.agentes.some((a) => a)) tools.push("task");
+  const toolArgs = { ...selection.toolArgs };
+  delete toolArgs["task"];
   return { ...selection, tools, toolArgs };
 }
 

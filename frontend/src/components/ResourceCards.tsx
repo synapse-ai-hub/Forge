@@ -2,7 +2,7 @@ import { useEffect, useState, type ReactElement } from "react";
 import { ChevronDown, ChevronRight, X } from "lucide-react";
 import configService, { type McpServerStatus, type ToolInfo } from "../services/configService";
 import type { ResourceKind, ResourceSelection } from "../utils/resourceSelection";
-import { syncRagTool } from "../utils/resourceSelection";
+import { syncRagTool, syncTaskTool } from "../utils/resourceSelection";
 
 interface Option {
   name: string;
@@ -297,20 +297,24 @@ export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled =
   }, []);
 
   /**
-   * Emit a selection keeping the `rag` tool coupled to the collections.
+   * Emit a selection keeping the `rag` and `task` tools coupled to the
+   * collections and the subagents.
    *
    * The `rag` tool is never offered nor shown: picking a collection adds
    * it to the tools array silently, clearing the collections removes it.
-   * Forms without a collections picker pass the selection through.
+   * The `task` tool behaves the same with the subagents: picking one adds
+   * it silently, clearing them removes it. Forms without a collections
+   * or subagents picker pass the selection through.
    */
   const emit = (next: ResourceSelection): void => {
-    onChange(kinds.includes("rag") ? syncRagTool(next) : next);
+    const withRag = kinds.includes("rag") ? syncRagTool(next) : next;
+    onChange(kinds.includes("agentes") ? syncTaskTool(withRag) : withRag);
   };
 
-  /** Tools the user may pick: `rag` follows the collections, it is not offered. */
-  const toolOptions = tools.filter((t) => t.name !== "rag");
-  /** Picked tools shown in the UI: `rag` stays in the data but is not displayed. */
-  const pickedTools = selection.tools.filter((t) => t !== "rag");
+  /** Tools the user may pick: `rag` and `task` follow their pickers, they are not offered. */
+  const toolOptions = tools.filter((t) => t.name !== "rag" && t.name !== "task");
+  /** Picked tools shown in the UI: `rag` and `task` stay in the data but are not displayed. */
+  const pickedTools = selection.tools.filter((t) => t !== "rag" && t !== "task");
   /** MCP servers offered: every configured server (permitted ones arrive pre-picked via the seed). */
   const mcpOptions: Option[] = servers.map((s) => ({ name: s.label, description: `Estado: ${s.status}${s.error ? ` — ${s.error}` : ""}` }));
 
@@ -325,7 +329,7 @@ export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled =
           id={`${idPrefix}-agentes`}
           label="Agentes"
           showOptionalLabel={showOptionalLabel}
-          hint="Agentes existentes que tiene que usar."
+          hint="Agentes existentes que tiene que usar. Al elegir uno se activa task automáticamente."
           options={agentes.filter((a) => a.name !== currentAgentName)}
           picked={selection.agentes}
           loading={loading}
