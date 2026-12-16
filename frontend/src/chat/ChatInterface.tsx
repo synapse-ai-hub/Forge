@@ -2,6 +2,7 @@ import {
   useState,
   useRef,
   useEffect,
+  useLayoutEffect,
   useCallback,
   useMemo,
   forwardRef,
@@ -725,7 +726,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   }, []);
 
   /* ---- auto-resize textarea ---- */
-  useEffect(() => {
+  useLayoutEffect(() => {
     const ta = textareaRef.current;
     if (ta) {
       ta.style.height = "auto";
@@ -1112,7 +1113,8 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     };
     // console.log(`[DEBUG_TIEMPO_SSE] assistantMessage id: ${assistantMessage.id} — t=${performance.now()}`);
     setMessages((prev) => [...prev, assistantMessage]);
-    // Auto-scroll lo maneja ChatMessages al cambiar messages.
+    wheelUpRef.current = false;
+    setAutoScrollEnabled(true);
     setIsStreaming(true);
 
     let accumulatedContent = "";
