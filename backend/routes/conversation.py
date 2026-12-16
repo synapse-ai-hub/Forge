@@ -50,6 +50,7 @@ class ContentBlock(BaseModel):
     name: str | None = None
     args: dict[str, Any] | None = None
     result: Any = None
+    file_name: str | None = None
 
 
 class Message(BaseModel):
@@ -88,6 +89,58 @@ def _escape_code_block(text: str) -> str:
     return text.replace("```", "\\`\\`\\`")
 
 
+def _strip_data_urls(text: str) -> str:
+    """Remove embedded base64/data-URLs so Markdown never contains binary.
+
+    Args:
+        text: Text that may contain data URLs.
+
+    Returns:
+        The text with binary payloads replaced by short tags.
+    """
+    try:
+        import re
+
+        out = text or ""
+        out = re.sub(r'<img[^>]*src=["\']data:[^"\']+["\'][^>]*>', "[Imagen]", out, flags=re.IGNORECASE)
+        out = re.sub(r'data:(image|audio|video)/[a-zA-Z0-9+.\-]+;base64,[A-Za-z0-9+/=\s]+', "[archivo omitido]", out)
+        return out
+    except Exception:
+        return text
+
+
+def _sanitize_result(value: Any) -> Any:
+    """Recursively replace base64 payloads with a short tag.
+
+    Args:
+        value: Tool result or args that may contain binary.
+
+    Returns:
+        The sanitized value.
+    """
+    try:
+        import re
+
+        if isinstance(value, str):
+            trimmed = value.strip()
+            if len(trimmed) > 500 and re.match(r'^[A-Za-z0-9+/=\s]+$', trimmed[:500] or ""):
+                return "[binario omitido]"
+            return _strip_data_urls(value)
+        if isinstance(value, list):
+            return [_sanitize_result(v) for v in value]
+        if isinstance(value, dict):
+            out: dict[str, Any] = {}
+            for k, v in value.items():
+                if k in ("b64", "b64Data", "base64", "data") and isinstance(v, str) and len(v) > 200:
+                    out[k] = "[binario omitido]"
+                else:
+                    out[k] = _sanitize_result(v)
+            return out
+        return value
+    except Exception:
+        return "[binario omitido]"
+
+
 def _render_block(block: ContentBlock, index: int) -> str:
     """Render a single content block to Markdown.
 
@@ -105,17 +158,26 @@ def _render_block(block: ContentBlock, index: int) -> str:
         return (
             f"### Razonamiento {index}\n\n"
             f"<details>\n<summary>Ver razonamiento</summary>\n\n"
-            f"{content}\n\n</details>\n"
+            f"{_strip_data_urls(content)}\n\n</details>\n"
         )
     if block.type == "text":
         content = block.content or ""
         if not content:
             return ""
-        return f"{content}\n"
+        return f"{_strip_data_urls(content)}\n"
+    if block.type == "image":
+        name = getattr(block, "file_name", None) if hasattr(block, "file_name") else None
+        return f"[Imagen: {name}]\n" if name else "[Imagen]\n"
+    if block.type == "audio":
+        name = getattr(block, "file_name", None) if hasattr(block, "file_name") else None
+        return f"[Audio: {name}]\n" if name else "[Audio]\n"
+    if block.type == "video":
+        name = getattr(block, "file_name", None) if hasattr(block, "file_name") else None
+        return f"[Video: {name}]\n" if name else "[Video]\n"
     if block.type == "tool":
         name = block.name or "unknown"
-        args = block.args or {}
-        result = block.result
+        args = _sanitize_result(block.args or {})
+        result = _sanitize_result(block.result)
         args_str = (
             json.dumps(args, ensure_ascii=False, indent=2)
             if args
@@ -150,18 +212,18 @@ def _render_subagent_events(events: dict[str, Any] | None) -> str:
         agent_name = event.get("agent_name", "unknown")
         out += f"\n#### Sub-agente: {agent_name} (id: {child_id[:8]})\n\n"
         if event.get("content"):
-            out += f"**Respuesta:** {event['content']}\n\n"
+            out += f"**Respuesta:** {_strip_data_urls(str(event['content']))}\n\n"
         tool_calls = event.get("tool_calls") or []
         if tool_calls:
             out += "**Herramientas del sub-agente:**\n\n"
             for tc in tool_calls:
-                out += f"- `{tc.get('name')}`: {json.dumps(tc.get('args', {}), ensure_ascii=False)}\n"
+                out += f"- `{tc.get('name')}`: {json.dumps(_sanitize_result(tc.get('args', {})), ensure_ascii=False)}\n"
             out += "\n"
         tool_results = event.get("tool_results") or []
         if tool_results:
             out += "**Resultados:**\n\n"
             for tr in tool_results:
-                result = tr.get("result")
+                result = _sanitize_result(tr.get("result"))
                 result_str = (
                     result
                     if isinstance(result, str)
@@ -175,13 +237,13 @@ def _render_subagent_events(events: dict[str, Any] | None) -> str:
             for i, step in enumerate(steps):
                 kind = step.get("kind")
                 if kind == "reasoning":
-                    out += f"{i + 1}. **Razonamiento:** {step.get('content', '')}\n"
+                    out += f"{i + 1}. **Razonamiento:** {_strip_data_urls(str(step.get('content', '')))}\n"
                 elif kind == "text":
-                    out += f"{i + 1}. **Texto:** {step.get('content', '')}\n"
+                    out += f"{i + 1}. **Texto:** {_strip_data_urls(str(step.get('content', '')))}\n"
                 elif kind == "tool":
-                    out += f"{i + 1}. **Tool `{step.get('name')}`:** {json.dumps(step.get('args', {}), ensure_ascii=False)}\n"
+                    out += f"{i + 1}. **Tool `{step.get('name')}`:** {json.dumps(_sanitize_result(step.get('args', {})), ensure_ascii=False)}\n"
                     if step.get("result") is not None:
-                        result = step["result"]
+                        result = _sanitize_result(step["result"])
                         result_str = (
                             result
                             if isinstance(result, str)
@@ -219,14 +281,14 @@ def _render_message(msg: Message, index: int) -> str:
         for i, block in enumerate(msg.blocks):
             out += _render_block(block, i)
     elif msg.content:
-        out += msg.content + "\n"
+        out += _strip_data_urls(msg.content) + "\n"
 
     # Legacy toolCalls / toolResults format
     if msg.type == "assistant" and msg.toolCalls:
         for i, tc in enumerate(msg.toolCalls):
             result = msg.toolResults[i] if msg.toolResults and i < len(msg.toolResults) else None
             out += f"### Llamada a tool: `{tc.get('tool', 'unknown')}` {i}\n\n"
-            params = tc.get("parameters", {})
+            params = _sanitize_result(tc.get("parameters", {}))
             args_str = (
                 json.dumps(params, ensure_ascii=False, indent=2)
                 if params
@@ -234,7 +296,7 @@ def _render_message(msg: Message, index: int) -> str:
             )
             out += f"**Parámetros:**\n\n```json\n{_escape_code_block(args_str)}\n```\n\n"
             if result:
-                result_val = result.get("result")
+                result_val = _sanitize_result(result.get("result"))
                 result_str = (
                     result_val
                     if isinstance(result_val, str)
@@ -250,7 +312,7 @@ def _render_message(msg: Message, index: int) -> str:
     if msg.type == "assistant" and msg.reasoning:
         out += (
             f"### Razonamiento\n\n<details>\n<summary>Ver razonamiento</summary>\n\n"
-            f"{msg.reasoning}\n\n</details>\n"
+            f"{_strip_data_urls(msg.reasoning)}\n\n</details>\n"
         )
 
     return out

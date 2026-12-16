@@ -19,26 +19,84 @@ function escapeCodeBlock(text: string): string {
 }
 
 /**
- * Render a single content block to Markdown.
+ * Strip embedded base64/data-URLs so the Markdown never contains binary.
+ */
+function stripDataUrls(text: string): string {
+  try {
+    let out = text || "";
+    out = out.replace(/<img[^>]*src=["']data:[^"']+["'][^>]*>/gi, "[Imagen]");
+    out = out.replace(/data:(image|audio|video)\/[a-zA-Z0-9+.-]+;base64,[A-Za-z0-9+/=\s]+/g, "[archivo omitido]");
+    out = out.replace(/data:audio\/[a-zA-Z0-9+.-]+(?:;[a-zA-Z0-9=;.-]+)?,[A-Za-z0-9+/=%\s;.-]+/g, "[audio omitido]");
+    return out;
+  } catch {
+    return text;
+  }
+}
+
+/**
+ * Recursively replace base64 payloads with a short tag.
+ */
+function sanitizeResult(value: unknown): unknown {
+  try {
+    if (typeof value === "string") {
+      const trimmed = value.trim();
+      if (trimmed.length > 500 && /^[A-Za-z0-9+/=\s]+$/.test(trimmed.slice(0, 500))) {
+        return "[binario omitido]";
+      }
+      return stripDataUrls(value);
+    }
+    if (Array.isArray(value)) return value.map(sanitizeResult);
+    if (value && typeof value === "object") {
+      const obj = value as Record<string, unknown>;
+      const out: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(obj)) {
+        if (["b64", "b64Data", "base64", "data"].includes(k) && typeof v === "string" && v.length > 200) {
+          out[k] = "[binario omitido]";
+        } else {
+          out[k] = sanitizeResult(v);
+        }
+      }
+      return out;
+    }
+    return value;
+  } catch {
+    return "[binario omitido]";
+  }
+}
+
+/**
+ * Render a single content block to Markdown (media as tag with name only).
  */
 function renderBlock(block: ContentBlock, index: number): string {
   switch (block.type) {
     case "reasoning": {
-      const content = block.content?.trim() || "";
+      const content = (block.content || "").trim();
       if (!content) return "";
-      return `### Razonamiento ${index}\n\n<details>\n<summary>Ver razonamiento</summary>\n\n${content}\n\n</details>\n`;
+      return `### Razonamiento ${index}\n\n<details>\n<summary>Ver razonamiento</summary>\n\n${stripDataUrls(content)}\n\n</details>\n`;
     }
     case "text": {
       const content = block.content || "";
       if (!content) return "";
-      return `${content}\n`;
+      return `${stripDataUrls(content)}\n`;
+    }
+    case "image": {
+      const name = (block as { file_name?: unknown }).file_name;
+      return typeof name === "string" && name ? `[Imagen: ${name}]\n` : "[Imagen]\n";
+    }
+    case "audio": {
+      const name = (block as { file_name?: unknown }).file_name;
+      return typeof name === "string" && name ? `[Audio: ${name}]\n` : "[Audio]\n";
+    }
+    case "video": {
+      const name = (block as { file_name?: unknown }).file_name;
+      return typeof name === "string" && name ? `[Video: ${name}]\n` : "[Video]\n";
     }
     case "tool": {
       const name = block.name || "unknown";
       const args = block.args || {};
-      const result = block.result;
+      const result = sanitizeResult(block.result);
       const argsStr = Object.keys(args).length > 0
-        ? JSON.stringify(args, null, 2)
+        ? JSON.stringify(sanitizeResult(args), null, 2)
         : "(sin parámetros)";
       let out = `### Llamada a tool: \`${name}\` ${index}\n\n`;
       out += `**Parámetros:**\n\n\`\`\`json\n${escapeCodeBlock(argsStr)}\n\`\`\`\n\n`;
@@ -64,21 +122,22 @@ function renderSubagentEvents(events: Record<string, SubagentEvent> | undefined)
   for (const [childId, event] of Object.entries(events)) {
     out += `\n#### Sub-agente: ${event.agent_name} (id: ${childId.slice(0, 8)})\n\n`;
     if (event.content) {
-      out += `**Respuesta:** ${event.content}\n\n`;
+      out += `**Respuesta:** ${stripDataUrls(event.content)}\n\n`;
     }
     if (event.tool_calls && event.tool_calls.length > 0) {
       out += `**Herramientas del sub-agente:**\n\n`;
-      event.tool_calls.forEach((tc, i) => {
-        out += `- \`${tc.name}\`: ${JSON.stringify(tc.args)}\n`;
+      event.tool_calls.forEach((tc) => {
+        out += `- \`${tc.name}\`: ${JSON.stringify(sanitizeResult(tc.args))}\n`;
       });
       out += "\n";
     }
     if (event.tool_results && event.tool_results.length > 0) {
       out += `**Resultados:**\n\n`;
       event.tool_results.forEach((tr) => {
-        const resultStr = typeof tr.result === "string"
-          ? tr.result
-          : JSON.stringify(tr.result, null, 2);
+        const clean = sanitizeResult(tr.result);
+        const resultStr = typeof clean === "string"
+          ? clean
+          : JSON.stringify(clean, null, 2);
         out += `- \`${tr.name}\`:\n\`\`\`\n${escapeCodeBlock(resultStr)}\n\`\`\`\n`;
       });
       out += "\n";
@@ -88,15 +147,16 @@ function renderSubagentEvents(events: Record<string, SubagentEvent> | undefined)
       out += `**Pasos (orden exacto):**\n\n`;
       event.steps.forEach((step: SubagentStep, i) => {
         if (step.kind === "reasoning") {
-          out += `${i + 1}. **Razonamiento:** ${step.content}\n`;
+          out += `${i + 1}. **Razonamiento:** ${stripDataUrls(step.content)}\n`;
         } else if (step.kind === "text") {
-          out += `${i + 1}. **Texto:** ${step.content}\n`;
+          out += `${i + 1}. **Texto:** ${stripDataUrls(step.content)}\n`;
         } else if (step.kind === "tool") {
-          out += `${i + 1}. **Tool \`${step.name}\`:** ${JSON.stringify(step.args)}\n`;
+          out += `${i + 1}. **Tool \`${step.name}\`:** ${JSON.stringify(sanitizeResult(step.args))}\n`;
           if (step.result !== undefined) {
-            const resultStr = typeof step.result === "string"
-              ? step.result
-              : JSON.stringify(step.result, null, 2);
+            const clean = sanitizeResult(step.result);
+            const resultStr = typeof clean === "string"
+              ? clean
+              : JSON.stringify(clean, null, 2);
             out += `   - Resultado: \`\`\`\n${escapeCodeBlock(resultStr)}\n\`\`\`\n`;
           }
         }
@@ -132,8 +192,8 @@ function renderMessage(msg: Message, index: number): string {
       out += renderBlock(block, i);
     });
   } else if (msg.content) {
-    // Fallback: plain content
-    out += msg.content + "\n";
+    // Fallback: plain content without binary
+    out += stripDataUrls(msg.content) + "\n";
   }
 
   // Legacy toolCalls / toolResults format
@@ -142,13 +202,14 @@ function renderMessage(msg: Message, index: number): string {
       const result = msg.toolResults?.[i];
       out += `### Llamada a tool: \`${tc.tool}\` ${i}\n\n`;
       const argsStr = Object.keys(tc.parameters).length > 0
-        ? JSON.stringify(tc.parameters, null, 2)
+        ? JSON.stringify(sanitizeResult(tc.parameters), null, 2)
         : "(sin parámetros)";
       out += `**Parámetros:**\n\n\`\`\`json\n${escapeCodeBlock(argsStr)}\n\`\`\`\n\n`;
       if (result) {
-        const resultStr = typeof result.result === "string"
-          ? result.result
-          : JSON.stringify(result.result, null, 2);
+        const clean = sanitizeResult(result.result);
+        const resultStr = typeof clean === "string"
+          ? clean
+          : JSON.stringify(clean, null, 2);
         out += `**Resultado:**\n\n\`\`\`\n${escapeCodeBlock(resultStr)}\n\`\`\`\n\n`;
       }
     });
@@ -161,7 +222,7 @@ function renderMessage(msg: Message, index: number): string {
 
   // Reasoning (legacy field)
   if (msg.type === "assistant" && msg.reasoning) {
-    out += `### Razonamiento\n\n<details>\n<summary>Ver razonamiento</summary>\n\n${msg.reasoning}\n\n</details>\n`;
+    out += `### Razonamiento\n\n<details>\n<summary>Ver razonamiento</summary>\n\n${stripDataUrls(msg.reasoning)}\n\n</details>\n`;
   }
 
   return out;
