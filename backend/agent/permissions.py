@@ -183,7 +183,9 @@ def get_tool_permissions(agent_name: str | None) -> dict[str, Any]:
 
     Reads ``agents/<agent_name>.md`` and returns the ``tools`` block
     under ``permissions``, combining it with the ``tasks`` block (as the
-    nested ``task`` permission) if present.
+    nested ``task`` permission) if present. Canonical form (as documented):
+    ``tasks`` lives at the same level as ``tools``; ``task`` inside
+    ``tools`` is legacy and ignored.
 
     Args:
         agent_name: Agent name (without ``.md``). ``None``/empty → empty
@@ -204,8 +206,11 @@ def get_tool_permissions(agent_name: str | None) -> dict[str, Any]:
 
     fm = _parse_frontmatter(content)
     permissions = fm.get("permissions", {}) or {}
-    
+
     tools_perms = dict(permissions.get("tools", {}) or {})
+    # Canonical only: tasks top-level. Ignore legacy/error forms inside tools.
+    tools_perms.pop("task", None)
+    tools_perms.pop("tasks", None)
     tasks_perms = permissions.get("tasks")
     if isinstance(tasks_perms, dict) and tasks_perms:
         tools_perms["task"] = tasks_perms

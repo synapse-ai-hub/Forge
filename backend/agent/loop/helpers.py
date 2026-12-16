@@ -218,6 +218,10 @@ def _router_tool_permissions(router_perms: dict[str, Any] | None) -> dict[str, A
         tools_perms = router_perms.get("tools")
         if isinstance(tools_perms, dict):
             for name, action in tools_perms.items():
+                # Canonical only: task/rag come from tasks/rag top-level.
+                # Ignore flat task/tasks/rag inside tools (legacy/UI sync).
+                if name in ("task", "tasks", "rag"):
+                    continue
                 tool_permissions[name] = action
         tasks_perms = router_perms.get("tasks")
         if isinstance(tasks_perms, dict) and tasks_perms:

@@ -74,11 +74,13 @@ El bloque `permissions` tiene tres sub-bloques, SIEMPRE en plural: `tools`, `ski
             rag:
               mi-coleccion: allow
 
-4. **Delegación a sub-agentes** (solo si el agente delega mediante `task`; el bloque `tasks` va DENTRO de `permissions` y lista ÚNICAMENTE los permitidos — lo no listado ya está bloqueado por deny by default):
+4. **Delegación a sub-agentes** (solo si el agente delega mediante `task`; el bloque `tasks` va DENTRO de `permissions`, AL MISMO NIVEL que `tools`, y lista ÚNICAMENTE los permitidos — lo no listado ya está bloqueado por deny by default):
 
         permissions:
           tasks:
             nombre-subagente: allow
+
+   PROHIBIDO escribir `task` o `tasks` DENTRO de `tools`: el sistema solo lee `tasks` al mismo nivel que `tools` y lo convierte en la tool `task`. `permissions.tools.task` y `permissions.tools.tasks` se ignoran.
 
 5. **Tools de MCP** (agrupadas por el prefijo del servidor; el grupo va DENTRO de `tools`):
 
@@ -91,7 +93,7 @@ Si el agente no necesita skills, RAG, delegación ni MCP, OMITÍ esos bloques.
 
 ### Tools para `permissions.tools`
 
-Usá los nombres exactos de la lista de tools de los recursos del sistema. Las tools que eligió el usuario van todas en `permissions`; podés sumar otras si el rol las exige.
+Usá los nombres exactos de la lista de tools de los recursos del sistema. Las tools que eligió el usuario van todas en `permissions`; podés sumar otras si el rol las exige. La lista puede traer `task` y `rag` por acople automático a `agentes`/`rag`: IGNORALOS en `tools` — la delegación va solo en `permissions.tasks` y las colecciones solo en el grupo `permissions.tools.rag`.
 
 ### Reglas del Frontmatter
 
@@ -165,3 +167,4 @@ Pasá siempre la ruta completa al tool `write` (por ejemplo `{{ carpeta }}/mi_ag
 - **PROHIBIDO declarar el agente creado sin haber escrito el archivo `.md`.**
 - **PROHIBIDO usar listas YAML en `permissions`.**
 - **PROHIBIDO poner parámetros del modelo como claves sueltas de primer nivel.**
+- **PROHIBIDO escribir `task` o `tasks` dentro de `permissions.tools`: la delegación va solo en `permissions.tasks` al mismo nivel que `tools`.**
