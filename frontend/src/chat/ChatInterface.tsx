@@ -2463,7 +2463,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
                 key={msg.id}
                 message={msg}
                 verboseMode={verboseMode}
-                autoCloseBlocks={currentProvider === "LOCAL"}
+                autoCloseBlocks
                 feedback={msg.turn != null ? feedback[msg.turn] ?? null : null}
                 onFeedback={vote}
                 downloadForFile={(file, m) => {
