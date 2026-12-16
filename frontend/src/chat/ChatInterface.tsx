@@ -87,6 +87,7 @@ const MAX_FILES = 10;
 const MAX_TOTAL_SIZE = 100 * 1024 * 1024; // 100 MB total
 const MAX_TELEGRAM_QUEUE = 5;
 const CHAT_INPUT_MAX_HEIGHT = 180;
+const EMPTY_SLASH_COMMAND_LIST: Array<{ name: string; desc: string; kind: "agent" }> = [];
 
 /* ------------------------------------------------------------------ */
 /*  Helpers                                                           */
@@ -509,7 +510,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
 
   useEffect(() => {
     if (autoScrollEnabled) {
-      scrollToBraintom("smooth");
+      scrollToBraintom("auto");
     }
   }, [messages, autoScrollEnabled, scrollToBraintom]);
 
@@ -892,7 +893,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   // When typing a partial like "/sk" show filtered command list (autocomplete).
   const slashCommandList = slashStarts && !slashIsExact
     ? SLASH_COMMANDS.filter((c) => c.name.startsWith(slashRawCmd.toLowerCase()) || slashRawCmd === "/")
-    : [];
+    : EMPTY_SLASH_COMMAND_LIST;
   const slashShowsCommands = slashCommandList.length > 0;
 
   // Solo /agent: no hay prefetch de skills/tools/rag (van por panel Recursos).
@@ -2156,6 +2157,35 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     ],
   );
 
+  const downloadForFile = useCallback(
+    (file: unknown, _m: Message): string | undefined => {
+      const name = typeof file === "string" ? file : (file as { name?: unknown })?.name;
+      if (!sessionId || typeof name !== "string" || !name) return undefined;
+      const f = file as { id?: unknown };
+      if (typeof f === "object" && f !== null && f.id != null) {
+        return `${API_BASE_URL}/api/sessions/${encodeURIComponent(sessionId)}/attachments/by-id/${f.id}`;
+      }
+      return `${API_BASE_URL}/api/sessions/${encodeURIComponent(sessionId)}/attachments/by-name/${encodeURIComponent(name)}`;
+    },
+    [sessionId],
+  );
+
+  const renderedMessages = useMemo(
+    () =>
+      messages.map((msg) => (
+        <MessageRow
+          key={msg.id}
+          message={msg}
+          verboseMode={verboseMode}
+          autoCloseBlocks
+          feedback={msg.turn != null ? feedback[msg.turn] ?? null : null}
+          onFeedback={vote}
+          downloadForFile={downloadForFile}
+        />
+      )),
+    [messages, verboseMode, feedback, vote, downloadForFile],
+  );
+
   /* ---- render ---- */
   return (
     <div className="flex flex-col h-full bg-app-bg transition-colors">
@@ -2460,24 +2490,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
           }}
         >
           <div className="relative max-w-full sm:max-w-3xl lg:max-w-4xl mx-auto space-y-4 sm:space-y-6">
-            {messages.map((msg) => (
-              <MessageRow
-                key={msg.id}
-                message={msg}
-                verboseMode={verboseMode}
-                autoCloseBlocks
-                feedback={msg.turn != null ? feedback[msg.turn] ?? null : null}
-                onFeedback={vote}
-                downloadForFile={(file, m) => {
-                  const name = typeof file === "string" ? file : file?.name;
-                  if (!sessionId || !name) return undefined;
-                  if (typeof file === "object" && file?.id != null) {
-                    return `${API_BASE_URL}/api/sessions/${encodeURIComponent(sessionId)}/attachments/by-id/${file.id}`;
-                  }
-                  return `${API_BASE_URL}/api/sessions/${encodeURIComponent(sessionId)}/attachments/by-name/${encodeURIComponent(name)}`;
-                }}
-              />
-            ))}
+            {renderedMessages}
 
             <div ref={messagesEndRef} />
           </div>
