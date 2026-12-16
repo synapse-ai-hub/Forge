@@ -16,7 +16,7 @@ import { CreateModelSelector } from "../components/CreateModelSelector";
 import { CreatorChatComposer } from "../components/CreatorChatComposer";
 import { readCreatorSessionModel } from "../utils/creatorModel";
 import type { Message, ContentBlock } from "../App";
-import { saveFileWithPicker, fetchConversationMarkdown } from "../utils/conversationExport";
+import { downloadMarkdownFile, fetchConversationMarkdown, sanitizeTitleForFile } from "../utils/conversationExport";
 import { API_BASE_URL, type ApiResponse } from "../config/api";
 import { CreatorHistory } from "../components/CreatorHistory";
 import { newCreatorId, type CreatorConversation } from
@@ -1333,15 +1333,18 @@ export function ToolInterface() {
                     </button>
                     <button
                       type="button"
-                      onClick={async () => {
-                        try {
-                          setDownloadError(null);
-                          const md = await fetchConversationMarkdown(messages, "Conversación - Creador de Tools");
-                          await saveFileWithPicker(md, "conversacion-tool", ".md");
-                        } catch (err) {
-                          setDownloadError(err instanceof Error ? err.message : "No se pudo descargar la conversación.");
-                        }
-                      }}
+                    onClick={async () => {
+                      try {
+                        setDownloadError(null);
+                        const firstUser = messages.find((m) => m.type === "user")?.content?.trim().replace(/\s+/g, " ").slice(0, 60) || "";
+                        const sessionTitle = (nombre?.trim() || firstUser || creatorIdRef.current.slice(0, 8));
+                        const fileTitle = `tool-${sessionTitle}`;
+                        const md = await fetchConversationMarkdown(messages, fileTitle);
+                        downloadMarkdownFile(md, sanitizeTitleForFile(fileTitle, creatorIdRef.current.slice(0, 8)));
+                      } catch (err) {
+                        setDownloadError(err instanceof Error ? err.message : "No se pudo descargar la conversación.");
+                      }
+                    }}
                       className="flex items-center gap-1 bg-app-bg-tertiary text-app-text text-sm font-medium px-4 py-2 rounded-lg hover:bg-app-bg-secondary transition-colors border border-app-border"
                     >
                       <Download size={14} />

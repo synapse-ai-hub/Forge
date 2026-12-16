@@ -220,6 +220,53 @@ export async function fetchConversationMarkdown(
 }
 
 /**
+ * Download Markdown through the browser downloads tray (like metrics).
+ *
+ * Uses a blob + anchor download so it always appears in the browser
+ * downloads button, without the File System Access picker.
+ *
+ * @param content - Markdown content.
+ * @param filename - Filename without extension (already sanitized).
+ */
+export function downloadMarkdownFile(content: string, filename: string): void {
+  try {
+    const safe = (filename || "conversacion").trim() || "conversacion";
+    const blob = new Blob([content], { type: "text/markdown" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = safe.endsWith(".md") ? safe : `${safe}.md`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  } catch (err) {
+    console.error("No se pudo descargar el Markdown:", err);
+    throw err instanceof Error ? err : new Error("No se pudo descargar.");
+  }
+}
+
+/**
+ * Sanitize a session title for use as filename.
+ *
+ * @param title - Raw session title.
+ * @param fallback - Fallback when the title is empty.
+ * @returns Sanitized name without extension, max 60 chars.
+ */
+export function sanitizeTitleForFile(title: string, fallback = "conversacion"): string {
+  try {
+    const clean = (title || "")
+      .replace(/[\\/:*?"<>|#%{}$!'@+`=]/g, "")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, 60);
+    return clean || fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/**
  * Trigger a file save dialog (Windows file picker) and write the given
  * content to the selected file. Uses the File System Access API when
  * available (Chromium-based browsers), falling back to a download link.

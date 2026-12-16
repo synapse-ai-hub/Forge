@@ -22,7 +22,7 @@ import {
   type ResourceSelection,
 } from "../utils/resourceSelection";
 import type { Message, ContentBlock } from "../App";
-import { saveFileWithPicker, fetchConversationMarkdown } from "../utils/conversationExport";
+import { downloadMarkdownFile, fetchConversationMarkdown, sanitizeTitleForFile } from "../utils/conversationExport";
 import { API_BASE_URL } from "../config/api";
 import { CreatorHistory } from "../components/CreatorHistory";
 import { newCreatorId, type CreatorConversation } from
@@ -1052,8 +1052,11 @@ export function AgentInterface(): ReactElement {
                       onClick={async () => {
                         try {
                           setDownloadError(null);
-                          const md = await fetchConversationMarkdown(messages, "Conversación - Creador de Agentes");
-                          await saveFileWithPicker(md, "conversacion-agente", ".md");
+                          const firstUser = messages.find((m) => m.type === "user")?.content?.trim().replace(/\s+/g, " ").slice(0, 60) || "";
+                          const sessionTitle = (nombre?.trim() || firstUser || creatorIdRef.current.slice(0, 8));
+                          const fileTitle = `agente-${sessionTitle}`;
+                          const md = await fetchConversationMarkdown(messages, fileTitle);
+                          downloadMarkdownFile(md, sanitizeTitleForFile(fileTitle, creatorIdRef.current.slice(0, 8)));
                         } catch (err) {
                           setDownloadError(err instanceof Error ? err.message : "No se pudo descargar la conversación.");
                         }
