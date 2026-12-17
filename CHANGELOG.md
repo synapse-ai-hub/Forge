@@ -8,7 +8,29 @@
 
 ---
 
-## [0.1.25.dev3](https://github.com/synapse-ai-hub/synapseForge/compare/v0.1.25.dev0...v0.1.25.dev3) (2026-12-13)
+## [0.1.25.dev3](https://github.com/synapse-ai-hub/synapseForge/compare/v0.1.25.dev2...v0.1.25.dev3) (2026-12-17)
+
+### Añadido
+
+- Comando `/agent` en el textarea del chat para seleccionar el agente activo (Router o un agente) sin salir de la conversación
+- Descarga de conversaciones como Markdown desde la pestaña de sesiones
+- Agente nativo `documento` para crear y editar documentos PDF/DOCX con templates Jinja o desde cero ([#64](https://github.com/synapse-ai-hub/synapseForge/pull/64))
+- Creador de templates de documentos con interfaz propia y templates como recurso seleccionable por agente y sesión ([#64](https://github.com/synapse-ai-hub/synapseForge/pull/64))
+
+### Corregido
+
+- Modificación de MCPs por agente y sesión, como todos los recursos
+- Trazas de tools de escritura
+- Extracción de texto de archivos adjuntos
+- `task` ya no se muestra en la lista: se agrega solo cuando hay subagentes seleccionados
+- Permisos de subagentes
+- Cierre de bloques en el chat para todos los proveedores
+- Auto-scroll, auto-resize y render de mensajes en `ChatInterface`
+- Binario en la descarga de conversaciones como Markdown
+- Límites de iteraciones y reintentos del loop de agentes
+- Lectura de requirements externo en `synapseForge run`: ahora solo se usa el `requirements.txt` del proyecto
+
+## [0.1.25.dev2](https://github.com/synapse-ai-hub/synapseForge/compare/v0.1.25.dev0...v0.1.25.dev2) (2026-12-13)
 
 ### Añadido
 

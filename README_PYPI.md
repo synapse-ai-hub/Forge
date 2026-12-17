@@ -32,15 +32,15 @@
 
 The generated project includes:
 
-- **Agent Framework**: AgentLoop with native tool calling, tools registry (native + external + MCP), sessions (SQLite WAL), per-agent permissions, skills, sub-agent delegation and deterministic workflows
+- **Agent Framework**: AgentLoop with native tool calling, tools registry (native + external + MCP), sessions (SQLite WAL), per-agent permissions, skills, sub-agent delegation, deterministic workflows and document templates
 - **MCP**: servers over stdio, HTTP or SSE defined in `mcp.json`, with an on/off switch per server in the UI
 - **Decision model (optional)**: validates step closing and pending work, and acts as a security guardrail on the user message
 - **Multi-provider LLM**: Ollama (local) plus curated cloud providers — Google (Gemini models and embeddings), Anthropic (native API) and 18 OpenAI-compatible (Groq, OpenRouter, OpenAI, DeepSeek, xAI, Xiaomi MiMo, Together AI, Fireworks AI, Cerebras, Mistral AI, Perplexity, Meta, Moonshot AI, Zhipu AI, Alibaba) — cloud API keys validated live against each provider's API and stored encrypted in SQLite
 - **RAG knowledge base**: ChromaDB vector collections with Gemini embeddings (`gemini-embedding-2`) via the Google provider; upload files and web pages, cosine-similarity search
-- **LLM-assisted creation**: standalone interfaces to generate skills, tools, agents and workflows through an iterative interview (with real tools enabled), with ephemeral cloud model selection per task
+- **LLM-assisted creation**: standalone interfaces to generate skills, tools, agents, workflows and document templates through an iterative interview (with real tools enabled), with ephemeral cloud model selection per task
 - **Scheduled tasks**: workflows with a `schedule` block (time + weekdays), created with the workflow creator from the header Agenda or via Telegram (`/agendar`); they run in the workflow engine like any run, with retries, judge and notifications in the UI bell and on Telegram
 - **Telegram bot**: remote control that bridges messages to the agent through the web UI (commands, voice transcription, attachments)
-- **Frontend**: chat with SSE streaming, config panel, sessions sidebar, context-window gauge, usage and billing dialogs, metrics dashboard, workflow creation page
+- **Frontend**: chat with SSE streaming, `/agent` command in the chat composer to switch the active agent, config panel, sessions sidebar with conversation download as Markdown, context-window gauge, usage and billing dialogs, metrics dashboard, workflow and document template creation pages
 - **Docker** support and **desktop app mode** (heartbeat watchdog + shutdown endpoint)
 
 ---
