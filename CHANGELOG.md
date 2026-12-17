@@ -8,7 +8,7 @@
 
 ---
 
-## [0.1.25.dev2](https://github.com/synapse-ai-hub/synapseForge/compare/v0.1.25.dev0...v0.1.25.dev2) (2026-12-13)
+## [0.1.25.dev3](https://github.com/synapse-ai-hub/synapseForge/compare/v0.1.25.dev0...v0.1.25.dev3) (2026-12-13)
 
 ### Añadido
 

@@ -62,11 +62,11 @@ def test_install_rejects_invalid_spec_without_running_pip(monkeypatch: pytest.Mo
     assert packages.install_package("git+https://example.com/x.git")["status"] == "error"
 
 
-def test_install_records_in_tools_and_project_requirements(
+def test_install_records_in_project_requirements(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Install records in tools and project requirements.
+    """Install records in project requirements.
 
     Args:
         tmp_path: Temporary directory of the test.
@@ -78,20 +78,16 @@ def test_install_records_in_tools_and_project_requirements(
 
     project = tmp_path / "requirements.txt"
     project.write_text("httpx>=0.28\n", encoding="utf-8")
-    tools = tmp_path / "tools_requirements.txt"
     monkeypatch.setattr(packages, "project_requirements_file", lambda: project)
-    monkeypatch.setattr(packages, "tools_requirements_file", lambda: tools)
     monkeypatch.setattr(packages, "_run_pip", lambda specs, extra=None: Done())
     monkeypatch.setattr(packages, "_installed_version", lambda name: "1.2.3")
 
     result = packages.install_package("trafilatura")
 
     assert result["status"] == "success"
-    assert tools.read_text(encoding="utf-8").splitlines() == ["trafilatura==1.2.3"]
     assert project.read_text(encoding="utf-8").splitlines()[-1] == "trafilatura==1.2.3"
     # Installing it again does not duplicate the line.
     packages.install_package("trafilatura")
-    assert tools.read_text(encoding="utf-8").splitlines() == ["trafilatura==1.2.3"]
     assert project.read_text(encoding="utf-8").count("trafilatura") == 1
 
 
@@ -106,33 +102,11 @@ def test_failed_install_records_nothing(tmp_path: Path, monkeypatch: pytest.Monk
         """Finished pip process that failed."""
         returncode, stdout, stderr = 1, "", "conflict"
 
-    tools = tmp_path / "tools_requirements.txt"
-    monkeypatch.setattr(packages, "project_requirements_file", lambda: None)
-    monkeypatch.setattr(packages, "tools_requirements_file", lambda: tools)
+    project = tmp_path / "requirements.txt"
+    project.write_text("httpx>=0.28\n", encoding="utf-8")
+    monkeypatch.setattr(packages, "project_requirements_file", lambda: project)
     monkeypatch.setattr(packages, "_run_pip", lambda specs, extra=None: Failed())
 
     assert packages.install_package("x")["status"] == "error"
-    assert not tools.exists()
+    assert project.read_text(encoding="utf-8") == "httpx>=0.28\n"
 
-
-def test_restore_installs_only_the_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Restore installs only the missing.
-
-    Args:
-        tmp_path: Temporary directory of the test.
-        monkeypatch: Pytest monkeypatch fixture.
-    """
-    tools = tmp_path / "tools_requirements.txt"
-    tools.write_text("present==1.0\nmissing==2.0\n", encoding="utf-8")
-    seen = []
-
-    class Done:
-        """Finished pip process that succeeded."""
-        returncode, stdout, stderr = 0, "", ""
-
-    monkeypatch.setattr(packages, "tools_requirements_file", lambda: tools)
-    monkeypatch.setattr(packages, "_installed_version", lambda name: "1.0" if name == "present" else None)
-    monkeypatch.setattr(packages, "_run_pip", lambda specs, extra=None: seen.append(specs) or Done())
-
-    assert packages.restore_missing() == ["missing==2.0"]
-    assert seen == [["missing==2.0"]]

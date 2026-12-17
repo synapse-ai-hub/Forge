@@ -95,19 +95,6 @@ class TaskMixin:
                         log_error(str(e), source="tools.py:task(skill_perms)")
                         skill_perms = {}
 
-                template_perms: dict = {}
-                try:
-                    from backend.agent.permissions import get_template_permissions
-
-                    tp2 = get_template_permissions(agent_name)
-                    if tp2.get("status") == "success":
-                        try:
-                            template_perms = json.loads(tp2["data"])
-                        except (json.JSONDecodeError, TypeError):
-                            template_perms = {}
-                except Exception:
-                    template_perms = {}
-
                 # Resolve model parameters from sub-agent frontmatter
                 params_result = get_agent_parameters(agent_name)
                 parameters: dict = {}
@@ -116,6 +103,23 @@ class TaskMixin:
                         parameters = json.loads(params_result.get("data", "{}"))
                     except (json.JSONDecodeError, TypeError) as e:
                         log_error(str(e), source="tools.py:task(parameters)")
+
+            # Template permissions are not part of the loop's cached task
+            # config, so they are resolved here for BOTH paths (cached and
+            # first-time). Resolving them only in the first-time branch left
+            # ``template_perms`` undefined on the cached path.
+            template_perms: dict = {}
+            try:
+                from backend.agent.permissions import get_template_permissions
+
+                tp2 = get_template_permissions(agent_name)
+                if tp2.get("status") == "success":
+                    try:
+                        template_perms = json.loads(tp2["data"])
+                    except (json.JSONDecodeError, TypeError):
+                        template_perms = {}
+            except Exception:
+                template_perms = {}
 
             # 1b. Resolve the sub-agent's system prompt via the shared builder
 
@@ -159,6 +163,7 @@ class TaskMixin:
                 )
                 # print(f'Agente: {agent_name}\n\nPrompt:\n{system_prompt}')
             except Exception as exc:
+                log_error(str(exc), source="tools.py:task(prepare)")
                 return make_error_response(
                     message=f"No se pudo preparar el agente '{agent_name}'. Revisá su definición e intentá de nuevo.",
                     usage=zero_usage(),

@@ -9,10 +9,9 @@ in the Python that runs the backend (``sys.executable``): the venv created by
 - the packages of the project's ``requirements.txt`` are held at the version
   they have now (``-c``), so a tool's library can never change what the
   backend runs on: if it needs that, the install fails;
-- the package is recorded in ``tools/lib/requirements.txt`` (config dir) and,
-  when it exists and is writable, in the project's ``requirements.txt``;
-- at startup :func:`restore_missing` reinstalls what that file lists and is
-  missing (new machine, recreated container).
+- the package is recorded in the project's ``requirements.txt`` (project
+  root), when it exists and is writable. Nothing is read from or written
+  to any external list, and nothing is installed at startup.
 """
 
 from __future__ import annotations
@@ -29,7 +28,6 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from backend.agent.utils.config_dir import get_tools_dir
 from backend.agent.utils.contract import make_error_response, make_success_response, zero_usage
 from backend.agent.utils.error_logger import log_error
 
@@ -68,15 +66,6 @@ def project_requirements_file() -> Path | None:
     """
     candidate = Path(__file__).resolve().parents[3] / "requirements.txt"
     return candidate if candidate.is_file() else None
-
-
-def tools_requirements_file() -> Path:
-    """Locate the persistent list of the libraries the tools installed.
-
-    Returns:
-        Path of ``tools/lib/requirements.txt`` in the config directory.
-    """
-    return get_tools_dir() / "lib" / "requirements.txt"
 
 
 def _normalize(name: str) -> str:
@@ -208,7 +197,7 @@ def _run_pip(specs: list[str], extra: list[str] | None = None) -> subprocess.Com
 
 
 def _record(name: str) -> None:
-    """Record an installed library in the tools list and in the project's requirements.
+    """Record an installed library in the project's requirements.
 
     Args:
         name: Distribution name that was installed.
@@ -218,14 +207,6 @@ def _record(name: str) -> None:
         return
     line = f"{name}=={version}"
     key = _normalize(name)
-
-    tools_file = tools_requirements_file()
-    try:
-        tools_file.parent.mkdir(parents=True, exist_ok=True)
-        kept = [ln for ln in _read_lines(tools_file) if _normalize(_requirement_name(ln) or "") != key]
-        tools_file.write_text("\n".join([*kept, line]) + "\n", encoding="utf-8")
-    except OSError as exc:
-        log_error(str(exc), source="packages.py:record(tools)")
 
     repo_file = project_requirements_file()
     if repo_file is None:
@@ -239,7 +220,6 @@ def _record(name: str) -> None:
         lines.append(line)
         repo_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
     except OSError as exc:
-        # Read-only image or deployment: the tools list still has it.
         logger.info("requirements.txt del proyecto no escribible: %s", exc)
 
 
@@ -284,38 +264,6 @@ def install_package(spec: str) -> dict[str, Any]:
         data={"output": output[-2000:], "returncode": 0, "package": name, "version": _installed_version(name)},
         usage=zero_usage(),
     )
-
-
-def restore_missing() -> list[str]:
-    """Reinstall the libraries of ``tools/lib/requirements.txt`` that are missing.
-
-    Meant for startup: a new machine or a recreated container keeps its tools
-    (they live in the config dir) but not the libraries they imported.
-
-    Returns:
-        The requirements that were missing and got installed.
-    """
-    missing = []
-    for line in _read_lines(tools_requirements_file()):
-        name = _requirement_name(line)
-        spec = line.split("#", 1)[0].strip()
-        if name and is_valid_spec(spec) and _installed_version(name) is None:
-            missing.append(spec)
-    if not missing:
-        return []
-    try:
-        result = _run_pip(missing)
-    except Exception as exc:
-        log_error(str(exc), source="packages.py:restore_missing")
-        return []
-    if result.returncode != 0:
-        log_error(
-            f"No se pudieron reinstalar las librerías de las tools: {(result.stderr or '').strip()[-500:]}",
-            source="packages.py:restore_missing",
-        )
-        return []
-    importlib.invalidate_caches()
-    return missing
 
 
 # ---------------------------------------------------------------------------

@@ -33,7 +33,6 @@ if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
 from backend.agent.utils.config_dir import ensure_config_dir
-from backend.agent.utils.packages import restore_missing
 from backend.instances import agent, session_manager
 from backend.routes import config as config_module
 from backend.agent.utils.error_logger import log_error
@@ -237,19 +236,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     except Exception as exc:
         log_error(str(exc), source="main.py:lifespan(config_dir)")
         logger.warning("Failed to initialize config directory: %s", exc)
-
-    # Libraries the tools installed (tools/lib/requirements.txt) that this
-    # machine or container lacks: reinstalled in the background.
-    async def _restore_tool_packages() -> None:
-        """Reinstall the libraries of the tools that this machine or container lacks."""
-        try:
-            restored = await asyncio.to_thread(restore_missing)
-            if restored:
-                logger.info("Tool libraries restored: %s", ", ".join(restored))
-        except Exception as exc:
-            log_error(str(exc), source="main.py:lifespan(tool_packages)")
-
-    asyncio.create_task(_restore_tool_packages())
 
     # Load persisted config (model, provider, context window) from SQLite BEFORE serving requests
     try:
