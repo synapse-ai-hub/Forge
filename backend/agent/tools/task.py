@@ -95,6 +95,19 @@ class TaskMixin:
                         log_error(str(e), source="tools.py:task(skill_perms)")
                         skill_perms = {}
 
+                template_perms: dict = {}
+                try:
+                    from backend.agent.permissions import get_template_permissions
+
+                    tp2 = get_template_permissions(agent_name)
+                    if tp2.get("status") == "success":
+                        try:
+                            template_perms = json.loads(tp2["data"])
+                        except (json.JSONDecodeError, TypeError):
+                            template_perms = {}
+                except Exception:
+                    template_perms = {}
+
                 # Resolve model parameters from sub-agent frontmatter
                 params_result = get_agent_parameters(agent_name)
                 parameters: dict = {}
@@ -127,10 +140,10 @@ class TaskMixin:
                 )
 
                 # Same sections a sub-agent gets when invoked via loop.run():
-                # its skills, the agents its ``task`` permission allows, the
+                # its skills, templates, the agents its ``task`` permission allows, the
                 # shared temp directory and the global context files.
-                skills_section, agents_section = build_subagent_sections(
-                    tool_perms, skill_perms
+                skills_section, agents_section, templates_section = build_subagent_sections(
+                    tool_perms, skill_perms, template_perms
                 )
                 try:
                     context_text = load_context_text()
@@ -140,6 +153,7 @@ class TaskMixin:
                     agent_name,
                     skills_section=skills_section,
                     agents_section=agents_section,
+                    templates_section=templates_section,
                     temp_dir=get_temp_dir(),
                     context=context_text,
                 )

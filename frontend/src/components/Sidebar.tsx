@@ -262,7 +262,7 @@ export function Sidebar({
             target={chatConfig.target}
             resources={
               chatConfig.target.type === "agent" && chatConfig.target.name
-                ? chatConfig.agent_resources?.[chatConfig.target.name] ?? { agentes: [], tools: [], skills: [], rag: [], mcp: [] }
+                ? chatConfig.agent_resources?.[chatConfig.target.name] ?? { agentes: [], tools: [], skills: [], rag: [], templates: [], mcp: [] }
                 : chatConfig.resources
             }
             configSaveError={configSaveError}

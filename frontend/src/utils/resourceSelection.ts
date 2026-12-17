@@ -8,6 +8,7 @@ export interface ResourceSelection {
   toolArgs: Record<string, Record<string, unknown>>;
   skills: string[];
   rag: string[];
+  templates: string[];
   /** MCP server labels picked (all-or-nothing: every tool of the server). */
   mcp: string[];
 }
@@ -19,11 +20,12 @@ export const EMPTY_SELECTION: ResourceSelection = {
   toolArgs: {},
   skills: [],
   rag: [],
+  templates: [],
   mcp: [],
 };
 
 /** Kind of resource a card list can offer. */
-export type ResourceKind = "agentes" | "tools" | "skills" | "rag" | "mcp";
+export type ResourceKind = "agentes" | "tools" | "skills" | "rag" | "templates" | "mcp";
 
 /**
  * Rebuild the selection from the setup stored with a creator conversation.
@@ -40,6 +42,7 @@ export function selectionFromSetup(setup: Record<string, unknown>): ResourceSele
     toolArgs: args && typeof args === "object" ? (args as ResourceSelection["toolArgs"]) : {},
     skills: list(setup.skills),
     rag: list(setup.rag),
+    templates: list(setup.templates),
     mcp: list(setup.mcp),
   }));
 }
@@ -94,6 +97,7 @@ export function selectionToRequest(selection: ResourceSelection): {
   tool_args: ResourceSelection["toolArgs"];
   skills: string[];
   rag: string[];
+  templates: string[];
 } {
   const toolArgs: ResourceSelection["toolArgs"] = {};
   for (const name of selection.tools) {
@@ -107,5 +111,6 @@ export function selectionToRequest(selection: ResourceSelection): {
     tool_args: toolArgs,
     skills: selection.skills,
     rag: selection.rag,
+    templates: selection.templates,
   };
 }

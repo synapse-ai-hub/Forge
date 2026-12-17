@@ -1,21 +1,26 @@
-"""Seed and update the internal ``help`` collection.
+"""Seed and update the internal ``help`` collection and the bundled agents.
 
 The documentation is shipped already vectorized in ``backend/agent/seeds/help.json``
 (one document per section, with its embedding), so loading it needs no API key
 and no embedding call. It runs from ``synapseForge init`` / ``update`` and at
 backend startup. A seed version tracks updates; only the shipped document IDs
 are upserted, so other documents in the collection are preserved.
+
+Bundled agents ship as plain ``.md`` files in ``backend/agent/seeds/agents/``
+and are copied into the agents config directory when missing (never
+overwritten), so a fresh install gets them without manual steps.
 """
 
 from __future__ import annotations
 
 import json
 import logging
+import shutil
 from pathlib import Path
 
 import chromadb
 
-from backend.agent.utils.config_dir import get_knowledge_dir
+from backend.agent.utils.config_dir import get_agents_dir, get_knowledge_dir
 from backend.agent.utils.error_logger import log_error
 from backend.agent.utils.rag_helpers import HELP_COLLECTION
 from backend.agent.utils.vector_db import GeminiEmbeddingFunction, _DEFAULT_MODEL
@@ -23,6 +28,7 @@ from backend.agent.utils.vector_db import GeminiEmbeddingFunction, _DEFAULT_MODE
 logger = logging.getLogger(__name__)
 
 _HELP_SEED = Path(__file__).resolve().parents[1] / "seeds" / "help.json"
+_AGENTS_SEED_DIR = Path(__file__).resolve().parents[1] / "seeds" / "agents"
 
 
 def seed_help_collection() -> int:
@@ -88,4 +94,39 @@ def seed_help_collection() -> int:
     except Exception as exc:
         log_error(str(exc), source="seed_collections.py:seed_help_collection")
         logger.warning("No se pudo cargar el seed de help: %s", exc)
+        return 0
+
+
+def seed_agents() -> int:
+    """Copy bundled agents into the agents config directory when missing.
+
+    Bundled agents ship in ``backend/agent/seeds/agents/`` as plain ``.md``
+    files. Each one is copied to the agents config directory only if no file
+    with that name exists there, so user-created or user-modified agents are
+    never overwritten. Runs from ``synapseForge init`` / ``update`` and at
+    backend startup, so fresh installs and existing ones both get new
+    bundled agents automatically.
+
+    Returns:
+        Number of agents copied (0 when the seed dir is missing or every
+        bundled agent is already present). Never raises.
+    """
+    try:
+        if not _AGENTS_SEED_DIR.is_dir():
+            logger.warning("No se encontró el seed de agentes: %s", _AGENTS_SEED_DIR)
+            return 0
+        agents_dir = get_agents_dir()
+        agents_dir.mkdir(parents=True, exist_ok=True)
+        copied = 0
+        for seed_file in sorted(_AGENTS_SEED_DIR.glob("*.md")):
+            dest = agents_dir / seed_file.name
+            if dest.exists():
+                continue
+            shutil.copyfile(seed_file, dest)
+            copied += 1
+            logger.info("Agente bundled sembrado: %s", dest)
+        return copied
+    except Exception as exc:
+        log_error(str(exc), source="seed_collections.py:seed_agents")
+        logger.warning("No se pudieron sembrar los agentes bundled: %s", exc)
         return 0

@@ -402,6 +402,22 @@ export function SkillInterface() {
               }
 
               switch (event.type) {
+                case "user_message": {
+                  // Primer turno: el backend manda el formulario completo
+                  // renderizado (mismo texto que se persiste y se ve al
+                  // refrescar); reemplaza el mensaje optimista, que solo
+                  // traía la descripción.
+                  const renderedUserMessage = String(event.content || "");
+                  if (renderedUserMessage) {
+                    setMessages((prev) =>
+                      prev.map((m) =>
+                        m.id === userMessage.id ? { ...m, content: renderedUserMessage } : m,
+                      ),
+                    );
+                  }
+                  break;
+                }
+
                 case "retry":
                   retryActive = true;
                   setMessages((prev) =>

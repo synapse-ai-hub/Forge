@@ -56,11 +56,13 @@ from backend.agent.utils.error_logger import (
     get_error_context,
 )
 from backend.agent.utils.skill_loader import format_skills_section
+from backend.agent.utils.template_loader import format_templates_section
 from backend.agent.utils.contract import zero_usage
 from backend.agent.utils.approvals import create_approval, wait_approval
 from backend.agent.permissions import (
     get_tool_permissions,
     get_skill_permissions,
+    get_template_permissions,
     get_agent_parameters,
 )
 from backend.agent.utils.clean_memory import liberar_modelo
@@ -598,17 +600,29 @@ class AgentLoop:
             if system_prompt is None:
                 skills_section = ""
                 agents_section = ""
+                templates_section = ""
                 if agent_name is not None:
-                    # Sub-agents get their skills/agents (the router lists its
+                    # Sub-agents get their skills/templates/agents (the router lists its
                     # agents in build_system_prompt; its skills come from the stored selection).
-                    skills_section, agents_section = build_subagent_sections(
-                        tool_permissions, skill_permissions
+                    try:
+                        _tp = get_template_permissions(agent_name)
+                        _template_perms = json.loads(_tp.get("data") or "{}") if _tp.get("status") == "success" else {}
+                    except Exception:
+                        _template_perms = {}
+                    skills_section, agents_section, templates_section = build_subagent_sections(
+                        tool_permissions, skill_permissions, _template_perms
                     )
                 elif router_perms is not None:
                     # Router: no skills by default. If the stored selection lists
                     # skills, they are injected like a sub-agent's.
                     if router_skills:
                         skills_section = format_skills_section(skill_permissions=router_skills)
+                    try:
+                        _router_templates = (router_perms or {}).get("templates", {})
+                        if _router_templates:
+                            templates_section = format_templates_section(template_permissions=_router_templates)
+                    except Exception:
+                        templates_section = ""
 
                 user_memory_text = ""
                 if agent_name is None:
@@ -642,6 +656,7 @@ class AgentLoop:
                     ),
                     skills_section=skills_section,
                     agents_section=agents_section,
+                    templates_section=templates_section,
                     temp_dir=temp_path,
                     user_memory=user_memory_text,
                     context=context_text,

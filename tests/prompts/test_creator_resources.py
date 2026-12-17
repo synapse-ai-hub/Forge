@@ -37,6 +37,7 @@ def test_creator_context_has_everything_and_what_the_user_picked() -> None:
         "tool_args": {"check_email": {"date": "7d"}},
         "skills": [],
         "rag": ["help"],
+        "templates": [],
     }
     assert {t["name"] for t in context["tools_disponibles"]} >= {"check_email", "read", "shell"}
     assert all("description" in a and "tools" in a for a in context["agentes_disponibles"])

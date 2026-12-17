@@ -30,6 +30,7 @@ export default defineConfig({
         tool: path.resolve(__dirname, "tool.html"),
         agent: path.resolve(__dirname, "agent.html"),
         workflow: path.resolve(__dirname, "workflow.html"),
+        template: path.resolve(__dirname, "template.html"),
       },
     },
   },

@@ -8,7 +8,7 @@ Esto es todo lo que existe: revisalo antes de elegir. Usá solamente agentes, to
 
 ### Elegidos por el usuario (OBLIGATORIOS)
 
-{% set elegido = seleccion.agentes or seleccion.tools or seleccion.skills or seleccion.rag %}
+{% set elegido = seleccion.agentes or seleccion.tools or seleccion.skills or seleccion.rag or seleccion.templates %}
 {% if elegido %}
 El usuario eligió estos recursos en las tarjetas de permisos. Son **obligatorios**: incluilos todos, salvo que contradigan el pedido; en ese caso avisale al usuario en vez de omitirlos en silencio. Podés agregar otros de los disponibles si lo considerás necesario.
 {% if seleccion.agentes %}
@@ -22,6 +22,9 @@ El usuario eligió estos recursos en las tarjetas de permisos. Son **obligatorio
 {% endif %}
 {% if seleccion.rag %}
 - Colecciones RAG: {{ seleccion.rag | join(", ") }}
+{% endif %}
+{% if seleccion.templates %}
+- Templates: {{ seleccion.templates | join(", ") }}
 {% endif %}
 {% else %}
 El usuario no eligió ningún recurso: decidí vos cuáles usar entre los disponibles.
@@ -63,6 +66,14 @@ El usuario no eligió ningún recurso: decidí vos cuáles usar entre los dispon
 - {{ c }}
 {% else %}
 (ninguna)
+{% endfor %}
+
+### Templates disponibles
+
+{% for t in templates_disponibles %}
+- {{ t.name }}: {{ t.description }}
+{% else %}
+(ninguno)
 {% endfor %}
 {% if mcp_disponibles %}
 

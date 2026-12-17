@@ -39,6 +39,13 @@
 {% if tools is defined and tools and "skill" in tools %}
 Para usar una skill, cargala primero con la tool `skill` pasando su nombre; recién después aplicá su contenido. No asumas el contenido de una skill sin haberla cargado.
 {% endif %}
+{% endif %}{% if templates_section is defined and templates_section %}
+
+---
+
+## Templates
+{{ templates_section }}
+Para usar un template, leelo de `~/.config/synapseForge/templates/<nombre>.jinja` con la tool `read` y renderizalo con los datos del usuario. No inventes variables: preguntá lo que falte.
 {% endif %}{% if agents_section is defined and agents_section %}
 
 ---

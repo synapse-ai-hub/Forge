@@ -11,6 +11,7 @@ from __future__ import annotations
 import logging
 import os
 import sys
+import threading
 
 from dotenv import load_dotenv
 
@@ -55,4 +56,28 @@ agent = Agent()
 tools = Tools()
 
 _logger.info("Agent and Tools initialized successfully")
+
+
+def _preload_context7() -> None:
+    """Warm the internal context7 schema cache (dev only, once at startup).
+
+    Only the tool creator uses context7, and its schemas must not enter
+    the shared registry alongside the regular MCP tools. Preloading the
+    cache here (one ``npx`` discovery per process) keeps the per-turn
+    ``ensure_context7_in_registry`` a cache hit instead of spawning the
+    server on the first tool-creator turn.
+
+    Returns:
+        None. Failures are logged and never propagate to the caller.
+    """
+    try:
+        from backend.agent.utils.mcp_helper import get_context7_tools
+
+        get_context7_tools()
+    except Exception:
+        _logger.warning("No se pudo precargar context7 al iniciar.", exc_info=True)
+
+
+if os.getenv("MODE", os.getenv("VITE_MODE", "dev")).strip().lower() == "dev":
+    threading.Thread(target=_preload_context7, daemon=True, name="context7-preload").start()
 

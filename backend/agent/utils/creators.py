@@ -22,7 +22,7 @@ from backend.agent.utils.db import db_transaction, get_connection
 from backend.agent.utils.error_logger import log_error
 from backend.agent.utils.queries import load_query
 
-KINDS = ("agent", "skill", "tool", "workflow")
+KINDS = ("agent", "skill", "tool", "workflow", "template")
 """Kinds of creator that have a conversation."""
 
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}$")

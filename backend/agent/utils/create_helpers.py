@@ -47,6 +47,7 @@ async def build_resource_context(
     tool_args: dict[str, dict[str, Any]] | None = None,
     skills: list[str] | None = None,
     rag: list[str] | None = None,
+    templates: list[str] | None = None,
     with_skills: bool = False,
     with_mcp: bool = False,
 ) -> dict[str, Any]:
@@ -71,7 +72,7 @@ async def build_resource_context(
         ``agentes_disponibles``, ``tools_disponibles``, ``skills_disponibles``,
         ``rag_disponibles`` and ``mcp_disponibles`` (everything that exists).
     """
-    from backend.agent.utils.agent_helpers import get_agents_list, get_mcp_list, get_skills_list, get_tools_list
+    from backend.agent.utils.agent_helpers import get_agents_list, get_mcp_list, get_skills_list, get_templates_list, get_tools_list
     from backend.agent.utils.email_accounts import load_email_accounts_text
     from backend.agent.utils.rag_helpers import list_collections
 
@@ -95,11 +96,13 @@ async def build_resource_context(
             "tool_args": dict(tool_args or {}),
             "skills": list(skills or []),
             "rag": list(rag or []),
+            "templates": list(templates or []),
         },
         "agentes_disponibles": agentes_disponibles,
         "tools_disponibles": get_tools_list(),
         "skills_disponibles": get_skills_list() if with_skills else [],
         "rag_disponibles": list_collections(),
+        "templates_disponibles": get_templates_list(),
         "mcp_disponibles": mcp_disponibles,
         "email_accounts": load_email_accounts_text(),
     }

@@ -269,6 +269,7 @@ export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled =
   const [tools, setTools] = useState<ToolInfo[]>([]);
   const [skills, setSkills] = useState<Option[]>([]);
   const [rag, setRag] = useState<Option[]>([]);
+  const [templates, setTemplates] = useState<Option[]>([]);
   const [servers, setServers] = useState<McpServerStatus[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -279,13 +280,15 @@ export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled =
       kinds.includes("tools") ? configService.getTools().catch(() => []) : Promise.resolve([]),
       kinds.includes("skills") ? configService.getSkills().catch(() => []) : Promise.resolve([]),
       kinds.includes("rag") ? configService.listKnowledge().catch(() => []) : Promise.resolve([]),
+      kinds.includes("templates") ? configService.getTemplates().catch(() => []) : Promise.resolve([]),
       kinds.includes("mcp") ? configService.getMcp().catch(() => ({ servers: [], error: null })) : Promise.resolve({ servers: [], error: null }),
-    ]).then(([a, t, s, k, m]) => {
+    ]).then(([a, t, s, k, tm, m]) => {
       if (cancelled) return;
       setAgentes(a as Option[]);
       setTools(t as ToolInfo[]);
       setSkills(s as Option[]);
       setRag((k as string[]).map((name) => ({ name })));
+      setTemplates(tm as Option[]);
       setServers((m as { servers: McpServerStatus[] }).servers ?? []);
       setLoading(false);
     });
@@ -391,6 +394,19 @@ export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled =
           loading={loading}
           disabled={disabled}
           onChange={(names) => emit({ ...selection, rag: names })}
+        />
+      )}
+      {kinds.includes("templates") && (
+        <Picker
+          id={`${idPrefix}-templates`}
+          label="Templates"
+          showOptionalLabel={showOptionalLabel}
+          hint="Templates de documentos que puede usar para generar PDFs."
+          options={templates}
+          picked={selection.templates ?? []}
+          loading={loading}
+          disabled={disabled}
+          onChange={(names) => emit({ ...selection, templates: names })}
         />
       )}
       {kinds.includes("mcp") && (

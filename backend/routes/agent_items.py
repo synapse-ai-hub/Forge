@@ -34,6 +34,7 @@ if _project_root not in sys.path:
 
 from backend.agent.utils.config_dir import (
     get_skills_dir,
+    get_templates_dir,
     get_tools_dir,
     get_agents_dir,
     get_knowledge_dir,
@@ -259,6 +260,38 @@ async def delete_agent(name: str) -> JSONResponse:
         return _make_response("error", f"No se pudo eliminar el agente '{name}'.", 500)
 
     return _make_response("success", f"Agente '{name}' eliminado.")
+
+
+# ---------------------------------------------------------------------------
+# DELETE /agent/templates/{name}
+# ---------------------------------------------------------------------------
+
+
+@router.delete("/templates/{name}")
+async def delete_template(name: str) -> JSONResponse:
+    """Delete a document template by name.
+
+    Looks up ``<templates_dir>/<name>.jinja`` and removes it.
+
+    Args:
+        name: Template name.
+
+    Returns:
+        A JSONResponse with the operation result.
+    """
+    if not _is_plain_name(name):
+        return _make_response("error", "Nombre de template inválido.", 400)
+
+    template_path = get_templates_dir() / f"{name}.jinja"
+    if not template_path.is_file():
+        return _make_response("error", f"Template '{name}' no encontrado.", 404)
+
+    logger.info("Eliminando template: %s", template_path)
+    ok = _unlink(template_path)
+    if not ok:
+        return _make_response("error", f"No se pudo eliminar el template '{name}'.", 500)
+
+    return _make_response("success", f"Template '{name}' eliminado.")
 
 
 # ---------------------------------------------------------------------------

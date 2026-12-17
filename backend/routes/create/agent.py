@@ -52,6 +52,7 @@ async def post_create_agent_stream(
     tools: str | None = Form(None),
     skills: str | None = Form(None),
     rag: str | None = Form(None),
+    templates: str | None = Form(None),
     tool_args: str | None = Form(None),
     model: str | None = Form(None),
     provider: str | None = Form(None),
@@ -96,6 +97,7 @@ async def post_create_agent_stream(
     tools_list = parse_creator_list(tools)
     skills_list = parse_creator_list(skills)
     rag_list = parse_creator_list(rag)
+    templates_list = parse_creator_list(templates)
     tool_args_dict = parse_creator_dict(tool_args)
 
     parameters: dict | None = None
@@ -126,6 +128,7 @@ async def post_create_agent_stream(
             "tools": tools_list,
             "skills": skills_list,
             "rag": rag_list,
+            "templates": templates_list,
             "tool_args": tool_args_dict,
             "files": [{"name": n, "size": len(b)} for n, b, _ in raw_files],
         }
@@ -135,7 +138,7 @@ async def post_create_agent_stream(
     try:
         recursos = await build_resource_context(
             agentes=agentes_list, tools=tools_list, tool_args=tool_args_dict,
-            skills=skills_list, rag=rag_list, with_skills=True, with_mcp=True,
+            skills=skills_list, rag=rag_list, templates=templates_list, with_skills=True, with_mcp=True,
         )
         system_prompt = agent.prompt("create_agent", carpeta=_AGENTS_DIR.as_posix(), **recursos)
         user_message = (
@@ -149,6 +152,7 @@ async def post_create_agent_stream(
                 tool_args=tool_args_dict,
                 skills=skills_list,
                 rag=rag_list,
+                templates=templates_list,
                 archivos=[n for n, _ in file_contents],
             )
             if first_turn
