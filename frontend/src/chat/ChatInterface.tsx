@@ -509,9 +509,16 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     }
   }, []);
 
+  // Opening a session always lands at the bottom, even if the user had
+  // scrolled up in the previous conversation.
+  useEffect(() => {
+    wheelUpRef.current = false;
+    setAutoScrollEnabled(true);
+  }, [sessionId]);
+
   useEffect(() => {
     if (autoScrollEnabled) {
-      scrollToBraintom("auto");
+      scrollToBraintom("smooth");
     }
   }, [messages, autoScrollEnabled, scrollToBraintom]);
 

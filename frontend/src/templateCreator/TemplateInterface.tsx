@@ -774,6 +774,8 @@ if (fontSize) formData.append("font_size", fontSize);
    */
   const restoreConversation = useCallback((c: CreatorConversation): void => {
     abortRef.current?.abort();
+    wheelUpRef.current = false;
+    setAutoScrollEnabled(true);
     const setup = (c.setup ?? {}) as Record<string, any>;
     creatorIdRef.current = c.creator_id;
     setNombre(typeof setup.name === "string" ? setup.name : "");
