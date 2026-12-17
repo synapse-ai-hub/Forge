@@ -23,8 +23,9 @@ Datos del formulario:
 {% if rag %}
 - Colecciones RAG: {{ rag | join(", ") }}
 {% endif %}
+{% if templates %}
+- Templates: {{ templates | join(", ") }}
+{% endif %}
 {% if archivos %}
 - Archivos adjuntos: {{ archivos | join(", ") }}
 {% endif %}
-
-Mensaje del usuario: {{ descripcion }}

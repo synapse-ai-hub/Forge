@@ -466,6 +466,22 @@ export function WorkflowInterface() {
               }
 
               switch (event.type) {
+                case "user_message": {
+                  // Primer turno: el backend manda el formulario completo
+                  // renderizado (mismo texto que se persiste y se ve al
+                  // refrescar); reemplaza el mensaje optimista, que solo
+                  // traía la descripción.
+                  const renderedUserMessage = String(event.content || "");
+                  if (renderedUserMessage) {
+                    setMessages((prev) =>
+                      prev.map((m) =>
+                        m.id === userMessage.id ? { ...m, content: renderedUserMessage } : m,
+                      ),
+                    );
+                  }
+                  break;
+                }
+
                 case "retry":
                   retryActive = true;
                   setMessages((prev) =>
@@ -973,7 +989,7 @@ export function WorkflowInterface() {
               </div>
 
               <ResourceCards
-                kinds={["agentes", "tools", "rag"]}
+                kinds={["agentes", "tools", "rag", "templates"]}
                 selection={seleccion}
                 onChange={setSeleccion}
                 idPrefix="workflow"

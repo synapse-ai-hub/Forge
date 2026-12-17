@@ -101,9 +101,11 @@ def run_seed_collections(target: Path, venv_path: Path) -> None:
         python = Path(sys.executable)
 
     code = (
-        "from backend.agent.utils.seed_collections import seed_help_collection; "
+        "from backend.agent.utils.seed_collections import seed_agents, seed_help_collection; "
         "added = seed_help_collection(); "
-        "print(f'  Help collection: {added} sections loaded.' if added else '  Help collection already present.')"
+        "print(f'  Help collection: {added} sections loaded.' if added else '  Help collection already present.'); "
+        "copied = seed_agents(); "
+        "print(f'  Bundled agents: {copied} copied.' if copied else '  Bundled agents already present.')"
     )
 
     try:

@@ -2,7 +2,7 @@ import { useCallback, useState } from "react";
 import { API_BASE_URL } from "../config/api";
 
 /** Creator kind: selects the `/api/create/<kind>/verify` endpoint. */
-export type CreatorKind = "agent" | "skill" | "tool" | "workflow";
+export type CreatorKind = "agent" | "skill" | "tool" | "workflow" | "template";
 
 /** Verdict shown in the toast under the composer. */
 export interface VerifyToast {

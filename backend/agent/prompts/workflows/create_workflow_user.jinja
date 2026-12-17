@@ -17,11 +17,12 @@ Datos del formulario:
 {% if rag %}
 - Colecciones RAG: {{ rag | join(", ") }}
 {% endif %}
-{% if programada %}
-- Es una tarea programada: incluí el bloque schedule indicado.
+{% if schedule %}
+- Es una tarea programada: {{ "sí" if schedule.enabled else "no" }}
+{% for slot in schedule.slots %}
+  - Horario: {{ slot.time }} (días: {{ slot.days | join(", ") }})
+{% endfor %}
 {% endif %}
 {% if archivos %}
 - Archivos adjuntos: {{ archivos | join(", ") }}
 {% endif %}
-
-Mensaje del usuario: {{ descripcion }}

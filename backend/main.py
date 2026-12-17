@@ -331,6 +331,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         log_error(str(exc), source="main.py:lifespan(help_seed)")
         logger.warning("Failed to seed the help collection: %s", exc)
 
+    # Bundled agents (backend/agent/seeds/agents/): copied into the agents
+    # config directory when missing, never overwriting existing ones.
+    try:
+        from backend.agent.utils.seed_collections import seed_agents
+
+        await asyncio.to_thread(seed_agents)
+    except Exception as exc:
+        log_error(str(exc), source="main.py:lifespan(agents_seed)")
+        logger.warning("Failed to seed bundled agents: %s", exc)
+
     # Pre-create the RAG vector DB (Gemini Embedding 2) once at startup,
     # only if the Gemini key is configured. It is shared and never
     # killed, so the first use of RAG does not pay the init cost.
@@ -564,6 +574,24 @@ async def heartbeat() -> Dict[str, str]:
     global _last_heartbeat
     _last_heartbeat = time.time()
     return {"status": "ok"}
+
+
+@app.get("/api/files/open")
+async def open_local_file(path: str) -> FileResponse:
+    """Serve a local file by absolute path.
+
+    Lets chat links (``file://`` URLs rewritten by the frontend) open
+    generated documents in the browser.
+
+    Args:
+        path: Absolute path of the file to serve.
+
+    Returns:
+        The file, or a 404 JSON error when it does not exist.
+    """
+    if not os.path.isfile(path):
+        return JSONResponse({"detail": "File not found"}, status_code=404)
+    return FileResponse(path)
 
 
 # ---------------------------------------------------------------------------

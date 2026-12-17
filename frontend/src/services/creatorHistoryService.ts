@@ -1,7 +1,7 @@
 import { API_BASE_URL } from "../config/api";
-/** Service for the history of the creators (agent, skill, tool and workflow). */
+/** Service for the history of the creators (agent, skill, tool, workflow and template). */
 
-export type CreatorKind = "agent" | "skill" | "tool" | "workflow";
+export type CreatorKind = "agent" | "skill" | "tool" | "workflow" | "template";
 
 /** One conversation of a creator, as listed in its history sidebar. */
 export interface CreatorConversationItem {

@@ -10,6 +10,7 @@ from backend.agent.utils.config_dir import mcp_config_error
 from backend.agent.utils.error_logger import log_error
 from backend.agent.utils.agent_helpers import (
     get_skills_list,
+    get_templates_list,
     get_tools_list,
     get_agents_list,
     get_mcp_list,
@@ -113,6 +114,27 @@ async def list_agents() -> JSONResponse:
             status_code=500,
             content={"status": "error", "message": "Error listing agents", "agents": []},
         )
+
+@router.get("/templates")
+async def list_templates() -> JSONResponse:
+    """List available document templates (name + description).
+
+    Returns:
+        JSON response with the templates.
+    """
+    try:
+        templates = get_templates_list()
+        return JSONResponse(
+            status_code=200,
+            content={"status": "success", "templates": templates},
+        )
+    except Exception as exc:
+        log_error(str(exc), source="backend/routes/config.py:list_templates")
+        return JSONResponse(
+            status_code=500,
+            content={"status": "error", "message": "Error listing templates", "templates": []},
+        )
+
 
 @router.get("/mcp")
 async def list_mcp_servers() -> JSONResponse:

@@ -254,6 +254,39 @@ def get_skill_permissions(agent_name: str | None) -> dict[str, Any]:
     )
 
 
+def get_template_permissions(agent_name: str | None) -> dict[str, Any]:
+    """Resolve an agent's **template** permissions at runtime.
+
+    Reads ``agents/<agent_name>.md`` and returns only the ``templates``
+    sub-block of ``permissions`` via the unified contract.
+
+    Args:
+        agent_name: Agent name (without ``.md``). ``None``/empty → empty
+            permissions (no filtering).
+
+    Returns:
+        Contract response. On success, ``data`` is a JSON **string** with
+        the template permission dict.
+    """
+    if not agent_name:
+        return make_success_response(
+            message="No agent selected.", data=json.dumps({})
+        )
+
+    _, content = _read_markdown(agent_name)
+    if content is None:
+        return make_error_response(message=f"Agent '{agent_name}' not found.")
+
+    fm = _parse_frontmatter(content)
+    permissions = fm.get("permissions", {}) or {}
+    templates_perms = permissions.get("templates", {}) or {}
+
+    return make_success_response(
+        message=f"Template permissions for agent '{agent_name}'.",
+        data=json.dumps(templates_perms),
+    )
+
+
 def get_agent_prompt(agent_name: str | None) -> dict[str, Any]:
     """Resolve an agent's **prompt body** at runtime.
 
@@ -777,5 +810,45 @@ def filter_skills(
             kept.append(block)
         else:
             logger.debug("Skill '%s' filtered out by permission.", name)
+
+    return "\n\n".join(kept)
+
+
+def filter_templates(
+    templates_text: str,
+    template_perms: dict[str, Any] | None,
+) -> str:
+    """Filter a formatted templates section by an agent's template permissions.
+
+    Same semantics as :func:`filter_skills` (deny by default).
+
+    Args:
+        templates_text: Output of ``format_templates_section`` (markdown).
+        template_perms: The ``templates`` sub-dict from the agent frontmatter.
+
+    Returns:
+        Filtered markdown templates section.
+    """
+    if not template_perms:
+        return ""
+    if not templates_text.strip():
+        return templates_text
+
+    ruleset = dict_to_ruleset(template_perms)
+    if not ruleset:
+        return ""
+
+    blocks = templates_text.split("\n\n")
+    kept: list[str] = []
+    for block in blocks:
+        match = re.match(r"^###\s+(.+)$", block.strip(), re.MULTILINE)
+        if not match:
+            kept.append(block)
+            continue
+        name = match.group(1).strip()
+        if evaluate(name, "*", ruleset) == "allow":
+            kept.append(block)
+        else:
+            logger.debug("Template '%s' filtered out by permission.", name)
 
     return "\n\n".join(kept)

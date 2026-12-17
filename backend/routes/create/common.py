@@ -21,7 +21,7 @@ from fastapi import APIRouter, UploadFile
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel
 
-from backend.agent.utils.config_dir import get_agents_dir, get_skills_dir, get_tools_dir, get_workflows_dir
+from backend.agent.utils.config_dir import get_agents_dir, get_skills_dir, get_templates_dir, get_tools_dir, get_workflows_dir
 from backend.agent.utils.contract import zero_usage
 
 logger = logging.getLogger(__name__)
@@ -397,6 +397,7 @@ _TOOLS_DIR = get_tools_dir()
 _SKILLS_DIR = get_skills_dir()
 _AGENTS_DIR = get_agents_dir()
 _WORKFLOWS_DIR = get_workflows_dir()
+_TEMPLATES_DIR = get_templates_dir()
 
 
 class CreateToolRequest(BaseModel):
@@ -518,7 +519,7 @@ def find_created_item(kind: str, name: str | None, since_ts: float) -> dict | No
     ``since_ts`` count: a turn that only asks questions emits no outcome.
 
     Args:
-        kind: ``"tool"``, ``"skill"``, ``"agent"`` or ``"workflow"``.
+        kind: ``"tool"``, ``"skill"``, ``"agent"``, ``"workflow"`` or ``"template"``.
         name: Item name suggested by the user (may be None).
         since_ts: Turn start timestamp (seconds since the epoch).
 
@@ -614,6 +615,26 @@ def find_created_item(kind: str, name: str | None, since_ts: float) -> dict | No
             if newest_yaml is not None:
                 return {"item_name": newest_yaml.stem, "path": str(newest_yaml)}
             return None
+        if kind == "template":
+            templates_dir = get_templates_dir()
+            if clean:
+                candidate = templates_dir / f"{clean}.jinja"
+                if _touched(candidate, since_ts):
+                    return {"item_name": clean, "path": str(candidate)}
+            newest_jinja: Path | None = None
+            newest_mtime = since_ts - 1.0
+            try:
+                for entry in templates_dir.iterdir():
+                    if not entry.is_file() or entry.suffix != ".jinja":
+                        continue
+                    mtime = entry.stat().st_mtime
+                    if mtime >= since_ts - 1.0 and mtime > newest_mtime:
+                        newest_jinja, newest_mtime = entry, mtime
+            except OSError:
+                pass
+            if newest_jinja is not None:
+                return {"item_name": newest_jinja.stem, "path": str(newest_jinja)}
+            return None
         return None
     except Exception as exc:
         logger.warning("Outcome scan failed for %s '%s': %s", kind, name, exc)
@@ -637,6 +658,7 @@ _RESULT_EVENT = {
     "skill": "skill_result_final",
     "agent": "agent_result_final",
     "workflow": "workflow_result_final",
+    "template": "template_result_final",
 }
 """Terminal event type of each creator (kept for the UI and Telegram)."""
 
@@ -645,6 +667,7 @@ _RESULT_ITEM_KEY = {
     "skill": "skill",
     "agent": "agent",
     "workflow": "workflow",
+    "template": "template",
 }
 """``data`` key holding the item name in each terminal event."""
 
@@ -653,6 +676,7 @@ _RESULT_PATH_KEY = {
     "skill": "skill_path",
     "agent": "agent_path",
     "workflow": "workflow_path",
+    "template": "template_path",
 }
 """``data`` key holding the item path in each terminal event."""
 
@@ -696,9 +720,23 @@ async def stream_creator_turn(
 
     Yields:
         Serialized SSE lines (``data: {...}\\n\\n``) plus ``data: [DONE]``.
+        On the first turn (``user_setup`` given) the first event is
+        ``{"type": "user_message", "content": user_message}`` carrying the
+        rendered setup form, so the UI shows from the start exactly what
+        is persisted and later reloaded from the history.
     """
     from backend.agent.loop.agent_loop import AgentLoop
     from backend.instances import agent
+
+    if user_setup is not None:
+        # First turn: ``user_message`` is the rendered setup form (the
+        # ``create_*_user`` jinja), which is also what the loop persists
+        # and what the history shows on reload. Emit it FIRST, before any
+        # warmup/registry work, so the page replaces its optimistic user
+        # bubble (which only carries the raw description) with the exact
+        # same text immediately instead of flashing the raw text while the
+        # creator prepares to run.
+        yield _sse({"type": "user_message", "content": user_message})
 
     start_ts = current_timestamp()
     item_name = (user_setup or {}).get("name")
@@ -769,7 +807,7 @@ async def stream_creator_turn(
     if found is not None:
         item = found["item_name"]
         action = "modificada" if existed_before else "creada"
-        label = {"tool": "Tool", "skill": "Skill", "agent": "Agente", "workflow": "Workflow"}[kind]
+        label = {"tool": "Tool", "skill": "Skill", "agent": "Agente", "workflow": "Workflow", "template": "Template"}[kind]
         message = f"{label} '{item}' {action} exitosamente."
         yield _sse({
             "type": _RESULT_EVENT[kind],
@@ -812,6 +850,8 @@ def _exact_path(kind: str, item_name: str | None) -> Path:
             return _workflow_file_path(clean)
         except ValueError:
             return Path("")
+    if kind == "template":
+        return get_templates_dir() / f"{clean}.jinja"
     return Path("")
 
 

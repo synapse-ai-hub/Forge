@@ -45,6 +45,7 @@ from backend.agent.utils.db import db_transaction, get_connection
 from backend.agent.utils.mcp_helper import is_internal_mcp_tool
 from backend.agent.utils.queries import load_query
 from backend.agent.utils.skill_loader import format_skills_section
+from backend.agent.utils.template_loader import format_templates_section
 from backend.agent.utils.contract import make_error_response, make_success_response, zero_usage
 from backend.instances import agent
 from backend.agent.utils.config_dir import get_agents_dir, get_config_dir
@@ -230,8 +231,9 @@ def get_temp_dir() -> str:
 def build_subagent_sections(
     tool_permissions: dict | None = None,
     skill_permissions: dict | None = None,
-) -> tuple[str, str]:
-    """Resolve the skills and delegable-agents sections for a sub-agent.
+    template_permissions: dict | None = None,
+) -> tuple[str, str, str]:
+    """Resolve the skills, templates and delegable-agents sections for a sub-agent.
 
     Shared by ``agent_loop.run()`` and the ``task`` tool so a delegated
     sub-agent always receives the same sections no matter the entry point.
@@ -239,18 +241,20 @@ def build_subagent_sections(
     Args:
         tool_permissions: Effective tool permissions of the sub-agent.
         skill_permissions: Skill permissions of the sub-agent.
+        template_permissions: Template permissions of the sub-agent.
 
     Returns:
-        Tuple ``(skills_section, agents_section)``; each is ``""`` when empty.
+        Tuple ``(skills_section, agents_section, templates_section)``; each is ``""`` when empty.
     """
     skills_section = format_skills_section(skill_permissions=skill_permissions)
+    templates_section = format_templates_section(template_permissions=template_permissions)
     # Only the agents its ``task`` permission allows (none without it).
     task_perms = (tool_permissions or {}).get("task", {})
     agents_section = agent.prompt(
         "agentes_disponibles",
         agentes=router_agents(("task",) if task_perms else (), task_perms),
     )
-    return skills_section, agents_section
+    return skills_section, agents_section, templates_section
 
 
 def build_system_prompt(
@@ -259,6 +263,7 @@ def build_system_prompt(
     task_perms: dict | None = None,
     skills_section: str = "",
     agents_section: str = "",
+    templates_section: str = "",
     temp_dir: str = "",
     user_memory: str = "",
     context: str = "",
@@ -334,6 +339,7 @@ def build_system_prompt(
                 fecha=fecha,
                 skills_section=skills_section,
                 agents_section=agents_section,
+                templates_section=templates_section,
                 temp_dir=temp_dir,
                 tools=tools,
                 email_accounts=email_accounts,
@@ -370,6 +376,7 @@ def build_system_prompt(
         seguridad=_security_block(tools, decision=agent.decision_ready),
         fecha=fecha,
         skills_section=skills_section,
+        templates_section=templates_section,
         temp_dir=temp_dir,
         user_memory=user_memory,
         email_accounts=email_accounts,

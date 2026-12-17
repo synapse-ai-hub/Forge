@@ -215,6 +215,7 @@ async def post_create_workflow_stream(
                 tool_args=tool_args_dict,
                 rag=rag_list,
                 programada=schedule_norm is not None,
+                schedule=schedule_norm,
                 archivos=[n for n, _ in file_contents],
             )
             if first_turn

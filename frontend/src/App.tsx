@@ -356,7 +356,10 @@ const handleTelegramToggle = useCallback((val: boolean) => {
     sessionLoadSequenceRef.current += 1;
     currentSessionIdRef.current = null;
     setCurrentSessionId(null);
-    setChatConfig(DEFAULT_SESSION_CHAT_CONFIG);
+    setChatConfig((prev) => ({
+      ...DEFAULT_SESSION_CHAT_CONFIG,
+      model: prev.model,
+    }));
     setConfigPersistedSessionId(null);
     setConfigSaveError(null);
     setMessages([WELCOME_MESSAGE]);
@@ -373,6 +376,12 @@ const handleTelegramToggle = useCallback((val: boolean) => {
     setCurrentSessionId(id);
     setConfigPersistedSessionId(null);
     setConfigSaveError(null);
+    if (!fromTelegram) {
+      setChatConfig((prev) => ({
+        ...DEFAULT_SESSION_CHAT_CONFIG,
+        model: prev.model,
+      }));
+    }
     if (fromTelegram) {
       const requestSequence = sessionLoadSequenceRef.current;
       void sessionService.getSession(id).then((data) => {

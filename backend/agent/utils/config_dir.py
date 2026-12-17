@@ -54,6 +54,7 @@ def get_config_dir() -> Path:
     (config_dir / "tools").mkdir(exist_ok=True)
     (config_dir / "agents").mkdir(exist_ok=True)
     (config_dir / "knowledge").mkdir(exist_ok=True)
+    (config_dir / "templates").mkdir(exist_ok=True)
 
     return config_dir
 
@@ -308,6 +309,21 @@ def get_agents_dir() -> Path:
         Path of the agents directory.
     """
     return get_config_dir() / "agents"
+
+
+def get_templates_dir() -> Path:
+    """Locate the templates directory, creating it if needed.
+
+    Templates are Jinja files (``<name>.jinja``) with optional sidecar
+    assets (logo, header images). They are a first-class resource like
+    skills or agents.
+
+    Returns:
+        Path of the templates directory.
+    """
+    templates_dir = get_config_dir() / "templates"
+    templates_dir.mkdir(parents=True, exist_ok=True)
+    return templates_dir
 
 
 def get_workflows_dir() -> Path:

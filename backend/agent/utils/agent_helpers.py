@@ -17,6 +17,7 @@ from backend.agent.permissions import (
     evaluate,
     filter_tools,
     get_skill_permissions,
+    get_template_permissions,
     get_tool_permissions,
     is_tool_allowed,
     list_agents,
@@ -110,6 +111,21 @@ def get_skills_list() -> list[dict[str, str]]:
     return result
 
 
+def get_templates_list() -> list[dict[str, str]]:
+    """Scan templates directory and return structured list.
+
+    Returns:
+        List of template dicts with ``name`` and ``description`` keys.
+    """
+    try:
+        from backend.agent.utils.template_loader import list_templates
+
+        return list_templates()
+    except Exception as e:
+        logger.warning("Error listando templates: %s", e)
+        return []
+
+
 def get_tools_list(include_mcp: bool = False) -> list[dict[str, Any]]:
     """Return all available tools from the agent's registry.
 
@@ -184,6 +200,9 @@ def get_agents_list() -> list[dict[str, Any]]:
     available_skill_names = {
         item["name"] for item in get_skills_list() if isinstance(item.get("name"), str)
     }
+    available_template_names = {
+        item["name"] for item in get_templates_list() if isinstance(item.get("name"), str)
+    }
     from backend.agent.utils.rag_helpers import list_collections
 
     available_rag_names = set(list_collections())
@@ -202,6 +221,14 @@ def get_agents_list() -> list[dict[str, Any]]:
             agent_name,
             "skill permissions",
         )
+        try:
+            template_permissions = _decode_agent_permissions(
+                get_template_permissions(agent_name),
+                agent_name,
+                "template permissions",
+            )
+        except ValueError:
+            template_permissions = {}
         allowed_tool_specs = filter_tools(tool_registry, tool_permissions)
         allowed_tool_names = {
             spec.get("function", {}).get("name")
@@ -238,6 +265,11 @@ def get_agents_list() -> list[dict[str, Any]]:
                     "rag",
                     {"collection": name},
                 )
+            ),
+            "templates": sorted(
+                name
+                for name in available_template_names
+                if evaluate(name, "*", dict_to_ruleset(template_permissions)) == "allow"
             ),
         }
         item["resources"]["mcp"] = mcp_labels_for_tools(item["resources"]["tools"])

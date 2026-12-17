@@ -1,0 +1,37 @@
+{# name: create_template_user
+   description: Formatea el mensaje inicial del creador de templates.
+   version: 0.0.2
+   updated: 2026-12-16 #}
+Datos del formulario:
+- Nombre: {{ nombre or "(sin nombre, elegilo vos)" }}
+- Descripción: {{ descripcion }}
+{% if header %}
+- Header: {{ header }}
+{% endif %}
+{% if footer %}
+- Footer: {{ footer }}
+{% endif %}
+{% if header_height %}
+- Alto del header (mm): {{ header_height }}
+{% endif %}
+{% if font %}
+- Fuente: {{ font }}
+{% endif %}
+{% if font_size %}
+- Tamaño de fuente: {{ font_size }}
+{% endif %}
+{% if secciones %}
+- Secciones:
+{% for s in secciones %}
+  - tipo={{ s.tipo }} titulo="{{ s.titulo }}"{% if s.descripcion %} descripcion="{{ s.descripcion }}"{% endif %}
+{% endfor %}
+{% endif %}
+{% if archivos %}
+- Archivos adjuntos: {{ archivos | join(", ") }}
+{% endif %}
+{% if imagenes_base64 %}
+- Imágenes adjuntas en base64 (embebelas tal cual como data URI en el template, no las guardes como archivo):
+{% for img in imagenes_base64 %}
+  - {{ img.name }}: {{ img.data_uri }}
+{% endfor %}
+{% endif %}

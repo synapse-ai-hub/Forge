@@ -9,7 +9,7 @@ Datos del formulario:
 - Parámetros:
 {% for parametro in parametros %}
 {% if parametro is mapping %}
-  - {{ parametro.get("name", "?") }} ({{ parametro.get("type", "?") }}): {{ parametro.get("description", "") }}
+  - {{ parametro.get("name", "?") }} ({{ parametro.get("type", "?") }}, {{ "obligatorio" if parametro.get("required") else "opcional" }}): {{ parametro.get("description", "") }}
 {% else %}
   - {{ parametro }}
 {% endif %}
@@ -32,5 +32,3 @@ Datos del formulario:
 {% if archivos %}
 - Archivos adjuntos: {{ archivos | join(", ") }}
 {% endif %}
-
-Mensaje del usuario: {{ descripcion }}

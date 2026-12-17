@@ -143,6 +143,7 @@ function seedAgentResources(cfg: SessionChatConfig, agent: AgentInfo): SessionCh
         tools: [...(agent.resources.tools ?? [])],
         skills: [...(agent.resources.skills ?? [])],
         rag: [...(agent.resources.rag ?? [])],
+        templates: [...(agent.resources.templates ?? [])],
         mcp: [...(agent.resources.mcp ?? [])],
       },
     },

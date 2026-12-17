@@ -29,6 +29,7 @@ export function RouterTab({
 }: RouterTabProps): ReactElement {
   const [selection, setSelection] = useState<ResourceSelection>({
     ...resources,
+    templates: (resources as unknown as { templates?: string[] }).templates ?? [],
     mcp: resources.mcp ?? [],
     toolArgs: {},
   });
@@ -46,7 +47,7 @@ export function RouterTab({
   }, []);
 
   useEffect(() => {
-    setSelection({ ...resources, mcp: resources.mcp ?? [], toolArgs: {} });
+    setSelection({ ...resources, templates: (resources as unknown as { templates?: string[] }).templates ?? [], mcp: resources.mcp ?? [], toolArgs: {} });
   }, [resources]);
 
   const change = useCallback((next: ResourceSelection) => {
@@ -56,8 +57,9 @@ export function RouterTab({
       tools: next.tools,
       skills: next.skills,
       rag: next.rag,
+      templates: next.templates ?? [],
       mcp: next.mcp ?? [],
-    });
+    } as unknown as SessionResources);
     setSaveState("saved");
   }, [onResourcesChange]);
 
@@ -111,7 +113,7 @@ export function RouterTab({
 
       <ResourceCards
         key={toolsKey}
-        kinds={["agentes", "tools", "skills", "rag", "mcp"]}
+        kinds={["agentes", "tools", "skills", "rag", "templates", "mcp"]}
         selection={selection}
         onChange={change}
         idPrefix="session-resources"

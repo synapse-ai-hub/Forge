@@ -323,7 +323,7 @@ function MarkdownRenderer({ content, sources, onCitationClick }: { content: stri
     try {
       const html = marked.parse(content, { async: false }) as string;
       const withDiff = colorDiffHtml(html);
-      const withLinks = openLinksInNewTab(withDiff);
+      const withLinks = rewriteFileLinks(openLinksInNewTab(withDiff));
       const withCitations =
         sourceList.length > 0 ? renderCitations(withLinks, sourceList) : withLinks;
       return DOMPurify.sanitize(withCitations, { ADD_ATTR: ["target", "data-citation", "title"], FORBID_TAGS: ["script", "iframe", "object", "embed", "form", "style"], ALLOW_DATA_ATTR: false });
@@ -422,6 +422,17 @@ function highlightDiffBlocks(root: HTMLElement): void {
 /** Agrega target="_blank" rel="noopener noreferrer" a todos los links. */
 function openLinksInNewTab(html: string): string {
   return html.replace(/<a\s+href=/g, '<a target="_blank" rel="noopener noreferrer" href=');
+}
+
+/** Reescribe los links file:// a la ruta del backend que sirve el archivo local (DOMPurify elimina el esquema file:). */
+function rewriteFileLinks(html: string): string {
+  return html.replace(/href="file:\/{2,3}([^"]+)"/gi, (_match, rawPath: string) => {
+    try {
+      return `href="/api/files/open?path=${encodeURIComponent(decodeURIComponent(rawPath))}"`;
+    } catch {
+      return `href="/api/files/open?path=${encodeURIComponent(rawPath)}"`;
+    }
+  });
 }
 
 /* ------------------------------------------------------------------ */

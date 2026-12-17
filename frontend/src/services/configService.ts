@@ -26,6 +26,11 @@ export interface SkillInfo {
   description: string;
 }
 
+export interface TemplateInfo {
+  name: string;
+  description: string;
+}
+
 export interface ToolInfo {
   name: string;
   description: string;
@@ -48,6 +53,7 @@ export interface AgentInfo {
     tools: string[];
     skills: string[];
     rag: string[];
+    templates: string[];
     mcp: string[];
   };
 }
@@ -597,10 +603,33 @@ export const configService = {
     return data.tools || [];
   },
 
+  /** List available document templates (name + description). */
+  async getTemplates(): Promise<TemplateInfo[]> {
+    const response = await fetch(`${API_BASE_URL}/api/config/templates`, {
+      method: "GET",
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+    }
+    const data = await response.json();
+    return data.templates || [];
+  },
+
+  /** Delete a document template by name. */
+  async deleteTemplate(name: string): Promise<void> {
+    const response = await fetch(
+      `${API_BASE_URL}/api/agent/templates/${encodeURIComponent(name)}`,
+      { method: "DELETE" }
+    );
+    if (!response.ok) {
+      throw new Error(await errorMessage(response));
+    }
+  },
+
   /** Router selection picked in the sidebar panel + where it comes from. */
   async getRouter(): Promise<{
     status: string;
-    selection: { agentes: string[]; tools: string[]; skills: string[]; rag: string[] };
+    selection: { agentes: string[]; tools: string[]; skills: string[]; rag: string[]; templates: string[] };
     source: "db" | "floor";
   }> {
     const response = await fetch(`${API_BASE_URL}/api/config/router`, {
@@ -618,6 +647,7 @@ export const configService = {
     tools: string[];
     skills: string[];
     rag: string[];
+    templates: string[];
   }): Promise<void> {
     const response = await fetch(`${API_BASE_URL}/api/config/router`, {
       method: "PUT",
