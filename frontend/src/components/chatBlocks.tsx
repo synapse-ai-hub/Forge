@@ -1274,6 +1274,22 @@ function MessageRow({
             )}
           </div>
         )}
+        {/* Copy the raw markdown source, like the assistant button: copying
+            the rendered HTML by hand loses the formatting. */}
+        {showCopyButton && message.content && (
+          <div className="flex items-stretch gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                navigator.clipboard?.writeText(message.content);
+              }}
+              className="inline-flex items-center gap-1 rounded-full border border-app-primary/20 bg-app-primary/10 px-2 py-1 text-[11px] text-app-primary transition-colors hover:bg-app-primary/15"
+            >
+              <Copy size={12} />
+              Copiar
+            </button>
+          </div>
+        )}
         {audioPlayers.map((player) => (
           <div key={player.key} style={{ width: "100%", minHeight: "54px" }}>
             <AudioPlayer
