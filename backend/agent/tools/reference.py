@@ -3,6 +3,7 @@
 import logging
 import os
 
+from backend.agent.permissions import dict_to_ruleset, evaluate
 from backend.agent.utils.contract import make_error_response, make_success_response, zero_usage
 from backend.agent.utils.skill_loader import find_skill_folder
 
@@ -27,6 +28,32 @@ class ReferenceMixin:
                 ``data`` contains the file content as plain text.
             """
             try:
+                # --- Explicit skill permission check (deny by default) ---
+                # Same semantics as the skill tool: only reference files
+                # of skills explicitly allowed for the calling agent may
+                # be loaded. A parallel-loop snapshot (ContextVar) takes
+                # precedence over the shared Tools attribute. Lazy import:
+                # top-level would be circular (loop_helpers -> instances
+                # -> agent -> tools).
+                from backend.agent.utils.loop_helpers import _tool_call_ctx
+
+                snapshot = _tool_call_ctx.get()
+                if snapshot is not None and "skill_permissions" in snapshot:
+                    skill_perms = snapshot.get("skill_permissions")
+                else:
+                    skill_perms = getattr(self, "_current_skill_permissions", None)
+                if skill_perms is not None:
+                    ruleset = dict_to_ruleset(skill_perms)
+                    if not ruleset or evaluate(skill, "*", ruleset) != "allow":
+                        logger.warning(
+                            "Permission denied: skill '%s' is not explicitly allowed.",
+                            skill,
+                        )
+                        return make_error_response(
+                            message=f"Permiso denegado para la skill '{skill}'.",
+                            usage=zero_usage(),
+                        )
+
                 skill_folder = find_skill_folder(skill)
                 if not skill_folder:
                     return make_error_response(

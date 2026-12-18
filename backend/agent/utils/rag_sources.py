@@ -160,7 +160,7 @@ def collect_turn_rag_sources(tool_results: Any) -> list[dict[str, Any]]:
     Returns:
         Accumulated sources in commit order, deduplicated by id
         (same rule as :func:`accumulate_rag_sources`). Empty when no
-        successful ``rag`` call is present.
+        successful ``rag``/``search_help`` call is present.
     """
     collected: list[dict[str, Any]] = []
     try:
@@ -171,7 +171,7 @@ def collect_turn_rag_sources(tool_results: Any) -> list[dict[str, Any]]:
                 if not isinstance(entry, dict):
                     continue
                 name = entry.get("tool_name", entry.get("name", ""))
-                if str(name) != "rag":
+                if str(name) not in ("rag", "search_help"):
                     continue
                 result = entry.get("result")
                 if isinstance(result, dict) and result.get("status") == "error":

@@ -505,11 +505,11 @@ async def get_session(session_id: str) -> dict:
                                 if (
                                     isinstance(b, dict)
                                     and b.get("type") == "tool"
-                                    and b.get("name") == "rag"
+                                    and b.get("name") in ("rag", "search_help")
                                     and isinstance(b.get("result"), dict)
                                 ):
                                     stored_results.append({
-                                        "tool_name": "rag",
+                                        "tool_name": b.get("name"),
                                         "result": b.get("result"),
                                     })
                             except Exception:

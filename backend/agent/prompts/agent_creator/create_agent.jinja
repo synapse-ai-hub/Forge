@@ -52,7 +52,7 @@ Sos un analista de datos de ventas especializado en...
 
 El sistema aplica **deny by default**: si algo no está declarado en `permissions`, el agente NO puede usarlo. Un agente sin permisos no tiene NINGUNA tool ni skill.
 
-El bloque `permissions` tiene cuatro sub-bloques, SIEMPRE en plural: `tools`, `skills`, `tasks` y `templates`. **PROHIBIDO usar listas YAML**: escribir `tools: [read, shell]` hace que el sistema no interprete nada y el agente quede sin tools.
+El bloque `permissions` tiene cinco sub-bloques, SIEMPRE en plural: `tools`, `skills`, `tasks`, `templates` y `collections`. **PROHIBIDO usar listas YAML**: escribir `tools: [read, shell]` hace que el sistema no interprete nada y el agente quede sin tools.
 
 1. **Tools** (el bloque `tools` va DENTRO de `permissions`, como diccionario, una línea por tool):
 
@@ -67,12 +67,11 @@ El bloque `permissions` tiene cuatro sub-bloques, SIEMPRE en plural: `tools`, `s
           skills:
             code-reviewer: allow
 
-3. **Colecciones RAG** (solo si el agente consulta colecciones; el grupo `rag` va DENTRO de `tools`):
+3. **Colecciones RAG** (solo si el agente consulta colecciones; el bloque `collections` va DENTRO de `permissions`, AL MISMO NIVEL que `tools`. La tool `rag` se activa automáticamente con este bloque: NUNCA escribas `rag` dentro de `tools`):
 
         permissions:
-          tools:
-            rag:
-              mi-coleccion: allow
+          collections:
+            mi-coleccion: allow
 
 4. **Delegación a sub-agentes** (solo si el agente delega mediante `task`; el bloque `tasks` va DENTRO de `permissions`, AL MISMO NIVEL que `tools`, y lista ÚNICAMENTE los permitidos — lo no listado ya está bloqueado por deny by default):
 
@@ -99,7 +98,7 @@ Si el agente no necesita skills, RAG, delegación, MCP ni templates, OMITÍ esos
 
 ### Tools para `permissions.tools`
 
-Usá los nombres exactos de la lista de tools de los recursos del sistema. Las tools que eligió el usuario van todas en `permissions`; podés sumar otras si el rol las exige. La lista puede traer `task` y `rag` por acople automático a `agentes`/`rag`: IGNORALOS en `tools` — la delegación va solo en `permissions.tasks` y las colecciones solo en el grupo `permissions.tools.rag`.
+Usá los nombres exactos de la lista de tools de los recursos del sistema. Las tools que eligió el usuario van todas en `permissions`; podés sumar otras si el rol las exige. La lista puede traer `task` y `rag` por acople automático a `agentes`/`rag`: IGNORALOS en `tools` — la delegación va solo en `permissions.tasks` y las colecciones solo en `permissions.collections`.
 
 ### Reglas del Frontmatter
 
@@ -107,7 +106,7 @@ Usá los nombres exactos de la lista de tools de los recursos del sistema. Las t
 2. `description`: una línea clara con qué hace el agente y cuándo delegarle tareas. La usan los demás agentes para decidir si delegarle.
 3. `color`: opcional. Si el usuario eligió un color, escribilo inmediatamente debajo de `description` como hexadecimal `"#RRGGBB"` y entre comillas para que `#` no se interprete como comentario YAML. Si no indicó un color, omití el campo.
 4. `temperature`, `top_p`, `model`, `provider`, `max_tokens`, `seed`: van DENTRO del bloque `parameters:` (hermano de `permissions`, al mismo nivel). PROHIBIDO ponerlos como claves sueltas de primer nivel: el sistema solo lee el bloque `parameters` y las claves sueltas se ignoran. Definí `temperature` y `top_p` según el rol del agente (0.0/0.5 para tareas deterministas, 0.3-0.7/0.8-0.9 para creativas). `model`, `provider`, `max_tokens` y `seed` son opcionales y normalmente se omiten (el agente usa los valores globales): solo incluilos si el agente necesita un modelo específico para su tarea. No escribas `reasoning` ni `response_format`: el agente usa los valores del modelo actual de cada turno.
-5. `permissions`: cuatro sub-bloques en plural: `tools` (incluye los grupos `rag` y los servidores MCP), `skills`, `tasks` y `templates`. Incluí SOLO lo que el agente necesita (mínimo privilegio). Las tools seleccionadas van en `tools`; sumá las nativas que su rol exija. Las skills van en `skills`, la delegación en `tasks` y los templates en `templates`.
+5. `permissions`: cinco sub-bloques en plural: `tools` (incluye los grupos de servidores MCP), `skills`, `tasks`, `templates` y `collections`. Incluí SOLO lo que el agente necesita (mínimo privilegio). Las tools seleccionadas van en `tools`; sumá las nativas que su rol exija. Las skills van en `skills`, la delegación en `tasks`, los templates en `templates` y las colecciones en `collections`.
 
 ## CÓMO GENERAR EL CUERPO DEL SYSTEM PROMPT
 
@@ -174,3 +173,4 @@ Pasá siempre la ruta completa al tool `write` (por ejemplo `{{ carpeta }}/mi_ag
 - **PROHIBIDO usar listas YAML en `permissions`.**
 - **PROHIBIDO poner parámetros del modelo como claves sueltas de primer nivel.**
 - **PROHIBIDO escribir `task` o `tasks` dentro de `permissions.tools`: la delegación va solo en `permissions.tasks` al mismo nivel que `tools`.**
+- **PROHIBIDO escribir `rag` dentro de `permissions.tools`: las colecciones van solo en `permissions.collections` al mismo nivel que `tools`, y la tool `rag` se activa automáticamente.**

@@ -115,12 +115,18 @@ def resolve_direct_agent_config(
         # selection, exactly like the skill tool.
         if template_permissions:
             tool_permissions["template"] = "allow"
+        # The skill loader tool (and reference, which belongs to it)
+        # activates automatically when the agent has skills: hidden
+        # from the UI and never toggled by selection.
+        if skill_permissions:
+            tool_permissions["skill"] = "allow"
+            tool_permissions["reference"] = "allow"
         return tool_permissions, skill_permissions, template_permissions, parameters
 
     tool_permissions: dict[str, Any] = {
         name: "allow"
         for name in resources.get("tools", [])
-        if isinstance(name, str) and name not in ("task", "rag")
+        if isinstance(name, str) and name not in ("task", "rag", "skill", "reference", "template")
     }
     for label in resources.get("mcp", []):
         if isinstance(label, str) and label and label not in tool_permissions:
@@ -139,6 +145,7 @@ def resolve_direct_agent_config(
         }
     if resources.get("skills"):
         tool_permissions["skill"] = "allow"
+        tool_permissions["reference"] = "allow"
     skill_permissions = {
         name: "allow" for name in resources.get("skills", []) if isinstance(name, str)
     }

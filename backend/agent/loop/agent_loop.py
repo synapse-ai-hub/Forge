@@ -2270,11 +2270,12 @@ class AgentLoop:
                         })
 
                         # SPEC-3: accumulate RAG citation sources for the
-                        # turn. Every successful direct ``rag`` call appends
-                        # its ``data.sources`` in commit order (deduplicated
-                        # by id); sub-agent sources stay in the child session.
+                        # turn. Every successful direct ``rag``/``search_help``
+                        # call appends its ``data.sources`` in commit order
+                        # (deduplicated by id); sub-agent sources stay in the
+                        # child session.
                         if (
-                            tc.get("name") == "rag"
+                            tc.get("name") in ("rag", "search_help")
                             and isinstance(result_data, dict)
                             and result_data.get("status") != "error"
                         ):

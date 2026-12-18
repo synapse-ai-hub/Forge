@@ -9,14 +9,9 @@ from typing import Any
 from backend.agent.utils.error_logger import log_error
 from backend.agent.utils import provider_keys
 from backend.agent.utils.model_catalog import get_provider_api_type
-from backend.agent.utils.rag_helpers import HELP_COLLECTION, MEMORY_COLLECTION
 from backend.instances import session_manager
 
 logger = logging.getLogger(__name__)
-
-# Internal RAG collections the router can always query (help and conversation
-# memory), whatever the stored selection says.
-_ROUTER_RAG_FLOOR = {HELP_COLLECTION: "allow", MEMORY_COLLECTION: "allow"}
 
 def _resolve_tool_api_type(effective_provider: str | None) -> str:
     """Resolve the API type used to pick the tool-message format.
@@ -113,7 +108,7 @@ def _load_router_permissions() -> dict[str, Any] | None:
 
     Returns:
         The permissions dict (``tools``, ``tasks``, ``skills`` and
-        ``rag`` sub-blocks mapping names to ``"allow"``), or ``None``
+        ``collections`` sub-blocks mapping names to ``"allow"``), or ``None``
         when no row exists (floor defaults apply). See
         :func:`load_router_selection_with_source` for the source-aware
         variant.
@@ -184,7 +179,7 @@ def selection_to_router_perms(selection: dict[str, Any]) -> dict[str, dict[str, 
         "tools": tools,
         "tasks": _allow(selection.get("agentes")),
         "skills": _allow(selection.get("skills")),
-        "rag": _allow(selection.get("rag")),
+        "collections": _allow(selection.get("rag")),
         "templates": _allow(selection.get("templates")),
     }
 
@@ -194,12 +189,14 @@ def _router_tool_permissions(router_perms: dict[str, Any] | None) -> dict[str, A
 
     If permissions are defined (single row of the ``router_config``
     table) they are used exclusively: ``tools`` become flat permissions,
-    ``tasks`` the nested ``task`` permission and ``rag`` the nested
-    ``rag`` permission. Without permissions the guaranteed floor tools
-    are used. Memory tools are always added in either case. The internal RAG
-    collections (``_ROUTER_RAG_FLOOR``) are always readable, whatever the
-    stored selection says. Non-dict values are tolerated: only dict values
-    are applied.
+    ``tasks`` the nested ``task`` permission and ``collections`` the
+    nested ``rag`` permission (legacy rows stored under the ``rag`` key
+    are still read). Without permissions the guaranteed floor tools
+    are used. Memory tools are always added in either case. The loader
+    tools (``skill``/``reference``, ``template``, ``rag``) activate only
+    when the stored selection has skills/templates/collections
+    respectively. Non-dict values are tolerated: only dict values are
+    applied.
 
     Args:
         router_perms: Result of :func:`_load_router_permissions`.
@@ -221,35 +218,38 @@ def _router_tool_permissions(router_perms: dict[str, Any] | None) -> dict[str, A
             for name, action in tools_perms.items():
                 # Canonical only: task/rag come from tasks/rag top-level.
                 # Ignore flat task/tasks/rag inside tools (legacy/UI sync).
-                if name in ("task", "tasks", "rag"):
+                # Loader tools are never declared either: skill/reference/
+                # template activate automatically from the skills/templates
+                # selection below, and only then.
+                if name in ("task", "tasks", "rag", "skill", "reference", "template"):
                     continue
                 tool_permissions[name] = action
         tasks_perms = router_perms.get("tasks")
         if isinstance(tasks_perms, dict) and tasks_perms:
             tool_permissions["task"] = tasks_perms
-        rag_perms = router_perms.get("rag")
-        if isinstance(rag_perms, dict):
-            tool_permissions["rag"] = rag_perms
+        collections_perms = router_perms.get("collections", router_perms.get("rag"))
+        if isinstance(collections_perms, dict):
+            tool_permissions["rag"] = collections_perms
 
-    # Floor that is never removed nor overridden by the stored selection.
-    rag_perms = tool_permissions.get("rag")
-    if isinstance(rag_perms, dict):
-        tool_permissions["rag"] = {**rag_perms, **_ROUTER_RAG_FLOOR}
-    else:
-        tool_permissions["rag"] = dict(_ROUTER_RAG_FLOOR)
-    # The skill loader is floor too: always available to the router, never
-    # shown in the UI (hidden) and never toggled by the stored selection.
-    tool_permissions["skill"] = "allow"
-    # Reference files belong to skills: whenever skill is available,
-    # reference is too. Hidden from the UI, never toggled by selection.
-    tool_permissions["reference"] = "allow"
-    # The template loader tool is floor too: always available to the
-    # router, never shown in the UI (hidden) and never toggled by the
-    # stored selection. Per-template permission is enforced by name.
-    tool_permissions["template"] = "allow"
+    # The skill loader (and reference, which belongs to it) activates
+    # only when the stored selection has skills. Hidden from the UI,
+    # never toggled by hand: activation derives from the skills
+    # selection itself. Per-skill permission is enforced by name.
+    skills_perms = router_perms.get("skills") if router_perms else None
+    if isinstance(skills_perms, dict) and skills_perms:
+        tool_permissions["skill"] = "allow"
+        tool_permissions["reference"] = "allow"
+    # The template loader tool activates only when the stored selection
+    # has templates. Hidden from the UI, never toggled by hand.
+    # Per-template permission is enforced by name.
+    templates_perms = router_perms.get("templates") if router_perms else None
+    if isinstance(templates_perms, dict) and templates_perms:
+        tool_permissions["template"] = "allow"
     # Memory tools are always available, regardless of the stored selection.
     tool_permissions["search_memory"] = "allow"
     tool_permissions["save_user_memory"] = "allow"
+    # Internal help documentation: always available, like the memory tools.
+    tool_permissions["search_help"] = "allow"
     return tool_permissions
 
 def _read_param_override(key: str) -> Any:

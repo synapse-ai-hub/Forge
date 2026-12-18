@@ -52,8 +52,8 @@ _GROUP_ARG = {"task": "agent_name", "rag": "collection"}
 ``rag: {docs: allow}`` constrains ``rag(collection=...)``.
 """
 
-ALWAYS_AVAILABLE_TOOLS = frozenset({"search_memory", "save_user_memory"})
-"""Memory tools granted to every agent and intentionally hidden from resource pickers."""
+ALWAYS_AVAILABLE_TOOLS = frozenset({"search_memory", "save_user_memory", "search_help"})
+"""System tools granted to every agent and intentionally hidden from resource pickers."""
 
 # ---------------------------------------------------------------------------
 # Ensure the project root is in sys.path so absolute imports (backend.*)
@@ -193,9 +193,13 @@ def get_tool_permissions(agent_name: str | None) -> dict[str, Any]:
 
     Reads ``agents/<agent_name>.md`` and returns the ``tools`` block
     under ``permissions``, combining it with the ``tasks`` block (as the
-    nested ``task`` permission) if present. Canonical form (as documented):
-    ``tasks`` lives at the same level as ``tools``; ``task`` inside
-    ``tools`` is legacy and ignored.
+    nested ``task`` permission) and the ``collections`` block (as the
+    nested ``rag`` permission) if present. Canonical form (as documented):
+    ``tasks`` and ``collections`` live at the same level as ``tools``;
+    ``task``/``tasks``/``rag`` inside ``tools`` are legacy and ignored —
+    the loader tools (``skill``/``reference``/``template``/``rag``) are
+    never declared in ``tools``: they activate automatically from their
+    own blocks (``skills``/``templates``/``collections``).
 
     Args:
         agent_name: Agent name (without ``.md``). ``None``/empty → empty
@@ -221,9 +225,17 @@ def get_tool_permissions(agent_name: str | None) -> dict[str, Any]:
     # Canonical only: tasks top-level. Ignore legacy/error forms inside tools.
     tools_perms.pop("task", None)
     tools_perms.pop("tasks", None)
+    # Loader tools (skill/reference/template/rag) are never declared in
+    # the tools block: they activate automatically from their own
+    # permissions blocks (skills/templates/collections), and only then.
+    for _loader in ("skill", "reference", "template", "rag"):
+        tools_perms.pop(_loader, None)
     tasks_perms = permissions.get("tasks")
     if isinstance(tasks_perms, dict) and tasks_perms:
         tools_perms["task"] = tasks_perms
+    collections_perms = permissions.get("collections")
+    if isinstance(collections_perms, dict) and collections_perms:
+        tools_perms["rag"] = collections_perms
 
     return make_success_response(
         message=f"Tool permissions for agent '{agent_name}'.",

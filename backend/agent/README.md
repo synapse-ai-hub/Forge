@@ -368,13 +368,13 @@ La selección global tiene las mismas dimensiones que el frontmatter de un agent
 | `agentes` | Subagentes a los que puede delegar | `tasks: { agente: allow }` (vía `task`) |
 | `tools` | Tools habilitadas | `tools: { tool: allow }` |
 | `skills` | Skills inyectadas al system prompt | `skills: { skill: allow }` |
-| `rag` | Colecciones RAG consultables | `tools: { rag: { coleccion: allow } }` |
+| `rag` | Colecciones RAG consultables | `collections: { coleccion: allow }` |
 
 Las skills listadas se inyectan en el system prompt del router como `## Skills Disponibles`, igual que en un sub-agente.
 
 - Si no hay nada guardado → el router usa las tools base (`task`, `read`, `websearch`, `webfetch`) y no tiene skills. Las tools `search_memory` y `save_user_memory` se agregan siempre para todos los agentes, independientemente de esta selección.
 - Si hay una selección guardada → usa **solo** esos permisos: no se suma ninguna tool base.
-- **Piso fijo**: con o sin selección, el router siempre puede usar `rag` sobre las colecciones internas `help` (documentación del sistema, un documento por sección) y `agent_conversations`. Lo que la selección liste en `rag` se suma a esas dos. Las colecciones internas no son para el usuario: no aparecen en las listas de la interfaz.
+- **Sin piso de RAG**: el router solo puede usar la tool `rag` si la selección incluye colecciones. La documentación del sistema (colección interna `help`, un documento por sección) y las conversaciones anteriores (colección interna `agent_conversations`) se consultan con `search_help` y `search_memory`, siempre disponibles para todos los agentes. Las colecciones internas no son para el usuario: no aparecen en las listas de la interfaz.
 - `task` solo está disponible si la selección incluye la tool `task` o nombra subagentes; `agentes` limita a qué sub-agentes puede delegar.
 
 El system prompt del router incluye solo las secciones de las tools que tiene habilitadas. Los cambios se aplican en el siguiente mensaje, sin reiniciar el backend.

@@ -314,9 +314,8 @@ synapseForge init d:/proyectos/nuevo    # también acepta rutas absolutas</code>
           <h3>¿Cómo la usa el agente?</h3>
           <p>El agente usa la tool nativa <code>rag</code> para consultar una colección. Devuelve los <strong>5 chunks más similares</strong> a la consulta. <strong>Deny by default</strong>: un agente solo puede consultar las colecciones que declara explícitamente en su frontmatter:</p>
           <pre><code>permissions:
-  tools:
-    rag:
-      mi_coleccion: allow</code></pre>
+  collections:
+    mi_coleccion: allow</code></pre>
           <p>Esto te permite tener muchas colecciones y darle a cada agente solo las que necesita.</p>
         </section>
 
@@ -413,7 +412,7 @@ synapseForge init d:/proyectos/nuevo    # también acepta rutas absolutas</code>
               <tr><td><code>task</code></td><td>Delega una tarea a un sub-agente especializado.</td></tr>
               <tr><td><code>skill</code></td><td>Carga el contenido de una skill por nombre.</td></tr>
               <tr><td><code>reference</code></td><td>Carga un archivo de referencia específico de una skill.</td></tr>
-              <tr><td><code>rag</code></td><td>Consulta una colección RAG (solo las permitidas en <code>permissions.tools.rag</code>).</td></tr>
+              <tr><td><code>rag</code></td><td>Consulta una colección RAG (solo las permitidas en <code>permissions.collections</code>).</td></tr>
               <tr><td><code>search_memory</code></td><td>Busca en conversaciones anteriores y devuelve los fragmentos relevantes. Siempre disponible, no seleccionable en la interfaz.</td></tr>
               <tr><td><code>save_user_memory</code></td><td>Guarda preferencias explícitas del usuario después de pedir confirmación. Siempre disponible, no seleccionable en la interfaz.</td></tr>
               <tr><td><code>check_email</code></td><td>Revisa correos de una cuenta (parámetro <code>account</code>: alias o mail) con filtros de carpeta, remitente y fecha.</td></tr>
@@ -521,15 +520,15 @@ synapseForge init d:/proyectos/nuevo    # también acepta rutas absolutas</code>
           </ul>
           <h3>Permisos: qué puede usar cada agente</h3>
           <p>El sistema aplica <strong>deny by default</strong>: si algo no está declarado en <code>permissions</code>, el agente no puede usarlo. Un agente sin permisos no tiene ninguna herramienta ni skill. Las únicas excepciones son <code>search_memory</code> y <code>save_user_memory</code> (memoria de preferencias), que están siempre disponibles y no se declaran nunca.</p>
-          <p>El bloque <code>permissions</code> tiene tres sub-bloques, siempre en plural y siempre como lista de <code>nombre: allow</code> (nunca como lista entre corchetes):</p>
+          <p>El bloque <code>permissions</code> tiene cuatro sub-bloques, siempre en plural y siempre como lista de <code>nombre: allow</code> (nunca como lista entre corchetes):</p>
           <ul>
             <li><strong>tools</strong> — Las herramientas, una por línea (por ejemplo <code>read: allow</code>, <code>shell: allow</code>). Con <code>"*": allow</code> se permiten todas.</li>
             <li><strong>skills</strong> — Las skills, una por línea (por ejemplo <code>code-reviewer: allow</code>).</li>
             <li><strong>tasks</strong> — Los sub-agentes que este agente puede usar, uno por línea (por ejemplo <code>buscador-datos: allow</code>).</li>
+            <li><strong>collections</strong> — Las bases de conocimiento (RAG) que el agente puede consultar, una por línea (por ejemplo <code>ventas-2026: allow</code>). Con este bloque se activa automáticamente la tool <code>rag</code>; la tool <code>rag</code> nunca va dentro de <code>tools</code>.</li>
           </ul>
-          <p>Dos casos especiales van <strong>dentro de <code>tools</code></strong>:</p>
+          <p>Un caso especial va <strong>dentro de <code>tools</code></strong>:</p>
           <ul>
-            <li><strong>Bases de conocimiento (RAG)</strong> — con el grupo <code>rag</code>, una línea por colección (por ejemplo <code>rag:</code> y debajo <code>ventas-2026: allow</code>).</li>
             <li><strong>Servidores MCP</strong> — con un grupo por servidor (por ejemplo el servidor <code>mi-servidor</code> con <code>"*": allow</code> debajo para permitir todas sus herramientas).</li>
           </ul>
           <h3>Errores comunes al armar el YAML</h3>
@@ -568,9 +567,8 @@ Sos un redactor especializado en notas claras y breves...
 name: consultor-ventas
 description: Responde preguntas sobre ventas usando la base de conocimiento.
 permissions:
-  tools:
-    rag:
-      ventas-2026: allow
+  collections:
+    ventas-2026: allow
 ---
 
 # Rol

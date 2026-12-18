@@ -30,7 +30,9 @@ logger = logging.getLogger(__name__)
 
 _HIDDEN_FROM_UI = frozenset({
     "query_model_capabilities",
+    "rag",
     "save_user_memory",
+    "search_help",
     "search_memory",
     "skill",
     "reference",
