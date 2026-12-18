@@ -6,5 +6,6 @@ CREATE TABLE IF NOT EXISTS router_config (
     tools TEXT NOT NULL DEFAULT '[]',  -- JSON array of allowed tool names
     skills TEXT NOT NULL DEFAULT '[]',  -- JSON array of allowed skill names
     rag TEXT NOT NULL DEFAULT '[]',  -- JSON array of allowed RAG collection names
+    templates TEXT NOT NULL DEFAULT '[]',  -- JSON array of allowed template names
     updated_at TEXT NOT NULL  -- local time of the last change
 );

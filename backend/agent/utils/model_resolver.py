@@ -281,9 +281,34 @@ def ollama_default_context(vram_gb: int | None) -> int | None:
 # LOCAL reasoning support (Ollama only — cloud uses model_catalog)
 # ---------------------------------------------------------------------------
 
+def _fetch_ollama_show(model: str) -> dict | None:
+    """Fetch model info from Ollama via ``POST /api/show``.
+
+    Args:
+        model: The Ollama model name.
+
+    Returns:
+        The parsed JSON response, or ``None`` when the call fails.
+    """
+    import requests
+
+    try:
+        resp = requests.post(
+            "http://localhost:11434/api/show",
+            json={"model": model},
+            timeout=30,
+        )
+        resp.raise_for_status()
+        return resp.json()
+    except Exception:
+        return None
+
+
 def model_supports_reasoning(provider: str, model: str) -> bool | None:
     """Return whether a LOCAL (Ollama) model supports reasoning.
 
+    The answer comes from the model's own ``capabilities`` reported by
+    ``ollama show`` (``"thinking"`` capability), never from the model name.
     Cloud providers are handled by ``model_catalog.get_reasoning_options()``.
 
     Args:
@@ -299,11 +324,11 @@ def model_supports_reasoning(provider: str, model: str) -> bool | None:
     if provider.strip() != "LOCAL":
         return None
 
-    model_lower = model.lower()
-    # Known reasoning models in Ollama
-    if any(tag in model_lower for tag in ("qwen3", "qwen-3", "deepseek", "gpt-oss", "gemma-4", "gemma4")):
-        return True
-    return None
+    data = _fetch_ollama_show(model)
+    if data is None or "capabilities" not in data:
+        return None
+    caps = data.get("capabilities") or []
+    return "thinking" in caps
 
 
 def get_model_reasoning_options(provider: str, model: str) -> dict:
@@ -340,15 +365,12 @@ def get_model_reasoning_options(provider: str, model: str) -> dict:
     result["response_format_supported"] = True
 
     # Get model info from Ollama /api/show
-    import requests
+    ollama_caps: list | None = None
+    thinking_values: list | None = None
     try:
-        resp = requests.post(
-            "http://localhost:11434/api/show",
-            json={"model": model},
-            timeout=30,
-        )
-        resp.raise_for_status()
-        data = resp.json()
+        data = _fetch_ollama_show(model)
+        if data is None:
+            raise RuntimeError("ollama show failed")
 
         # Context window: try multiple sources
         cl = data.get("context_length")
@@ -370,6 +392,12 @@ def get_model_reasoning_options(provider: str, model: str) -> dict:
 
         # Modalities from capabilities
         caps = data.get("capabilities") or []
+        if "capabilities" in data:
+            ollama_caps = caps
+        # Real thinking values accepted by this model, when reported
+        thinking_info = data.get("thinking") or {}
+        if isinstance(thinking_info, dict) and thinking_info.get("values"):
+            thinking_values = list(thinking_info["values"])
         if "vision" in caps:
             result["input_modalities"] = ["text", "image"]
         else:
@@ -381,55 +409,49 @@ def get_model_reasoning_options(provider: str, model: str) -> dict:
     # Only include fields with actual values
     result = {k: v for k, v in result.items() if v is not None and v != []}
 
-    model_lower = model.lower()
-
     try:
-        # GPT-OSS models: string levels only (low/medium/high)
-        if "gpt-oss" in model_lower:
-            result["reasoning_supported"] = True
-            result["reasoning_param"] = "think_level"
-            result["reasoning_type"] = "levels"
-            result["reasoning_options"] = [
-                {"value": "low", "label": "Bajo"},
-                {"value": "medium", "label": "Medio"},
-                {"value": "high", "label": "Alto"},
-            ]
-        # Qwen 3: boolean + levels (thinking ON by default)
-        elif "qwen3" in model_lower or "qwen-3" in model_lower:
-            result["reasoning_supported"] = True
-            result["reasoning_param"] = "think"
-            result["reasoning_type"] = "boolean"
-            result["reasoning_options"] = [
-                {"value": "on", "label": "Activado (default)"},
-                {"value": "off", "label": "Desactivado"},
-                {"value": "low", "label": "Bajo"},
-                {"value": "medium", "label": "Medio"},
-                {"value": "high", "label": "Alto"},
-                {"value": "max", "label": "Máximo"},
-            ]
-        # DeepSeek R1: boolean (thinking always-on)
-        elif "deepseek" in model_lower:
-            result["reasoning_supported"] = True
-            result["reasoning_param"] = "think"
-            result["reasoning_type"] = "boolean"
-            result["reasoning_options"] = [
-                {"value": "on", "label": "Activado (siempre activo)"},
-                {"value": "off", "label": "Desactivado"},
-            ]
-        # Gemma 4: boolean
-        elif "gemma-4" in model_lower or "gemma4" in model_lower:
-            result["reasoning_supported"] = True
-            result["reasoning_param"] = "think"
-            result["reasoning_type"] = "boolean"
-            result["reasoning_options"] = [
-                {"value": "on", "label": "Activado"},
-                {"value": "off", "label": "Desactivado"},
-            ]
-        else:
-            result["reasoning_supported"] = False
-            result["reasoning_options"] = [
-                {"value": "default", "label": "Default"},
-            ]
+        # Reasoning support comes from the model's own capabilities as
+        # reported by ``ollama show`` — never from the model name. When
+        # the show response carries the model's real thinking values,
+        # those are exactly the offered options; otherwise fall back to
+        # the levels the Ollama server API documents for ``think``
+        # (boolean or low/medium/high/max).
+        if ollama_caps is not None:
+            if "thinking" in ollama_caps:
+                result["reasoning_supported"] = True
+                result["reasoning_param"] = "think"
+                result["reasoning_type"] = "boolean"
+                labels = {
+                    "on": "Activado (default)",
+                    "off": "Desactivado",
+                    "low": "Bajo",
+                    "medium": "Medio",
+                    "high": "Alto",
+                    "max": "Máximo",
+                }
+                options: list[dict] = []
+                seen: set[str] = set()
+                for v in thinking_values or []:
+                    value = "on" if v is True else "off" if v is False else str(v)
+                    if value in seen:
+                        continue
+                    seen.add(value)
+                    options.append({"value": value, "label": labels.get(value, value)})
+                if not options:
+                    options = [
+                        {"value": "on", "label": "Activado (default)"},
+                        {"value": "off", "label": "Desactivado"},
+                        {"value": "low", "label": "Bajo"},
+                        {"value": "medium", "label": "Medio"},
+                        {"value": "high", "label": "Alto"},
+                        {"value": "max", "label": "Máximo"},
+                    ]
+                result["reasoning_options"] = options
+            else:
+                result["reasoning_supported"] = False
+                result["reasoning_options"] = [
+                    {"value": "default", "label": "Default"},
+                ]
 
     except Exception as e:
         log_error(str(e), source="model_resolver.py:get_model_reasoning_options")

@@ -18,6 +18,8 @@ interface ConfigTabProps {
   sessionId: string | null;
   contextWindowTurns: number;
   onContextWindowTurnsChange: (maxTurns: number) => void;
+  summaryMode: "auto" | "manual";
+  onSummaryConfigChange: (mode: "auto" | "manual") => void;
   configSaveError: string | null;
 }
 
@@ -78,6 +80,8 @@ export function ConfigTab({
   sessionId,
   contextWindowTurns,
   onContextWindowTurnsChange,
+  summaryMode,
+  onSummaryConfigChange,
   configSaveError,
 }: ConfigTabProps) {
   const [providers, setProviders] = useState<Array<{ provider: string; label: string }>>([]);
@@ -87,6 +91,7 @@ export function ConfigTab({
   const [pendingModel, setPendingModel] = useState<string | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<string>("");
   const [maxTurns, setMaxTurns] = useState<number>(contextWindowTurns);
+  const [summaryModeState, setSummaryModeState] = useState<"auto" | "manual">(summaryMode);
   const [loading, setLoading] = useState(true);
   const [savingModel, setSavingModel] = useState(false);
 
@@ -423,6 +428,10 @@ export function ConfigTab({
   }, [contextWindowTurns, sessionId]);
 
   useEffect(() => {
+    setSummaryModeState(summaryMode);
+  }, [summaryMode, sessionId]);
+
+  useEffect(() => {
     load();
   }, [load]);
 
@@ -757,6 +766,10 @@ export function ConfigTab({
 
   const handleSaveContext = () => {
     onContextWindowTurnsChange(maxTurns);
+  };
+
+  const handleSaveSummary = () => {
+    onSummaryConfigChange(summaryModeState);
   };
 
   /* ---- decision model handlers (independent from chat models) ---- */
@@ -1763,7 +1776,29 @@ export function ConfigTab({
             }}
             className="flex-1"
           />
-          <Button onClick={handleSaveContext} variant="gradient">
+          <Button onClick={handleSaveContext} variant="gradient" disabled={maxTurns === contextWindowTurns}>
+            Guardar
+          </Button>
+        </div>
+      </div>
+
+      <div>
+        <div className="text-xs font-medium text-app-text-secondary">
+          Resumen de conversación
+        </div>
+        <p className="text-[11px] text-app-text-secondary mt-1">
+          Automático: al llegar al 70% de la ventana del modelo se resume solo. Manual: solo con /resumen.
+        </p>
+        <select
+          value={summaryModeState}
+          onChange={(e) => setSummaryModeState(e.target.value as "auto" | "manual")}
+          className="mt-2 w-full rounded-lg border border-app-border bg-white px-3 py-2 text-sm text-app-text focus:outline-none focus:ring-2 focus:ring-app-primary-light"
+        >
+          <option value="auto">Automático</option>
+          <option value="manual">Manual</option>
+        </select>
+        <div className="flex gap-2 mt-2">
+          <Button onClick={handleSaveSummary} variant="gradient" disabled={summaryModeState === summaryMode}>
             Guardar
           </Button>
         </div>

@@ -145,6 +145,16 @@ def _parse_frontmatter(content: str) -> dict[str, Any]:
     try:
         return yaml.safe_load(fm_text) or {}
     except yaml.YAMLError as e:
+        # A bare ``*`` key (e.g. ``*: allow`` written by hand) is read by
+        # YAML as an alias and fails the whole parse, leaving every
+        # permission empty. Retry once with bare ``*`` keys quoted, which
+        # is how ``yaml.safe_dump`` (the UI writer) emits them.
+        fixed = re.sub(r"^(\s*)\*(\s*:)", r'\1"*"\2', fm_text, flags=re.MULTILINE)
+        if fixed != fm_text:
+            try:
+                return yaml.safe_load(fixed) or {}
+            except yaml.YAMLError:
+                pass
         log_error(str(e), source="permissions.py:_parse_frontmatter")
         logger.warning("Error parseando frontmatter: %s", e)
         return {}

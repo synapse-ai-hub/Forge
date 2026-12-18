@@ -23,6 +23,7 @@ _DDL_SCRIPTS: tuple[str, ...] = (
     "ddl/spend.sql",
     "ddl/spend_limits.sql",
     "ddl/external_usage.sql",
+    "ddl/session_summaries.sql",
     "ddl/creators.sql",
     "ddl/step_frontier.sql",
     "ddl/message_feedback.sql",

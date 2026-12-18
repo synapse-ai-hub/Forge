@@ -767,7 +767,7 @@ class WorkflowRunner:
         import json as _json
 
         from backend.agent.loop.helpers import _read_param_override
-        from backend.agent.permissions import get_agent_parameters, get_skill_permissions, get_tool_permissions
+        from backend.agent.permissions import get_agent_parameters, get_skill_permissions, get_template_permissions, get_tool_permissions
         from backend.agent.utils.create_helpers import stream_tool_calling_loop
         from backend.agent.utils.error_logger import log_error
         from backend.agent.utils.loop_helpers import _tool_call_ctx, build_system_prompt, execute_tool
@@ -821,6 +821,17 @@ class WorkflowRunner:
                 skill_perms = _json.loads(sp["data"])
             except (ValueError, TypeError):
                 skill_perms = {}
+        template_perms: dict = {}
+        tpl = get_template_permissions(agent_name)
+        if tpl.get("status") == "success":
+            try:
+                template_perms = _json.loads(tpl["data"])
+            except (ValueError, TypeError):
+                template_perms = {}
+        # The template loader tool activates automatically when the agent
+        # has templates: hidden from the UI, exactly like the skill tool.
+        if template_perms:
+            tool_perms["template"] = "allow"
         parameters: dict = {}
         pr = get_agent_parameters(agent_name)
         if pr.get("status") == "success":
@@ -872,7 +883,7 @@ class WorkflowRunner:
             started_at = datetime.now().isoformat()
             started = time.monotonic()
             # No session: a workflow the agent runs through its tool has no caller session either.
-            token = _tool_call_ctx.set({"tool_permissions": tool_perms, "skill_permissions": skill_perms, "parent_session_id": None})
+            token = _tool_call_ctx.set({"tool_permissions": tool_perms, "skill_permissions": skill_perms, "template_permissions": template_perms, "parent_session_id": None})
             result: Any = None
             try:
                 result = await execute_tool(self._agent, {"name": name, "args": args})

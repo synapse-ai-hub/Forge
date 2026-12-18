@@ -992,19 +992,20 @@ def translate_reasoning(
             return {}
 
         # --- Effort level in gateway shape ---
+        # Without catalog shapes the level cannot be validated against
+        # the real model, so it is dropped instead of risking a provider
+        # validation error that aborts the turn.
         if api_type == "google":
-            if shapes is None or v in shapes["effort_values"]:
+            if shapes is not None and v in shapes["effort_values"]:
                 return {"thinking_config": {"thinking_level": v}}
             return {}
         if is_openrouter:
-            if (
-                shapes is not None
-                and not shapes["effort_values"]
-                and not shapes["has_budget"]
-            ):
+            if shapes is None:
+                return {}
+            if not shapes["effort_values"] and not shapes["has_budget"]:
                 return {}
             return {"reasoning": {"effort": v}}
-        if shapes is None or v in shapes["effort_values"]:
+        if shapes is not None and v in shapes["effort_values"]:
             return {"reasoning_effort": v}
         return {}
     except Exception as e:

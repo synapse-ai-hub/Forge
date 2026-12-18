@@ -340,17 +340,38 @@ async def get_session(session_id: str) -> dict:
         return make_error_response(message="Session manager no disponible")
     try:
         raw_messages = session_manager.load_messages(session_id)
+        # When the session has a summary, the gauge reflects the summary
+        # plus the turns after it; earlier turns stay in DB (traces and
+        # metrics) but no longer fill the context window.
+        from backend.agent.utils.summary_service import get_latest_summary
+
+        summary_row = get_latest_summary(session_id)
+        summary_turn = None
+        if summary_row and summary_row.get("turn_number") is not None:
+            try:
+                summary_turn = int(summary_row["turn_number"])
+            except (TypeError, ValueError):
+                summary_turn = None
+        gauge_messages = raw_messages
+        if summary_turn is not None:
+            gauge_messages = [
+                m for m in raw_messages
+                if int(m.get("turn_number") or 0) > summary_turn
+            ]
         # "Tokens used" = the current prompt size (the last assistant message's
         # prompt_tokens), which is what fills the context window. Summing would
         # double-count the conversation history across turns.
         prompt_tokens = max(
-            (int(m.get("prompt_tokens") or 0) for m in raw_messages),
+            (int(m.get("prompt_tokens") or 0) for m in gauge_messages),
             default=0,
         )
         total_tokens = max(
-            (int(m.get("total_tokens") or 0) for m in raw_messages),
+            (int(m.get("total_tokens") or 0) for m in gauge_messages),
             default=0,
         )
+        if summary_turn is not None and not gauge_messages:
+            prompt_tokens = int(summary_row.get("completion_tokens") or 0)
+            total_tokens = int(summary_row.get("total_tokens") or 0)
         metadata = session_manager.get_session_metadata(session_id)
         raw_chat_config = metadata.get("chat_config")
         try:
@@ -386,6 +407,31 @@ async def get_session(session_id: str) -> dict:
             log_error(str(exc), source="sessions.py:get_session:context_window")
             context_window = None
         percent = round((prompt_tokens / context_window) * 100, 2) if context_window else None
+        # Turn counts for the gauge: with a summary, every covered turn
+        # collapses into one single total turn; loaded mirrors
+        # build_initial_messages, where the summary counts as one more
+        # turn and only the last max_turns units are loaded.
+        all_turns = sorted({
+            int(m["turn_number"])
+            for m in raw_messages
+            if m.get("turn_number") is not None
+        })
+        has_summary = bool(
+            summary_row and str(summary_row.get("content") or "").strip()
+        )
+        if has_summary:
+            effective_summary_turn = summary_turn if summary_turn is not None else 0
+            post_summary_turns = [t for t in all_turns if t > effective_summary_turn]
+            # Covered turns collapse into the summary: one single total turn.
+            total_turns = 1 + len(post_summary_turns)
+        else:
+            post_summary_turns = all_turns
+            total_turns = len(all_turns)
+        context_units = len(post_summary_turns) + (1 if has_summary else 0)
+        max_turns = chat_config.context_window.max_turns
+        loaded_turns = (
+            context_units if max_turns <= 0 else min(max_turns, context_units)
+        )
         # Fetch attachments for this session
         attachments = _fetch_attachments(session_id)
         # Group by turn_number
@@ -487,12 +533,25 @@ async def get_session(session_id: str) -> dict:
                 data={
                     "session_id": session_id,
                     "messages": mapped,
+                    "summary": (
+                        {
+                            "turn_number": summary_turn,
+                            "content": summary_row.get("content"),
+                            "completion_tokens": summary_row.get("completion_tokens"),
+                            "total_tokens": summary_row.get("total_tokens"),
+                            "created_at": summary_row.get("created_at"),
+                        }
+                        if summary_row
+                        else None
+                    ),
                     "chat_config": chat_config.model_dump(mode="json"),
                     "context": {
                         "context_window": context_window,
                         "prompt_tokens": prompt_tokens,
                         "total_tokens": total_tokens,
                         "percent": percent,
+                        "total_turns": total_turns,
+                        "loaded_turns": loaded_turns,
                     },
                 },
                 usage=zero_usage(),
@@ -502,6 +561,88 @@ async def get_session(session_id: str) -> dict:
         log_error(str(exc), source="sessions.py:get_session")
         logger.exception("Error loading session %s: %s", session_id, exc)
         return make_error_response(message="Error al obtener la sesión")
+
+
+@router.post("/sessions/{session_id}/summary")
+async def summarize_session(session_id: str) -> dict:
+    """Generate or refresh the summary of a session on demand.
+
+    Uses the session model. The summary replaces the loaded history
+    from its turn onward; the original messages stay in DB for traces
+    and metrics.
+
+    Args:
+        session_id: The session identifier.
+
+    Returns:
+        A contract response with the summary token usage, or an error
+        when the session has nothing to summarize or the model fails.
+    """
+    if session_manager is None:
+        return validate_response(
+            make_error_response(message="Session manager no disponible")
+        )
+    try:
+        from backend.agent.utils.chat_helpers import read_chat_config
+        from backend.agent.utils.summary_service import (
+            summarize_session as run_summary,
+        )
+        from backend.instances import agent
+
+        chat_config = read_chat_config(session_id, None)
+        # Same effective model the loop uses: the target agent's
+        # frontmatter provider/model win over the session model.
+        provider = chat_config.model.provider
+        model = chat_config.model.model
+        if chat_config.target.type == "agent" and chat_config.target.name:
+            try:
+                import json as _json
+
+                from backend.agent.permissions import get_agent_parameters
+
+                params_resp = get_agent_parameters(chat_config.target.name)
+                params = _json.loads(params_resp.get("data") or "{}")
+                if params.get("provider"):
+                    provider = params["provider"]
+                if params.get("model"):
+                    model = params["model"]
+            except Exception as exc:
+                log_error(
+                    str(exc),
+                    source="sessions.py:summarize_session:agent_params",
+                )
+        result = await run_summary(
+            agent,
+            session_manager,
+            session_id,
+            provider,
+            model,
+        )
+        if result.get("status") != "success":
+            return validate_response(
+                make_error_response(
+                    message=str(result.get("message") or "No se pudo generar el resumen.")
+                )
+            )
+        return validate_response(
+            make_success_response(
+                message="Resumen generado",
+                data={
+                    "summary_tokens": result.get("summary_tokens"),
+                    "prompt_tokens": result.get("prompt_tokens"),
+                    "total_tokens": result.get("total_tokens"),
+                    "turn_number": result.get("turn_number"),
+                    "max_tokens": result.get("max_tokens"),
+                },
+                usage=zero_usage(),
+            )
+        )
+    except Exception as exc:
+        log_error(str(exc), source="sessions.py:summarize_session")
+        logger.exception("Error summarizing session %s: %s", session_id, exc)
+        return validate_response(
+            make_error_response(message="Error al generar el resumen")
+        )
 
 
 @router.put("/sessions/{session_id}/config")

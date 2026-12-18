@@ -34,6 +34,7 @@ _HIDDEN_FROM_UI = frozenset({
     "search_memory",
     "skill",
     "reference",
+    "template",
 })
 """Native helpers never listed in the UI dropdowns (not for the user)."""
 

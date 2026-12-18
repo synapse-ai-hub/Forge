@@ -92,6 +92,7 @@ from backend.agent.tools.send_email import SendEmailMixin
 from backend.agent.tools.shell import ShellMixin
 from backend.agent.tools.skill import SkillMixin
 from backend.agent.tools.task import TaskMixin
+from backend.agent.tools.template import TemplateMixin
 from backend.agent.tools.webfetch import WebfetchMixin
 from backend.agent.tools.websearch import WebsearchMixin
 from backend.agent.tools.write import WriteMixin
@@ -739,6 +740,7 @@ class Tools(
     ShellMixin,
     SkillMixin,
     TaskMixin,
+    TemplateMixin,
     WebfetchMixin,
     WebsearchMixin,
     WriteMixin,

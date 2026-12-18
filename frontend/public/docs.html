@@ -357,6 +357,31 @@ synapseForge init d:/proyectos/nuevo    # también acepta rutas absolutas</code>
           </ul>
         </section>
 
+        <section id="templates">
+          <h2>Templates de documentos</h2>
+          <h3>¿Qué es un template?</h3>
+          <p>Un <strong>template de documento</strong> es una plantilla Jinja (<code>.jinja</code>) que define el layout de un documento: header, logo, títulos, estilos y las variables que se rellenan con el contenido. Sirven para generar documentos (PDF, DOCX) con un formato consistente, sin redefinir el diseño en cada pedido.</p>
+          <h3>¿Dónde viven?</h3>
+          <p>Cada template es un archivo <code>&lt;nombre&gt;.jinja</code> en <code>~/.config/synapseForge/templates/</code>. La primera línea del archivo lleva un comentario con la descripción (<code>{# description: ... #}</code>): es lo que el agente lee para decidir qué template aplica a cada pedido.</p>
+          <h3>Cómo se usa un template</h3>
+          <p>El sistema inyecta en el prompt del agente una sección <strong>Templates</strong> con el nombre y la descripción de cada template que tiene permitido. El agente elige por descripción y lee solo el template que va a usar. La tool <code>template</code> se activa automáticamente cuando el agente tiene templates permitidos: no aparece en la interfaz ni hay que agregarla a mano.</p>
+          <h3>Control de acceso</h3>
+          <p>Como el resto de los recursos, los templates se declaran por agente en el frontmatter, con el bloque <code>permissions.templates</code>. Podés permitir templates puntuales por nombre o todos con el wildcard:</p>
+          <pre><code>permissions:
+  templates:
+    "*": allow</code></pre>
+          <p>Los permisos se mantienen por agente y por sesión: lo que se configura en la interfaz para una sesión vale para esa sesión.</p>
+          <h3>Cómo crear un template</h3>
+          <p>Podés crear un template de dos formas:</p>
+          <ol>
+            <li><strong>Manualmente</strong>: creá el archivo <code>&lt;nombre&gt;.jinja</code> en <code>~/.config/synapseForge/templates/</code>, con la descripción en la primera línea y el layout en Jinja.</li>
+            <li><strong>Con el LLM</strong>: desde la pestaña <strong>Crear → Crear Template</strong>. El asistente hace una entrevista iterativa y genera el archivo automáticamente.</li>
+          </ol>
+          <blockquote>
+            <strong>Nota:</strong> el agente <code>documento</code> viene configurado con <code>"*": allow</code> y usa los templates para generar PDFs y DOCX.
+          </blockquote>
+        </section>
+
         <section id="tools">
           <h2>Tools (herramientas externas)</h2>
           <h3>¿Qué es una tool?</h3>
@@ -714,6 +739,27 @@ Sos el coordinador de soporte. Recibís el reclamo, pedís los datos...
           <p><strong>Uso</strong> muestra el consumo del mes: solicitudes, tokens totales, gasto en USD y el desglose de tokens de entrada y salida, más el detalle por proveedor y los límites configurados.</p>
           <p><strong>Facturación</strong> muestra el gasto del mes por proveedor y modelo, con filtros por proveedor y modelo. Por cada modelo ves los tokens de entrada y salida con su tarifa y su costo, el costo total y la cantidad de solicitudes. También permite configurar límites de gasto por proveedor o por modelo: si se alcanza un límite, las solicitudes se bloquean hasta aumentarlo.</p>
           <p>Se registra toda la actividad con modelos cloud: chat, tools, creadores, agenda, embeddings y transcripciones. Las generaciones de imagen, audio y video también se registran (cantidad de solicitudes), pero sin costo de tokens: su precio por unidad todavía no está tarifado. Los modelos locales (Ollama) no tienen costo y no se contabilizan.</p>
+        </section>
+
+        <section id="resumen">
+          <h2>Resumen de conversación</h2>
+          <h3>¿Qué es?</h3>
+          <p>Cuando una conversación crece, el historial completo puede ocupar gran parte de la ventana de contexto del modelo. El <strong>resumen</strong> reemplaza los mensajes anteriores por un resumen estructurado (pedido del usuario, qué se hizo, decisiones tomadas, errores y correcciones, datos clave, preferencias y pendientes), generado por una llamada independiente al mismo modelo de la sesión. El modelo sigue trabajando con el resumen más los mensajes posteriores, sin perder el hilo.</p>
+          <h3>Modo automático y manual</h3>
+          <p>En la pestaña <strong>Configuración</strong>, sección <strong>Resumen de conversación</strong>, elegís el modo:</p>
+          <ul>
+            <li><strong>Automático</strong>: al llegar al 70% de la ventana de contexto del modelo, el sistema resume solo antes de responder.</li>
+            <li><strong>Manual</strong>: el resumen solo se genera cuando lo pedís.</li>
+          </ul>
+          <p>En ambos modos podés forzar un resumen en cualquier momento desde el textarea: escribí <code>/</code>, elegí <strong>resumen</strong> en el desplegable y confirmá. El comando funciona igual en modo automático y en manual.</p>
+          <h3>Cómo se comporta</h3>
+          <ul>
+            <li>El resumen cuenta como <strong>un turno</strong> para la ventana de contexto y para los contadores del gauge (<strong>Turnos totales</strong> y <strong>Turnos en contexto</strong>).</li>
+            <li>Se renderiza como un bloque colapsable <strong>Resumen</strong> debajo del mensaje de saludo. Los mensajes originales quedan en la base de datos (trazas y métricas) y su contenido en la memoria RAG de la sesión.</li>
+            <li>Si volvés a resumir, el resumen anterior entra como parte del nuevo: siempre queda un solo resumen, el último, más los mensajes posteriores.</li>
+            <li>Si la sesión cargada tiene solo el resumen (sin mensajes posteriores), el comando <code>/resumen</code> está bloqueado: no hay nada nuevo para resumir.</li>
+            <li>Mientras se genera, el textarea y el audio están bloqueados y se muestra el typing <strong>Resumiendo</strong> con la barra de progreso. Si falla, no se guarda nada y ves un mensaje de error amigable: la conversación sigue igual.</li>
+          </ul>
         </section>
 
         <section id="telegram">

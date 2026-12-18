@@ -21,7 +21,11 @@ export interface SessionResources {
 export interface SessionChatConfig {
   version: 1;
   target: { type: "router" | "agent"; name: string | null };
-  context_window: { max_turns: number };
+  context_window: {
+    max_turns: number;
+    summary_mode: "auto" | "manual";
+
+  };
   model: {
     provider: string;
     model: string;
@@ -45,7 +49,7 @@ export interface SessionChatConfig {
 export const DEFAULT_SESSION_CHAT_CONFIG: SessionChatConfig = {
   version: 1,
   target: { type: "router", name: null },
-  context_window: { max_turns: -1 },
+  context_window: { max_turns: -1, summary_mode: "manual" },
   model: {
     provider: "google",
     model: "gemini-3.5-flash-lite",
@@ -141,13 +145,26 @@ export interface SessionMessage {
 
 export interface SessionContext {
   prompt_tokens: number | null;
+  completion_tokens: number | null;
+  total_tokens: number | null;
   context_window: number | null;
   percent: number | null;
+  total_turns: number | null;
+  loaded_turns: number | null;
+}
+
+export interface SessionSummary {
+  turn_number: number | null;
+  content: string | null;
+  completion_tokens: number | null;
+  total_tokens: number | null;
+  created_at: string | null;
 }
 
 export interface SessionMessages {
   session_id: string;
   messages: SessionMessage[];
+  summary?: SessionSummary | null;
   context?: SessionContext;
   chat_config: SessionChatConfig;
 }
@@ -215,6 +232,21 @@ export const sessionService = {
         (result && result.message) || `HTTP ${response.status}: ${response.statusText}`,
       );
     }
+  },
+
+  /** Generate or refresh the summary of a session on demand. */
+  async summarizeSession(sessionId: string): Promise<Record<string, unknown>> {
+    const response = await fetch(
+      `${API_BASE_URL}/api/sessions/${encodeURIComponent(sessionId)}/summary`,
+      { method: "POST" },
+    );
+    const result = await response.json().catch(() => null);
+    if (!response.ok || (result && result.status === "error")) {
+      throw new Error(
+        (result && result.message) || `HTTP ${response.status}: ${response.statusText}`,
+      );
+    }
+    return (result?.data ?? {}) as Record<string, unknown>;
   },
 
   /** Delete a session and all its messages. */

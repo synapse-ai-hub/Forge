@@ -220,7 +220,7 @@ body {
 .activity-bar {
   height: 5px;
   border-radius: 9999px;
-  background-color: var(--color-app-border);
+  background-color: #e5e7eb;
   overflow: hidden;
 }
 
@@ -231,12 +231,7 @@ body {
   bottom: 0;
   width: 35%;
   border-radius: 9999px;
-  background: linear-gradient(
-    90deg,
-    var(--color-app-primary),
-    var(--color-app-primary-light),
-    var(--color-app-primary)
-  );
+  background: linear-gradient(90deg, #fb923c, #d31aba, #8b5cf6, #4f46e5);
   animation: activity-bar-slide 1.6s ease-in-out infinite alternate;
 }
 /* Brand wordmark: Raleway + violeta-naranja gradient (same as landing) */

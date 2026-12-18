@@ -28,7 +28,9 @@ import {
   Bell,
   CheckCircle2,
   XCircle,
+  X,
   Trash2,
+  ChevronDown,
 } from "lucide-react";
 import LogoImage from "../assets/logo_cliente.png";
 import chatService from "../services/chatService";
@@ -38,6 +40,7 @@ import { API_BASE_URL } from "../config/api";
 import sessionService, {
   type SessionChatConfig,
   type SessionMessage,
+  type SessionSummary,
   type RagSource,
 } from "../services/sessionService";
 import approvalService from "../services/approvalService";
@@ -55,7 +58,7 @@ import {
   isSupportedImageFile,
   isSupportedVideoFile,
 } from "../utils/fileAttachments";
-import { FileChip, FileWarningBanner, MessageRow } from "../components/chatBlocks";
+import { FileChip, FileWarningBanner, MarkdownRenderer, MessageRow, TypingIndicator } from "../components/chatBlocks";
 import { isSafeHttpUrl } from "../components/SourceCitationModal";
 import { ContextGauge } from "../components/ContextGauge";
 import { useSessionFeedback } from "./useSessionFeedback";
@@ -233,6 +236,12 @@ interface ChatInterfaceProps {
   onClearNotifications?: () => void;
   /** Called when a notification is clicked (the app opens its complete output). */
   onSelectNotification?: (notification: AppNotification) => void;
+  /** Manual summary (/resumen): returns an error message, or null on success. */
+  onSummarize?: () => Promise<string | null>;
+  /** Called when the server reports a fresh auto-summary mid-turn. */
+  onSummaryAvailable?: () => Promise<void>;
+  /** Latest session summary, rendered as a collapsible above the turns it covers. */
+  summary?: SessionSummary | null;
 }
 
 /**
@@ -282,6 +291,8 @@ export interface ChatInterfaceHandle {
     contextWindow: number | null;
     tokensUsed: number | null;
     percent: number | null;
+    totalTurns?: number | null;
+    loadedTurns?: number | null;
   }) => void;
   /** Show or hide the context-window loading indicator. */
   setContextLoading: (loading: boolean) => void;
@@ -322,6 +333,9 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       onDeleteNotification,
       onClearNotifications,
       onSelectNotification,
+      onSummarize,
+      onSummaryAvailable,
+      summary,
     }: ChatInterfaceProps,
     ref: ForwardedRef<ChatInterfaceHandle>,
   ) {
@@ -329,13 +343,26 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [fileWarning, setFileWarning] = useState<string | null>(null);
+  const [summaryError, setSummaryError] = useState<string | null>(null);
+  const summarizingRef = useRef(false);
+  // True while a summary is being generated (manual /resumen or the
+  // server-side auto-summary): drives the "Resumiendo..." typing.
+  const [summarizing, setSummarizing] = useState(false);
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  // A summary error belongs to the session that produced it.
+  useEffect(() => {
+    setSummaryError(null);
+    setSummaryOpen(false);
+  }, [sessionId]);
   const [isRecordingAudio, setIsRecordingAudio] = useState(false);
   const [isProcessingAudio, setIsProcessingAudio] = useState(false);
   const [recordedAudioFile, setRecordedAudioFile] = useState<File | null>(null);
   const [decisionNotice, setDecisionNotice] = useState<string | null>(null);
   const [contextPercent, setContextPercent] = useState(0);
   const [contextWindow, setContextWindow] = useState<number | null>(null);
-  const [tokensUsed, setTokensUsed] = useState<number | null>(null);
+    const [tokensUsed, setTokensUsed] = useState<number | null>(null);
+  const [totalTurns, setTotalTurns] = useState<number | null>(null);
+  const [loadedTurns, setLoadedTurns] = useState<number | null>(null);
   const [contextLoading, setContextLoading] = useState(false);
   const [contextError, setContextError] = useState<string | null>(null);
   const [contextReloadTrigger, setContextReloadTrigger] = useState(0);
@@ -516,6 +543,12 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     setAutoScrollEnabled(true);
   }, [sessionId]);
 
+  // Landing on a newly opened session always goes to the final message,
+  // instantly and before paint, so no wrong-position flash is visible.
+  useLayoutEffect(() => {
+    scrollToBraintom("auto");
+  }, [sessionId, scrollToBraintom]);
+
   useEffect(() => {
     if (autoScrollEnabled) {
       scrollToBraintom("smooth");
@@ -578,7 +611,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
 
   useEffect(() => {
     void loadContextWindow(currentModel, currentProvider);
-  }, [currentModel, currentProvider, contextReloadTrigger, loadContextWindow]);
+  }, [currentModel, currentProvider, contextReloadTrigger, sessionId, loadContextWindow]);
 
   useEffect(() => () => {
     contextLoadSequenceRef.current += 1;
@@ -881,14 +914,16 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     });
   }, [availableAgents, chatConfig, onChatConfigChange]);
 
-  /* ---- slash commands palette (/agent /skill /tool /rag /proveedor /modelo /decision /mcp /workflow) ---- */
-  type SlashKind = "agent";
+  /* ---- slash commands palette (/agent /resumen) ---- */
+  type SlashKind = "agent" | "summary";
   const SLASH_COMMANDS: Array<{ name: string; desc: string; kind: SlashKind }> = [
     { name: "/agent", desc: "Cambiar agente activo (Router o agente)", kind: "agent" },
+    { name: "/resumen", desc: "Resumir la conversación ahora", kind: "summary" },
   ];
   const normalizeSlashCmd = (raw: string): SlashKind | null => {
     const c = raw.toLowerCase();
     if (["/agent", "/agente", "/agents", "/agentes"].includes(c)) return "agent";
+    if (c === "/resumen") return "summary";
     return null;
   };
   const slashStarts = input.startsWith("/");
@@ -897,17 +932,21 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   const slashQueryRaw = !slashStarts ? "" : slashSpaceIdx === -1 ? "" : input.slice(slashSpaceIdx + 1);
   const slashQuery = slashQueryRaw.trim().toLowerCase();
   const slashKind: SlashKind | null = slashStarts ? normalizeSlashCmd(slashRawCmd) : null;
-  const slashIsExact = slashKind !== null && (slashSpaceIdx !== -1 || ["/agent", "/agente", "/agents", "/agentes"].includes(slashRawCmd.toLowerCase()));
+  // Exactness only applies to /agent (it opens the agent list). /resumen
+  // stays in the command list so Enter/Space/click always select it.
+  const slashIsExact = slashKind === "agent" && (slashSpaceIdx !== -1 || ["/agent", "/agente", "/agents", "/agentes"].includes(slashRawCmd.toLowerCase()));
   // When typing a partial like "/sk" show filtered command list (autocomplete).
   const slashCommandList = slashStarts && !slashIsExact
     ? SLASH_COMMANDS.filter((c) => c.name.startsWith(slashRawCmd.toLowerCase()) || slashRawCmd === "/")
     : EMPTY_SLASH_COMMAND_LIST;
   const slashShowsCommands = slashCommandList.length > 0;
+  // Solo resumen cargado (sin mensajes posteriores): /resumen bloqueado.
+  const summaryOnly = !!summary?.content && !messages.some((m) => m.turn != null && m.turn > (summary?.turn_number ?? 0));
 
   // Solo /agent: no hay prefetch de skills/tools/rag (van por panel Recursos).
 
   type SlashOption =
-    | { key: string; label: string; sub?: string; badge?: string; dataKind: SlashKind; value: string };
+    | { key: string; label: string; sub?: string; badge?: string; dataKind: SlashKind; value: string; disabled?: boolean };
   // useMemo: antes se filtraba en cada render (incluso al mover flechas),
   // con muchos agentes/tools eso trababa el keydown (violations 250ms).
   // Además se limita a 80 para no renderizar cientos de filas.
@@ -916,6 +955,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     if (slashShowsCommands) {
       return slashCommandList.map((c) => ({
         key: c.name, label: c.name, sub: c.desc, dataKind: c.kind, value: c.name,
+        disabled: c.kind === "summary" && summaryOnly,
       }));
     }
     if (slashKind === "agent" && slashIsExact) {
@@ -942,7 +982,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     }
     // Solo /agent.
     return out;
-  }, [slashShowsCommands, slashCommandList, slashKind, slashIsExact, slashQuery, availableAgents, chatConfig.target]);
+  }, [slashShowsCommands, slashCommandList, slashKind, slashIsExact, slashQuery, availableAgents, chatConfig.target, summaryOnly]);
   const slashEmptyExact = slashStarts && slashIsExact && !slashShowsCommands && slashOptions.length === 0;
   const agentPaletteOpen = slashStarts && (slashOptions.length > 0 || slashEmptyExact);
   const agentPaletteOptions = slashOptions;
@@ -982,10 +1022,36 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   // ahí: filas son div no focuseables, botones con tabIndex -1).
   // Flechas mueven, Espacio/Enter seleccionan agente, Esc cierra.
 
+  // Manual summary: runs the parent handler and surfaces its error here.
+  const runSummarize = useCallback(async (): Promise<void> => {
+    if (!onSummarize || isStreaming || summarizingRef.current) return;
+    summarizingRef.current = true;
+    setSummarizing(true);
+    try {
+      setSummaryError(null);
+      const error = await onSummarize();
+      if (error) setSummaryError(error);
+    } finally {
+      summarizingRef.current = false;
+      setSummarizing(false);
+    }
+  }, [onSummarize, isStreaming]);
+
   const selectAgentPaletteOption = useCallback(
     (index: number): void => {
       const option = agentPaletteOptions[index];
-      if (!option) return;
+      if (!option || option.disabled) return;
+      // /resumen: selecting it runs the summary immediately (never while
+      // streaming, and the typed text is kept in that case).
+      if (option.dataKind === "summary") {
+        if (!isStreaming) {
+          setInput("");
+          setAgentPaletteIndex(0);
+          void runSummarize();
+          requestAnimationFrame(() => textareaRef.current?.focus());
+        }
+        return;
+      }
       // Solo /agent: autocomplete "/agent " o selección directa.
       if (option.value.startsWith("/")) {
         setInput(`${option.value} `);
@@ -1007,7 +1073,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       setInput("");
       requestAnimationFrame(() => textareaRef.current?.focus());
     },
-    [agentPaletteOptions, chatConfig, onChatConfigChange, availableAgents],
+    [agentPaletteOptions, chatConfig, onChatConfigChange, availableAgents, runSummarize],
   );
   // Asignación síncrona en render (no en efecto): si Space llega entre
   // render y efecto, el ref ya está fresco y no hace "nada".
@@ -1545,9 +1611,30 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
             } else {
               setContextPercent(0);
             }
+            if (event.content?.total_turns != null) setTotalTurns(event.content.total_turns);
+            if (event.content?.loaded_turns != null) setLoadedTurns(event.content.loaded_turns);
             if (event.content?.vram_gb != null) setVramGb(event.content.vram_gb);
             if (event.content?.ollama_default_context != null)
               setOllamaDefaultContext(event.content.ollama_default_context);
+            break;
+
+          case "summary_start":
+            // Auto-summary started server-side: show "Resumiendo...".
+            setSummarizing(true);
+            break;
+
+          case "summary_end": {
+            setSummarizing(false);
+            const summaryErrorText = (event.content as { error?: string } | undefined)?.error;
+            if (summaryErrorText) setSummaryError(summaryErrorText);
+            break;
+          }
+
+          case "summary":
+            // Auto-summary done server-side: refresh summary + gauge
+            // without touching the in-progress turn rows.
+            setSummarizing(false);
+            void onSummaryAvailable?.();
             break;
 
           case "usage":
@@ -1704,6 +1791,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     verboseMode,
     chatConfig,
     onChatConfigChange,
+    onSummaryAvailable,
   ]);
 
   const sendMessageRef = useRef(sendMessage);
@@ -1738,13 +1826,21 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     setContextPercent(percent);
   }, []);
   const applyContextInfo = useCallback(
-    (info: { contextWindow: number | null; tokensUsed: number | null; percent: number | null }) => {
+    (info: {
+      contextWindow: number | null;
+      tokensUsed: number | null;
+      percent: number | null;
+      totalTurns?: number | null;
+      loadedTurns?: number | null;
+    }) => {
       if (info.contextWindow != null) setContextWindow(info.contextWindow);
       if (info.tokensUsed != null) {
         tokensUsedRef.current = info.tokensUsed;
         setTokensUsed(info.tokensUsed);
       }
       setContextPercent(info.percent ?? 0);
+      if (info.totalTurns !== undefined) setTotalTurns(info.totalTurns);
+      if (info.loadedTurns !== undefined) setLoadedTurns(info.loadedTurns);
     },
     [],
   );
@@ -1765,9 +1861,16 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
 
   /* ---- send button / Enter ---- */
   const handleSend = useCallback(() => {
-    if (chatBlocked || isStreaming || isRecordingAudio || isProcessingAudio) return;
+    if (chatBlocked || isStreaming || summarizing || isRecordingAudio || isProcessingAudio) return;
     // Slash commands are not chat messages: they configure the session.
-    if (input.trim().startsWith("/")) return;
+    // "/resumen" typed in full runs the summary instead of sending.
+    if (input.trim().startsWith("/")) {
+      if (input.trim().toLowerCase() === "/resumen") {
+        setInput("");
+        void runSummarize();
+      }
+      return;
+    }
     const recordedAudio = recordedAudioFile;
     if (!recordedAudio) {
       void sendMessage(input);
@@ -1839,7 +1942,9 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     isRecordingAudio,
     isStreaming,
     recordedAudioFile,
+    runSummarize,
     sendMessage,
+    summarizing,
   ]);
 
   const stopAudioRecording = useCallback(() => {
@@ -1851,6 +1956,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     if (
       chatBlocked ||
       isStreaming ||
+      summarizing ||
       isRecordingAudio ||
       isProcessingAudio ||
       recordedAudioFile
@@ -2029,6 +2135,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     audioInputSupported,
     startAudioLevelMeter,
     stopAudioLevelMeter,
+    summarizing,
   ]);
 
   useEffect(() => {
@@ -2178,21 +2285,54 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     [sessionId],
   );
 
-  const renderedMessages = useMemo(
-    () =>
-      messages.map((msg) => (
-        <MessageRow
-          key={msg.id}
-          message={msg}
-          verboseMode={verboseMode}
-          autoCloseBlocks
-          feedback={msg.turn != null ? feedback[msg.turn] ?? null : null}
-          onFeedback={vote}
-          downloadForFile={downloadForFile}
-        />
-      )),
-    [messages, verboseMode, feedback, vote, downloadForFile],
-  );
+  const renderedMessages = useMemo(() => {
+    // Turns covered by the summary stay in DB (traces/metrics) but are
+    // not rendered: the collapsible below replaces them in the view.
+    const summaryTurn = summary?.turn_number ?? null;
+    const visibleMessages = summaryTurn != null
+      ? messages.filter((m) => m.turn == null || m.turn > summaryTurn)
+      : messages;
+    const rows = visibleMessages.map((msg) => (
+      <MessageRow
+        key={msg.id}
+        message={msg}
+        verboseMode={verboseMode}
+        autoCloseBlocks
+        feedback={msg.turn != null ? feedback[msg.turn] ?? null : null}
+        onFeedback={vote}
+        downloadForFile={downloadForFile}
+        summarizing={summarizing}
+      />
+    ));
+    if (!summary?.content) return rows;
+    const summaryBlock = (
+      <div
+        key="session-summary"
+        className="rounded-xl border border-app-border bg-app-bg-tertiary"
+      >
+        <button
+          type="button"
+          onClick={() => setSummaryOpen((v) => !v)}
+          className="flex w-full items-center gap-2 px-4 py-3 text-left text-sm font-medium text-app-text"
+          aria-expanded={summaryOpen}
+        >
+          <ChevronDown
+            className={`h-4 w-4 shrink-0 transition-transform ${summaryOpen ? "rotate-180" : ""}`}
+          />
+          Resumen
+        </button>
+        {summaryOpen && (
+          <div className="px-4 pb-4 text-sm text-app-text-secondary">
+            <MarkdownRenderer content={summary.content} />
+          </div>
+        )}
+      </div>
+    );
+    // The summary block goes below the fixed welcome message (rows[0]).
+    return rows.length > 0
+      ? [rows[0], summaryBlock, ...rows.slice(1)]
+      : [summaryBlock];
+  }, [messages, verboseMode, feedback, vote, downloadForFile, summary, summaryOpen, summarizing]);
 
   /* ---- render ---- */
   return (
@@ -2237,6 +2377,18 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
               Tokens utilizados:{" "}
               <span className="font-medium text-app-text">
                 {tokensUsed != null ? tokensUsed.toLocaleString() : "—"}
+              </span>
+            </span>
+            <span>
+              Turnos totales:{" "}
+              <span className="font-medium text-app-text">
+                {totalTurns != null ? totalTurns.toLocaleString() : "—"}
+              </span>
+            </span>
+            <span>
+              Turnos en contexto:{" "}
+              <span className="font-medium text-app-text">
+                {loadedTurns != null ? loadedTurns.toLocaleString() : "—"}
               </span>
             </span>
           </div>
@@ -2552,6 +2704,24 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
               No se pudo guardar la configuración de esta sesión: {configSaveError}
             </p>
           )}
+          {summaryError && (
+            <div className="mb-2 flex items-start gap-2 text-xs text-red-500" role="alert">
+              <p className="min-w-0 flex-1">{summaryError}</p>
+              <button
+                type="button"
+                onClick={() => setSummaryError(null)}
+                className="shrink-0 rounded p-0.5 text-red-400 transition-colors hover:bg-red-50 hover:text-red-600"
+                aria-label="Cerrar mensaje de error"
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
+          {summarizing && !isStreaming && (
+            <div className="mb-2">
+              <TypingIndicator label="Resumiendo..." />
+            </div>
+          )}
 
           {/* File chips */}
           {files.length > 0 && (
@@ -2627,13 +2797,14 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
                         <div
                           role="option"
                           aria-selected={isActive}
+                          aria-disabled={option.disabled ? "true" : undefined}
                           data-palette-idx={index}
                           data-active={isActive ? "true" : "false"}
                           onMouseMove={() => {
                             if (agentPaletteIndex !== index) setAgentPaletteIndex(index);
                           }}
                           onClick={() => selectAgentPaletteOption(index)}
-                          className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm transition-colors cursor-pointer ${
+                          className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-sm transition-colors ${option.disabled ? "opacity-50 cursor-not-allowed" : "cursor-pointer"} ${
                             isActive
                               ? "bg-app-primary text-app-primary-text"
                               : isAdded
@@ -2684,11 +2855,13 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
               onChange={(e) => handleAgentInputChange(e.target.value)}
               onPaste={handlePaste}
               onKeyDown={handleKeyDown}
-              disabled={chatBlocked || isRecordingAudio || isProcessingAudio}
+              disabled={chatBlocked || summarizing || isRecordingAudio || isProcessingAudio}
               placeholder={
                 chatBlocked
                   ? "Configurá un proveedor y un modelo para empezar..."
-                  : isRecordingAudio
+                  : summarizing
+                    ? "Resumiendo..."
+                    : isRecordingAudio
                     ? "Grabando audio..."
                     : isProcessingAudio
                       ? "Procesando audio..."
@@ -2764,7 +2937,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
                   disabled={
                     !isRecordingAudio &&
                     (isProcessingAudio ||
-                      (!recordedAudioFile && (chatBlocked || isStreaming)))
+                      (!recordedAudioFile && (chatBlocked || isStreaming || summarizing)))
                   }
                   className={`flex h-7 w-7 items-center justify-center rounded-full transition-all duration-150
                               disabled:cursor-not-allowed disabled:opacity-40 sm:h-8 sm:w-8
@@ -2821,6 +2994,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
                       (!input.trim() && files.length === 0 && !recordedAudioFile) ||
                       input.trim().startsWith("/") ||
                       chatBlocked ||
+                      summarizing ||
                       isRecordingAudio ||
                       isProcessingAudio
                     }
@@ -2836,7 +3010,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
               </div>
             </div>
 
-            {isStreaming && (
+            {(isStreaming || summarizing) && (
               <div
                 className="activity-bar absolute left-0 right-0 pointer-events-none"
                 style={{ bottom: "-4px" }}

@@ -17,6 +17,7 @@ if _project_root not in sys.path:
 from backend.agent.permissions import (
     get_agent_parameters,
     get_skill_permissions,
+    get_template_permissions,
     get_tool_permissions,
 )
 from backend.agent.session_config import (
@@ -83,7 +84,7 @@ def agent_config_data(result: dict[str, Any], label: str) -> dict[str, Any]:
 def resolve_direct_agent_config(
     agent_name: str,
     resources: dict[str, Any],
-) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any]]:
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
     """Resolve YAML permissions or the session explicit direct-agent allowlist.
 
     Args:
@@ -91,13 +92,14 @@ def resolve_direct_agent_config(
         resources: Session resource selections.
 
     Returns:
-        A tuple of tool permissions, skill permissions, and model parameters.
+        A tuple of tool permissions, skill permissions, template
+        permissions, and model parameters.
 
     Raises:
         ValueError: If the agent YAML configuration cannot be resolved.
     """
     parameters = agent_config_data(get_agent_parameters(agent_name), "agent parameters")
-    selected = any(resources.get(key) for key in ("agentes", "tools", "skills", "rag", "mcp"))
+    selected = any(resources.get(key) for key in ("agentes", "tools", "skills", "rag", "mcp", "templates"))
     if not selected:
         tool_permissions = agent_config_data(
             get_tool_permissions(agent_name), "agent tool permissions"
@@ -105,7 +107,15 @@ def resolve_direct_agent_config(
         skill_permissions = agent_config_data(
             get_skill_permissions(agent_name), "agent skill permissions"
         )
-        return tool_permissions, skill_permissions, parameters
+        template_permissions = agent_config_data(
+            get_template_permissions(agent_name), "agent template permissions"
+        )
+        # The template loader tool activates automatically when the agent
+        # has templates: it is hidden from the UI and never toggled by
+        # selection, exactly like the skill tool.
+        if template_permissions:
+            tool_permissions["template"] = "allow"
+        return tool_permissions, skill_permissions, template_permissions, parameters
 
     tool_permissions: dict[str, Any] = {
         name: "allow"
@@ -132,7 +142,12 @@ def resolve_direct_agent_config(
     skill_permissions = {
         name: "allow" for name in resources.get("skills", []) if isinstance(name, str)
     }
-    return tool_permissions, skill_permissions, parameters
+    if resources.get("templates"):
+        tool_permissions["template"] = "allow"
+    template_permissions = {
+        name: "allow" for name in resources.get("templates", []) if isinstance(name, str)
+    }
+    return tool_permissions, skill_permissions, template_permissions, parameters
 
 
 def save_attachments(
@@ -259,6 +274,7 @@ def seed_agent_resources(cfg: SessionChatConfig, agent_name: str | None) -> bool
                     "skills": _names(raw.get("skills")),
                     "rag": _names(raw.get("rag")),
                     "mcp": mcp_labels_for_tools(expanded_tools),
+                    "templates": _names(raw.get("templates")),
                 }
             )
             return True

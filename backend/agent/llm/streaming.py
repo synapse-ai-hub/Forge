@@ -541,8 +541,16 @@ class StreamingMixin:
                                format="json" if stream_format == "json" else None,
                                options=options, keep_alive=-1)
 
-            def _try_stream(use_think: bool | str = False) -> Any:
+            async def _try_stream(use_think: bool | str = False) -> Any:
                 """Create a stream with or without the think flag, or with a specific level.
+
+                The level is sent exactly as configured: the Ollama server
+                API accepts a boolean or ``"low"``/``"medium"``/``"high"``/
+                ``"max"``, and the offered options come from the model's
+                real thinking values (``ollama show``). The ``await`` stays
+                inside the ``try`` so the no-think fallback actually runs
+                when the server rejects the flag (model without thinking
+                support).
 
                 Args:
                     use_think: ``True``/``"on"``, ``False``/``"off"``, a level (``"low"``, ``"medium"``,
@@ -552,21 +560,23 @@ class StreamingMixin:
                     The Ollama stream.
                 """
                 if isinstance(use_think, str) and use_think in ("low", "medium", "high", "max"):
-                    # String level for GPT-OSS / Qwen max
                     try:
-                        return self.ollama_client.chat(**chat_kwargs, think=use_think)
+                        return await self.ollama_client.chat(**chat_kwargs, think=use_think)
                     except Exception:
-                        return self.ollama_client.chat(**chat_kwargs)
+                        return await self.ollama_client.chat(**chat_kwargs)
                 elif use_think is True or use_think == "on" or use_think == "true":
-                    return self.ollama_client.chat(**chat_kwargs, think=True)
+                    try:
+                        return await self.ollama_client.chat(**chat_kwargs, think=True)
+                    except Exception:
+                        return await self.ollama_client.chat(**chat_kwargs)
                 elif use_think is False or use_think == "off" or use_think == "false":
                     try:
-                        return self.ollama_client.chat(**chat_kwargs, think=False)
+                        return await self.ollama_client.chat(**chat_kwargs, think=False)
                     except Exception:
-                        return self.ollama_client.chat(**chat_kwargs)
+                        return await self.ollama_client.chat(**chat_kwargs)
                 else:
                     # Default: let the model decide
-                    return self.ollama_client.chat(**chat_kwargs)
+                    return await self.ollama_client.chat(**chat_kwargs)
 
             accumulated_tool_calls: dict[int, dict[str, str]] = {}
             in_think_tag = False
