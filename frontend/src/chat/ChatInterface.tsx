@@ -940,8 +940,10 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     ? SLASH_COMMANDS.filter((c) => c.name.startsWith(slashRawCmd.toLowerCase()) || slashRawCmd === "/")
     : EMPTY_SLASH_COMMAND_LIST;
   const slashShowsCommands = slashCommandList.length > 0;
-  // Solo resumen cargado (sin mensajes posteriores): /resumen bloqueado.
-  const summaryOnly = !!summary?.content && !messages.some((m) => m.turn != null && m.turn > (summary?.turn_number ?? 0));
+  // /resumen bloqueado si no hay mensajes (sesión nueva vacía) o si solo hay
+  // resumen cargado sin mensajes posteriores.
+  const hasMessages = messages.some((m) => m.turn != null);
+  const summaryDisabled = !hasMessages || (!!summary?.content && !messages.some((m) => m.turn != null && m.turn > (summary?.turn_number ?? 0)));
 
   // Solo /agent: no hay prefetch de skills/tools/rag (van por panel Recursos).
 
@@ -955,7 +957,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     if (slashShowsCommands) {
       return slashCommandList.map((c) => ({
         key: c.name, label: c.name, sub: c.desc, dataKind: c.kind, value: c.name,
-        disabled: c.kind === "summary" && summaryOnly,
+        disabled: c.kind === "summary" && summaryDisabled,
       }));
     }
     if (slashKind === "agent" && slashIsExact) {
@@ -982,7 +984,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     }
     // Solo /agent.
     return out;
-  }, [slashShowsCommands, slashCommandList, slashKind, slashIsExact, slashQuery, availableAgents, chatConfig.target, summaryOnly]);
+  }, [slashShowsCommands, slashCommandList, slashKind, slashIsExact, slashQuery, availableAgents, chatConfig.target, summaryDisabled]);
   const slashEmptyExact = slashStarts && slashIsExact && !slashShowsCommands && slashOptions.length === 0;
   const agentPaletteOpen = slashStarts && (slashOptions.length > 0 || slashEmptyExact);
   const agentPaletteOptions = slashOptions;
