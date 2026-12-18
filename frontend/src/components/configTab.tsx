@@ -604,15 +604,10 @@ export function ConfigTab({
       setReasoningOptions(fetchedOptions);
       const modelDefault = response.reasoning_default ?? null;
       setReasoningDefault(modelDefault);
-      // The model's default is a real pending value: it must be sent
-      // to the backend on Apply, not left empty/null.
-      if (modelDefault) {
-        setPendingParams((prev) =>
-          prev.reasoning === null
-            ? { ...prev, reasoning: modelDefault }
-            : prev,
-        );
-      }
+      // The model's exposed default is always the selected value: it
+      // replaces any stale pending value (from a previous model or a
+      // saved session param) and is sent to the backend on Apply.
+      setPendingParams((prev) => ({ ...prev, reasoning: modelDefault }));
       setReasoningSupported(response.reasoning_supported ?? true);
       setResponseFormatSupported(response.response_format_supported ?? null);
       setReasoningParam(response.reasoning_param ?? null);
@@ -1170,7 +1165,7 @@ export function ConfigTab({
             <select
               value={
                 pendingParams.reasoning === null
-                  ? reasoningDefault ?? reasoningOptions[0]?.value ?? ""
+                  ? reasoningDefault ?? ""
                   : String(pendingParams.reasoning)
               }
               disabled={reasoningSupported === false || reasoningOptions.length === 0}
