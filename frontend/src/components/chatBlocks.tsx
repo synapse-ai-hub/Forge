@@ -945,10 +945,14 @@ function MessageRow({
   onFeedback,
   autoCloseBlocks = false,
   downloadForFile,
+  summarizing = false,
 }: {
   message: Message;
   verboseMode: boolean;
   showCopyButton?: boolean;
+  /** True while the server generates the session summary: the typing
+   *  indicator reads "Resumiendo..." instead of "Trabajando...". */
+  summarizing?: boolean;
   /** Each tool block closes as soon as it has its result and each reasoning block
    *  as soon as another block follows, instead of all closing at the end of the message. */
   autoCloseBlocks?: boolean;
@@ -1237,7 +1241,7 @@ function MessageRow({
                 ? (!isCallingTool && (!message.blocks || message.blocks.length === 0 || deadTyping))
                 : (!message.blocks || !message.blocks.some(b => b.type === "text"))
             )
-          ) && <TypingIndicator label={message.retryNotice || undefined} />}
+          ) && <TypingIndicator label={message.retryNotice || (summarizing ? "Resumiendo..." : undefined)} />}
 
           {/* SPEC-4: source modal for superscript citations */}
           <SourceCitationModal

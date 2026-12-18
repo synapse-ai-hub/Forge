@@ -249,6 +249,16 @@ export function Sidebar({
                 context_window: { ...chatConfig.context_window, max_turns: maxTurns },
               })
             }
+            summaryMode={chatConfig.context_window.summary_mode}
+            onSummaryConfigChange={(mode) =>
+              onChatConfigChange({
+                ...chatConfig,
+                context_window: {
+                  ...chatConfig.context_window,
+                  summary_mode: mode,
+                },
+              })
+            }
             configSaveError={configSaveError}
           />
         </div>

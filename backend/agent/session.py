@@ -265,7 +265,7 @@ class SessionManager:
         _initialized: Whether the database tables have been created.
     """
 
-    VALID_ROLES = frozenset({"system", "user", "assistant", "tool", "title", "decisor"})
+    VALID_ROLES = frozenset({"system", "user", "assistant", "tool", "title", "decisor", "summary"})
 
     def __init__(self, db_path: str = DB_PATH) -> None:
         """Initialise the session manager.
@@ -1178,9 +1178,9 @@ class SessionManager:
         """Read the single router-config row.
 
         Returns:
-            Dict with the ``agentes``, ``tools``, ``skills`` and ``rag``
-            JSON arrays (as stored text), or ``None`` when no row exists
-            or an error occurs.
+            Dict with the ``agentes``, ``tools``, ``skills``, ``rag`` and
+            ``templates`` JSON arrays (as stored text), or ``None`` when
+            no row exists or an error occurs.
         """
         conn = self._get_connection()
         try:
@@ -1197,7 +1197,7 @@ class SessionManager:
             conn.close()
 
     def save_router_config(
-        self, agentes: str, tools: str, skills: str, rag: str
+        self, agentes: str, tools: str, skills: str, rag: str, templates: str
     ) -> dict:
         """Persist the single router-config row (UPSERT, id = 1).
 
@@ -1206,6 +1206,7 @@ class SessionManager:
             tools: JSON array of allowed tool names.
             skills: JSON array of allowed skill names.
             rag: JSON array of allowed RAG collection names.
+            templates: JSON array of allowed template names.
 
         Returns:
             A contract response dict indicating success or failure.
@@ -1215,7 +1216,7 @@ class SessionManager:
             with self._lock:
                 conn.execute(
                     load_query("router/upsert_router_config.sql"),
-                    (agentes, tools, skills, rag, datetime.now().isoformat()),
+                    (agentes, tools, skills, rag, templates, datetime.now().isoformat()),
                 )
                 conn.commit()
             return make_success_response(message="Router config saved.", usage=zero_usage())

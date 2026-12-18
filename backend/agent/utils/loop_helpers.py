@@ -513,7 +513,51 @@ def build_initial_messages(
     ]
 
 
-    history = session_manager.load_messages(session_id, max_turns=max_turns)
+    # Session summary: when one exists, it replaces the loaded history up
+    # to its turn. The summary counts as one more turn in the sequence, so
+    # max_turns keeps only the last N units (summary included): with enough
+    # later turns the summary itself falls out of the loaded window.
+    summary_row = None
+    try:
+        from backend.agent.utils.summary_service import get_latest_summary
+
+        summary_row = get_latest_summary(session_id)
+    except Exception as e:
+        logger.warning("Failed to load session summary, continuing without it: %s", e)
+        summary_row = None
+
+    summary_content = (
+        str(summary_row.get("content") or "").strip() if summary_row else ""
+    )
+    if summary_row and summary_content:
+        summary_turn = int(summary_row.get("turn_number") or 0)
+        history = session_manager.load_messages(session_id, max_turns=-1)
+        history = [
+            m for m in history
+            if int(m.get("turn_number") or 0) > summary_turn
+        ]
+        include_summary = True
+        if max_turns and max_turns > 0:
+            turns_sorted = sorted({int(m.get("turn_number") or 0) for m in history})
+            if len(turns_sorted) >= max_turns:
+                include_summary = False
+                keep_turns = set(turns_sorted[-max_turns:])
+            elif max_turns > 1:
+                keep_turns = set(turns_sorted[-(max_turns - 1):])
+            else:
+                keep_turns = set()
+            history = [
+                m for m in history
+                if int(m.get("turn_number") or 0) in keep_turns
+            ]
+        if include_summary:
+            messages.append({
+                "role": "system",
+                "content": f"Resumen de la conversación anterior:\n{summary_content}",
+            })
+    else:
+        # No summary (or an empty one): degrade to the full history.
+        history = session_manager.load_messages(session_id, max_turns=max_turns)
     history_turn_numbers = {
         int(msg["turn_number"])
         for msg in history
@@ -561,6 +605,8 @@ def build_initial_messages(
             continue  # Title-tracking row: never sent to the LLM
         if role == "decisor":
             continue  # Decision-tracking row: never sent to the LLM
+        if role == "summary":
+            continue  # Summary trace row: the summary content already went in as context
 
         entry: dict[str, Any] = {"role": role}
 

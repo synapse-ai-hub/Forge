@@ -365,7 +365,11 @@ class CompletionMixin:
                 # reasoning can be: True/False (legacy), or string values:
                 # "on"/"off", "low"/"medium"/"high"/"max", "default"
                 if reasoning is True or reasoning == "on" or reasoning == "true":
-                    response = await self.ollama_client.chat(**chat_kwargs)
+                    try:
+                        response = await self.ollama_client.chat(**chat_kwargs, think=True)
+                    except Exception:
+                        # Model without thinking support: retry plain.
+                        response = await self.ollama_client.chat(**chat_kwargs)
                 elif reasoning is False or reasoning == "off" or reasoning == "false":
                     # Disable reasoning (think=False). Some models don't support
                     # the think flag; fall back to a request without it.
@@ -377,7 +381,8 @@ class CompletionMixin:
                         else:
                             raise
                 elif isinstance(reasoning, str) and reasoning in ("low", "medium", "high", "max"):
-                    # GPT-OSS style levels or Qwen max
+                    # Sent exactly as configured: the Ollama server API
+                    # accepts these levels (including "max").
                     try:
                         response = await self.ollama_client.chat(**chat_kwargs, think=reasoning)
                     except Exception as _ex:

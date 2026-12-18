@@ -21,20 +21,22 @@ from backend.agent.utils.error_logger import log_error
 
 router = APIRouter()
 
-_SELECTION_KEYS = ("agentes", "tools", "skills", "rag")
+_SELECTION_KEYS = ("agentes", "tools", "skills", "rag", "templates")
 
 
 class RouterSelection(BaseModel):
     """Pick lists of the sidebar "Router" tab.
 
-    All four lists are required: a partial body is rejected with 422
-    instead of silently wiping the missing dimensions.
+    The first four lists are required: a partial body is rejected with
+    422 instead of silently wiping the missing dimensions. ``templates``
+    defaults to empty for payloads that predate the templates card.
     """
 
     agentes: list[str]
     tools: list[str]
     skills: list[str]
     rag: list[str]
+    templates: list[str] = []
 
 
 @router.get("/router")
@@ -49,7 +51,7 @@ async def get_router() -> JSONResponse:
     try:
         selection, source = load_router_selection_with_source()
         if selection is None:
-            selection = {"agentes": [], "tools": [], "skills": [], "rag": []}
+            selection = {"agentes": [], "tools": [], "skills": [], "rag": [], "templates": []}
         return JSONResponse(
             status_code=200,
             content={

@@ -17,6 +17,7 @@ class SessionResources(BaseModel):
     skills: list[str] = Field(default_factory=list)
     rag: list[str] = Field(default_factory=list)
     mcp: list[str] = Field(default_factory=list)
+    templates: list[str] = Field(default_factory=list)
 
     @field_validator("tools")
     @classmethod
@@ -63,9 +64,10 @@ class SessionModel(BaseModel):
 
 
 class SessionContextWindow(BaseModel):
-    """Conversation history limit selected for one session."""
+    """Conversation history limit and summary settings for one session."""
 
     max_turns: int = -1
+    summary_mode: Literal["auto", "manual"] = "manual"
 
     @field_validator("max_turns")
     @classmethod
@@ -84,6 +86,19 @@ class SessionContextWindow(BaseModel):
         if max_turns == 0 or max_turns < -1:
             raise ValueError("max_turns must be -1 (all turns) or a positive integer.")
         return max_turns
+
+    @field_validator("summary_mode", mode="before")
+    @classmethod
+    def validate_summary_mode(cls, summary_mode: Any) -> str:
+        """Fall back to manual for any unknown summary mode.
+
+        Args:
+            summary_mode: Raw mode value from persisted config.
+
+        Returns:
+            ``"auto"`` or ``"manual"`` (default for anything else).
+        """
+        return summary_mode if summary_mode in ("auto", "manual") else "manual"
 
 
 class SessionChatConfig(BaseModel):

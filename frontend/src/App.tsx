@@ -21,6 +21,7 @@ import sessionService, {
   DEFAULT_SESSION_CHAT_CONFIG,
   type SessionChatConfig,
   type SessionMessage,
+  type SessionSummary,
   type ContentBlock,
   type RagSource,
 } from "./services/sessionService";
@@ -182,6 +183,7 @@ function App() {
   const [showSidebarMenu, setShowSidebarMenu] = useState(false);
 
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(null);
+  const [sessionSummary, setSessionSummary] = useState<SessionSummary | null>(null);
   const [chatConfig, setChatConfig] = useState<SessionChatConfig>(DEFAULT_SESSION_CHAT_CONFIG);
   const [configPersistedSessionId, setConfigPersistedSessionId] = useState<string | null>(null);
   const [configSaveError, setConfigSaveError] = useState<string | null>(null);
@@ -362,11 +364,12 @@ const handleTelegramToggle = useCallback((val: boolean) => {
     }));
     setConfigPersistedSessionId(null);
     setConfigSaveError(null);
+    setSessionSummary(null);
     setMessages([WELCOME_MESSAGE]);
     setIsStreaming(false);
     setRefreshTrigger((t) => t + 1);
     // Reset the context-window gauge and tokens text to 0 for the new session
-    chatRef.current?.setContextInfo({ contextWindow: null, tokensUsed: 0, percent: 0 });
+    chatRef.current?.setContextInfo({ contextWindow: null, tokensUsed: 0, percent: 0, totalTurns: 0, loadedTurns: 0 });
     chatRef.current?.setContextLoading(false);
   }, []);
 
@@ -376,6 +379,7 @@ const handleTelegramToggle = useCallback((val: boolean) => {
     setCurrentSessionId(id);
     setConfigPersistedSessionId(null);
     setConfigSaveError(null);
+    setSessionSummary(null);
     if (!fromTelegram) {
       setChatConfig((prev) => ({
         ...DEFAULT_SESSION_CHAT_CONFIG,
@@ -391,6 +395,7 @@ const handleTelegramToggle = useCallback((val: boolean) => {
         ) return;
         setChatConfig(data.chat_config || DEFAULT_SESSION_CHAT_CONFIG);
         setConfigPersistedSessionId(id);
+        setSessionSummary(data.summary ?? null);
       }).catch((err: unknown) => {
         console.error("Error cargando configuración de sesión de Telegram:", err);
       });
@@ -413,6 +418,7 @@ const handleTelegramToggle = useCallback((val: boolean) => {
       setConfigPersistedSessionId(id);
       setConfigSaveError(null);
       setMessages([WELCOME_MESSAGE, ...mapSessionMessages(data.messages, id)]);
+      setSessionSummary(data.summary ?? null);
       setIsStreaming(false);
       // Restore the context-window gauge from the saved session data
       const ctx = data.context;
@@ -421,18 +427,78 @@ const handleTelegramToggle = useCallback((val: boolean) => {
           contextWindow: ctx.context_window ?? null,
           tokensUsed: ctx.prompt_tokens ?? null,
           percent: ctx.percent ?? null,
+          totalTurns: ctx.total_turns ?? null,
+          loadedTurns: ctx.loaded_turns ?? null,
         });
       }
       // Sync the active session to Telegram (single source of truth in DB)
       telegramService.setActiveSession(id).catch(() => {});
     } catch (err) {
       console.error("Error cargando la sesión:", err);
-    } finally {
       if (requestSequence === sessionLoadSequenceRef.current) {
         chatRef.current?.setContextLoading(false);
       }
     }
+    // On success the gauge loading ends inside ChatInterface's
+    // loadContextWindow (fired by the session change), so the spinner
+    // shows continuously from click until the gauge values are ready.
   }, [currentSessionId]);
+
+  // Manual summary (/resumen): generate it server-side, then reload the
+  // session so the collapsible and the gauge reflect the new summary.
+  // Returns an error message for the composer, or null on success.
+  const handleSummarize = useCallback(async (): Promise<string | null> => {
+    const id = currentSessionIdRef.current;
+    if (!id) return "No hay una sesión activa para resumir.";
+    try {
+      await sessionService.summarizeSession(id);
+      const data = await sessionService.getSession(id);
+      if (currentSessionIdRef.current !== id) return null;
+      setSessionSummary(data.summary ?? null);
+      setMessages([WELCOME_MESSAGE, ...mapSessionMessages(data.messages, id)]);
+      const ctx = data.context;
+      if (ctx) {
+        chatRef.current?.setContextInfo({
+          contextWindow: ctx.context_window ?? null,
+          tokensUsed: ctx.prompt_tokens ?? null,
+          percent: ctx.percent ?? null,
+          totalTurns: ctx.total_turns ?? null,
+          loadedTurns: ctx.loaded_turns ?? null,
+        });
+      }
+      return null;
+    } catch (err) {
+      console.error("Error generando el resumen:", err);
+      if (currentSessionIdRef.current !== id) return null;
+      return err instanceof Error ? err.message : "No se pudo generar el resumen.";
+    }
+  }, []);
+
+  // Auto-summary finished server-side mid-turn: refresh only the summary
+  // and the gauge. Messages are NOT reloaded (the in-progress turn and
+  // its optimistic rows must survive); the covered turns disappear via
+  // the render filter once sessionSummary updates.
+  const handleSummaryAvailable = useCallback(async (): Promise<void> => {
+    const id = currentSessionIdRef.current;
+    if (!id) return;
+    try {
+      const data = await sessionService.getSession(id);
+      if (currentSessionIdRef.current !== id) return;
+      setSessionSummary(data.summary ?? null);
+      const ctx = data.context;
+      if (ctx) {
+        chatRef.current?.setContextInfo({
+          contextWindow: ctx.context_window ?? null,
+          tokensUsed: ctx.prompt_tokens ?? null,
+          percent: ctx.percent ?? null,
+          totalTurns: ctx.total_turns ?? null,
+          loadedTurns: ctx.loaded_turns ?? null,
+        });
+      }
+    } catch (err) {
+      console.error("Error refrescando el resumen de la sesión:", err);
+    }
+  }, []);
 
   const persistSessionConfig = useCallback((sessionId: string, next: SessionChatConfig) => {
     configSaveChainRef.current = configSaveChainRef.current.then(async () => {
@@ -787,6 +853,9 @@ const handleTelegramToggle = useCallback((val: boolean) => {
           onDeleteNotification={handleDeleteNotification}
           onClearNotifications={handleClearNotifications}
           onSelectNotification={handleSelectNotification}
+          onSummarize={handleSummarize}
+          onSummaryAvailable={handleSummaryAvailable}
+          summary={sessionSummary}
         />
       </div>
 

@@ -173,6 +173,7 @@ class AgentLoop:
         system_prompt: str | None = None,
         tool_permissions: dict | None = None,
         skill_permissions: dict | None = None,
+        template_permissions: dict | None = None,
         parameters: dict | None = None,
         agent_name: str | None = None,
         depth: int = 0,
@@ -590,9 +591,22 @@ class AgentLoop:
             # them by name: {} means no skill may be loaded.
             if agent_name is None:
                 caller_skill_permissions = router_skills
+                caller_template_permissions = (router_perms or {}).get("templates", {})
             else:
                 caller_skill_permissions = skill_permissions or {}
+                if template_permissions is not None:
+                    caller_template_permissions = template_permissions
+                else:
+                    try:
+                        _tp = get_template_permissions(agent_name)
+                        caller_template_permissions = json.loads(_tp.get("data") or "{}") if _tp.get("status") == "success" else {}
+                    except Exception:
+                        caller_template_permissions = {}
             agent.tools._current_skill_permissions = caller_skill_permissions
+            # Explicit template permissions of the running agent (router: stored
+            # selection; sub-agent: its frontmatter). The template tool enforces
+            # them by name: {} means no template may be loaded.
+            agent.tools._current_template_permissions = caller_template_permissions
 
             # --- 3. Build system prompt ---
             # Every section is resolved here and passed as a template variable;
@@ -604,13 +618,8 @@ class AgentLoop:
                 if agent_name is not None:
                     # Sub-agents get their skills/templates/agents (the router lists its
                     # agents in build_system_prompt; its skills come from the stored selection).
-                    try:
-                        _tp = get_template_permissions(agent_name)
-                        _template_perms = json.loads(_tp.get("data") or "{}") if _tp.get("status") == "success" else {}
-                    except Exception:
-                        _template_perms = {}
                     skills_section, agents_section, templates_section = build_subagent_sections(
-                        tool_permissions, skill_permissions, _template_perms
+                        tool_permissions, skill_permissions, caller_template_permissions
                     )
                 elif router_perms is not None:
                     # Router: no skills by default. If the stored selection lists
@@ -755,6 +764,11 @@ class AgentLoop:
                 raise ValueError(
                     "Session context_window.max_turns must be -1 or a positive integer."
                 )
+            # Degrade instead of aborting the turn: unknown mode falls
+            # back to manual, mirroring session_config validation.
+            summary_mode = session_context.get("summary_mode", "manual")
+            if summary_mode not in ("auto", "manual"):
+                summary_mode = "manual"
             # Creators always load the full history; normal chat uses its own setting.
             turns = -1 if is_creator else max_turns
             messages = build_initial_messages(
@@ -773,6 +787,81 @@ class AgentLoop:
                     video_contents,
                     audio_contents,
                 )
+
+            # --- 5-b2. Automatic summary at 70% of the context window ---
+            # Pre-flight only (once per run): when the estimated prompt
+            # reaches 70% of the model window, summarize first and rebuild
+            # the messages so this same turn continues with the summary
+            # loaded. A failure never blocks the turn: it continues with
+            # the originally built messages.
+            if summary_mode == "auto" and not is_creator:
+                try:
+                    from backend.agent.utils.summary_service import (
+                        _resolve_context_window,
+                        summarize_session,
+                    )
+
+                    _window = _resolve_context_window(effective_provider, model)
+
+                    def _estimate_content_tokens(content: Any) -> int:
+                        # Only text parts count: multimodal parts carry
+                        # base64 payloads that are not prompt tokens here.
+                        if isinstance(content, str):
+                            return len(content) // 4
+                        if isinstance(content, list):
+                            total = 0
+                            for part in content:
+                                if isinstance(part, dict) and part.get("type") == "text":
+                                    total += len(str(part.get("text") or "")) // 4
+                                elif isinstance(part, str):
+                                    total += len(part) // 4
+                            return total
+                        return 0
+
+                    _estimated = sum(
+                        _estimate_content_tokens(m.get("content")) for m in messages
+                    )
+                    if _window and _estimated >= int(_window * 0.7):
+                        # Let the UI show the "Resumiendo..." typing while
+                        # the summary call runs (stream is silent until the
+                        # LLM answers).
+                        yield f"data: {json.dumps({'type': 'summary_start', 'content': {}}, ensure_ascii=False)}\n\n"
+                        _summary_result = await summarize_session(
+                            agent,
+                            session_manager,
+                            session_id,
+                            effective_provider,
+                            model,
+                        )
+                        if _summary_result.get("status") == "success":
+                            messages = build_initial_messages(
+                                session_manager,
+                                session_id,
+                                system_prompt,
+                                user_content,
+                                max_turns=turns,
+                                provider=effective_provider,
+                                model=model,
+                            )
+                            if image_contents or video_contents or audio_contents:
+                                messages[-1]["content"] = build_multimodal_user_content(
+                                    str(messages[-1].get("content") or ""),
+                                    image_contents or [],
+                                    video_contents,
+                                    audio_contents,
+                                )
+                            # Let the UI swap the covered turns for the
+                            # summary collapsible right away.
+                            yield f"data: {json.dumps({'type': 'summary', 'content': {'turn_number': _summary_result.get('turn_number')}}, ensure_ascii=False)}\n\n"
+                        else:
+                            yield f"data: {json.dumps({'type': 'summary_end', 'content': {'error': str(_summary_result.get('message') or 'No se pudo generar el resumen.')}}, ensure_ascii=False)}\n\n"
+                            log_error(
+                                str(_summary_result.get("message") or "summary failed"),
+                                source="loop.py:run(auto_summary)",
+                            )
+                except Exception as e:
+                    yield f"data: {json.dumps({'type': 'summary_end', 'content': {'error': 'No se pudo generar el resumen.'}}, ensure_ascii=False)}\n\n"
+                    log_error(str(e), source="loop.py:run(auto_summary)")
 
             # --- 5-c. Save user message to DB (after building messages so history is clean) ---
             # Idempotent: retried requests must not duplicate the user row.
@@ -1433,6 +1522,15 @@ class AgentLoop:
                                     f"El modelo configurado '{model}' no existe o no está disponible. "
                                     "Revisá la configuración del modelo."
                                 )
+                            elif "validation error" in _err_lower or "input should be" in _err_lower:
+                                # Invalid parameter value for the provider
+                                # client (e.g. an unsupported reasoning
+                                # level): name the model and where to fix
+                                # it; the full detail stays in error_log.
+                                error_msg = (
+                                    f"La configuración de parámetros no es válida para el modelo '{model}'. "
+                                    "Revisá el nivel de reasoning en la configuración del modelo o del agente e intentá de nuevo."
+                                )
                             else:
                                 error_msg = (
                                     RATE_LIMIT_MESSAGES["413"]
@@ -1586,7 +1684,44 @@ class AgentLoop:
                     prompt_tokens = usage_data.get("prompt_tokens") or 0
                     percent = round((prompt_tokens / context_window) * 100, 2) if context_window else None
                     vram_gb = get_vram_gb()
-                    yield f"data: {json.dumps({'type': 'token_counter', 'content': {'prompt_tokens': prompt_tokens, 'completion_tokens': usage_data.get('completion_tokens') or 0, 'total_tokens': usage_data.get('total_tokens') or 0, 'context_window': context_window, 'percent': percent, 'vram_gb': vram_gb, 'ollama_default_context': ollama_default_context(vram_gb)}}, ensure_ascii=False)}\n\n"
+                    # Turn counts for the gauge, mirroring the session-load
+                    # computation: covered turns collapse into the summary
+                    # (one turn) and loaded mirrors the context window.
+                    _turn_counts: dict[str, Any] = {}
+                    try:
+                        from backend.agent.utils.summary_service import (
+                            get_latest_summary as _get_latest_summary,
+                        )
+
+                        _raw_turns = session_manager.load_messages(session_id)
+                        _all_turns = sorted({
+                            int(m["turn_number"])
+                            for m in _raw_turns
+                            if m.get("turn_number") is not None
+                        })
+                        _prior_summary = _get_latest_summary(session_id)
+                        _has_summary = bool(
+                            _prior_summary
+                            and str(_prior_summary.get("content") or "").strip()
+                        )
+                        _summary_turn = (
+                            int(_prior_summary["turn_number"])
+                            if _prior_summary and _prior_summary.get("turn_number") is not None
+                            else 0
+                        )
+                        _post_turns = (
+                            [t for t in _all_turns if t > _summary_turn]
+                            if _has_summary
+                            else _all_turns
+                        )
+                        _units = len(_post_turns) + (1 if _has_summary else 0)
+                        _turn_counts = {
+                            "total_turns": _units,
+                            "loaded_turns": _units if turns <= 0 else min(turns, _units),
+                        }
+                    except Exception:
+                        _turn_counts = {}
+                    yield f"data: {json.dumps({'type': 'token_counter', 'content': {'prompt_tokens': prompt_tokens, 'completion_tokens': usage_data.get('completion_tokens') or 0, 'total_tokens': usage_data.get('total_tokens') or 0, 'context_window': context_window, 'percent': percent, 'vram_gb': vram_gb, 'ollama_default_context': ollama_default_context(vram_gb), 'total_turns': _turn_counts.get('total_turns'), 'loaded_turns': _turn_counts.get('loaded_turns')}}, ensure_ascii=False)}\n\n"
 
                 logger.debug(
                     "LLM response — tool_calls: %s, content_length: %d",
@@ -1689,6 +1824,7 @@ class AgentLoop:
                             "stream_cancel_event": stream_cancel_event,
                             "tool_permissions": tool_permissions or {},
                             "skill_permissions": caller_skill_permissions,
+                            "template_permissions": caller_template_permissions,
                             "task_config": btc_cfg,
                             "subagent_event_queue": btc_queue,
                             "file_contents": file_contents,
@@ -1939,6 +2075,7 @@ class AgentLoop:
                     agent.tools._stream_cancel_event = stream_cancel_event
                     agent.tools._current_tool_permissions = tool_permissions or {}
                     agent.tools._current_skill_permissions = caller_skill_permissions
+                    agent.tools._current_template_permissions = caller_template_permissions
                     agent.tools._current_model = model
                     agent.tools._current_provider = effective_provider
 

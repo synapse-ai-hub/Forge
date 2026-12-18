@@ -120,6 +120,11 @@ class TaskMixin:
                         template_perms = {}
             except Exception:
                 template_perms = {}
+            # The template loader tool activates automatically when the
+            # sub-agent has templates: hidden from the UI, never toggled
+            # by selection, exactly like the skill tool.
+            if template_perms:
+                tool_perms["template"] = "allow"
 
             # 1b. Resolve the sub-agent's system prompt via the shared builder
 
@@ -253,6 +258,7 @@ class TaskMixin:
                     system_prompt=system_prompt,
                     tool_permissions=tool_perms,
                     skill_permissions=skill_perms,
+                    template_permissions=template_perms,
                     parameters=parameters,
                     agent_name=agent_name,
                     depth=depth + 1,

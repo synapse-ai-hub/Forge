@@ -47,7 +47,7 @@ def _resolve_tool_api_type(effective_provider: str | None) -> str:
     return api_type
 
 # Columns of the ``router_config`` single-row table, in panel order.
-_ROUTER_SELECTION_KEYS = ("agentes", "tools", "skills", "rag")
+_ROUTER_SELECTION_KEYS = ("agentes", "tools", "skills", "rag", "templates")
 
 
 def _parse_name_list(raw: Any) -> list[str]:
@@ -148,7 +148,7 @@ def save_router_selection(selection: dict[str, Any]) -> bool:
             for key in _ROUTER_SELECTION_KEYS
         }
         result = session_manager.save_router_config(
-            payload["agentes"], payload["tools"], payload["skills"], payload["rag"]
+            payload["agentes"], payload["tools"], payload["skills"], payload["rag"], payload["templates"]
         )
         return isinstance(result, dict) and result.get("status") == "success"
     except Exception as exc:
@@ -185,6 +185,7 @@ def selection_to_router_perms(selection: dict[str, Any]) -> dict[str, dict[str, 
         "tasks": _allow(selection.get("agentes")),
         "skills": _allow(selection.get("skills")),
         "rag": _allow(selection.get("rag")),
+        "templates": _allow(selection.get("templates")),
     }
 
 
@@ -242,6 +243,10 @@ def _router_tool_permissions(router_perms: dict[str, Any] | None) -> dict[str, A
     # Reference files belong to skills: whenever skill is available,
     # reference is too. Hidden from the UI, never toggled by selection.
     tool_permissions["reference"] = "allow"
+    # The template loader tool is floor too: always available to the
+    # router, never shown in the UI (hidden) and never toggled by the
+    # stored selection. Per-template permission is enforced by name.
+    tool_permissions["template"] = "allow"
     # Memory tools are always available, regardless of the stored selection.
     tool_permissions["search_memory"] = "allow"
     tool_permissions["save_user_memory"] = "allow"

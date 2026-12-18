@@ -261,6 +261,7 @@ async def chat_endpoint(
     )
     direct_tool_permissions: dict[str, Any] | None = None
     direct_skill_permissions: dict[str, Any] | None = None
+    direct_template_permissions: dict[str, Any] | None = None
     direct_parameters: dict[str, Any] | None = None
     runtime_model = effective_chat_config.model.model
     runtime_provider = effective_chat_config.model.provider
@@ -282,11 +283,14 @@ async def chat_endpoint(
                 resolved_res = effective_chat_config.resources.model_dump(mode="json")
             else:
                 resolved_res = agent_res_dict.model_dump(mode="json")
-            direct_tool_permissions, direct_skill_permissions, direct_parameters = (
-                resolve_direct_agent_config(
-                    direct_agent_name,
-                    resolved_res,
-                )
+            (
+                direct_tool_permissions,
+                direct_skill_permissions,
+                direct_template_permissions,
+                direct_parameters,
+            ) = resolve_direct_agent_config(
+                direct_agent_name,
+                resolved_res,
             )
         except ValueError as exc:
             log_error(str(exc), source="chat.py:chat_endpoint:agent_config")
@@ -733,6 +737,7 @@ async def chat_endpoint(
                     agent_name=direct_agent_name,
                     tool_permissions=direct_tool_permissions,
                     skill_permissions=direct_skill_permissions,
+                    template_permissions=direct_template_permissions,
                     parameters=direct_parameters,
                     session_config=effective_chat_config.model_dump(mode="json"),
                 )

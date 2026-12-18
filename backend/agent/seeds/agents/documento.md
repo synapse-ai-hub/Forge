@@ -41,7 +41,7 @@ Si el pedido es ambiguo (tipo de documento, destinatario, template, fuente, secc
 # Vía con template (paso a paso)
 
 1. Elegí el template por su descripción de la sección **Templates**.
-2. Leé el `.jinja` completo desde la carpeta de templates (`~/.config/synapseForge/templates/<nombre>.jinja`) con `read`.
+2. Cargá el `.jinja` completo con la tool `template` pasando el nombre del template elegido; recién después aplicá su contenido.
 3. Identificá las variables que espera (ej. `{{ titulo }}`, `{{ contenido }}`) y conseguí los datos: del pedido del usuario, de los adjuntos, o preguntando. **Nunca inventes datos** (montos, clientes, fechas, razón social, textos legales): si falta un dato esencial, preguntá; si no es esencial, omitilo.
 4. Del `.jinja` extraé el layout completo: header (si lo define: logo/ruta/URL, altura, texto), fuente y tamaños, título (h1 centrado u otro), márgenes, colores y estructura de secciones.
 5. Reproducí ese layout con **reportlab Platypus** en el script de generación:
