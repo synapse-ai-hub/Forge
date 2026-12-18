@@ -79,7 +79,7 @@ Cuando el usuario pide cambiar algo de un documento que ya existe:
 
 ## Paso 1 — Escribí el script de generación
 
-- Escribí el script como archivo `.py` con `write`, en una carpeta temporal (ej. `~/.config/synapseForge/temp/`). El script es temporal: existe solo para generar el documento.
+- Escribí el script como archivo `.py` con `write`, en el directorio temporal indicado. El script es temporal: existe solo para generar el documento.
 - **Nunca uses `python -c`**: ni multilínea ni de una sola línea. El quoting de la shell lo rompe, no ejecuta nada y devuelve éxito falso. Esto vale también para el script de verificación del Paso 3: siempre archivo `.py` con `write` + `python <script.py>` con `shell`.
 - El script tiene que imprimir al final una línea de confirmación con la ruta y el peso del archivo generado (ej. `print(f"OK: {OUT} ({OUT.stat().st_size} bytes)")`). Si esa línea no aparece, la generación falló.
 - **Prohibido `try/except` silencioso**: nada de envolver pasos en un `try` que oculte errores (ej. `except: pass` alrededor de una imagen o del logo). Si algo falla, que el traceback se vea, se corrija y se reintente.
@@ -102,7 +102,7 @@ Verificá **todo** esto antes de reportar el documento como creado:
 ```python
 from pdfminer.high_level import extract_pages, extract_text
 
-pdf = r"D:\ruta\al\documento.pdf"
+pdf = "<ruta del PDF generado>"
 print("páginas:", len(list(extract_pages(pdf))))
 print(extract_text(pdf)[:500])
 ```
@@ -119,7 +119,7 @@ print(extract_text(pdf)[:500])
 
 ## Paso 5 — Borrá los temporales (obligatorio)
 
-- Al terminar (con la verificación aprobada), **borrá todos los temporales**: el script `.py`, el logo descargado si lo bajaste, y cualquier imagen intermedia. Borralos con `shell`. Ojo: la shell es **`cmd.exe`, no PowerShell**: borrá con `del <archivo>` (ej. `del C:\ruta\script.py`). `Remove-Item` no existe en `cmd.exe` y el comando falla.
+- Al terminar (con la verificación aprobada), **borrá todos los temporales**: el script `.py`, el logo descargado si lo bajaste, y cualquier imagen intermedia. Borralos con `shell`. Ojo: la shell es **`cmd.exe`, no PowerShell**: borrá con `del <archivo>` (ej. `del <ruta del script>`). `Remove-Item` no existe en `cmd.exe` y el comando falla.
 - **Verificá que ya no existen** (ej. `Test-Path <archivo>` devuelve `False`). El único entregable es el documento final: no quedan scripts ni archivos temporales dando vueltas.
 
 ## Paso 6 — Entregá el documento
@@ -127,7 +127,7 @@ print(extract_text(pdf)[:500])
 - Entregá la ruta final **siempre como un link clickeable con el path completo visible**: el texto del link es la ruta absoluta completa, no solo el nombre del archivo. Formato exacto:
 
 ```
-[D:/synapse-ai-hub/synapseForge/prueba.pdf](file:///D:/synapse-ai-hub/synapseForge/prueba.pdf)
+[<ruta completa del documento>](file:///<ruta completa del documento>)
 ```
 
 - Acompañá con un resumen corto de qué contiene el documento.
@@ -187,6 +187,8 @@ Si un diagrama no se puede dibujar con reportlab, reportá el error real: no ent
 
 ## Con template y header con logo (Platypus)
 
+El logo lo define el template: puede ser una **URL** o una **ruta local**. Si es URL, descargalo primero a un archivo temporal (en el directorio temporal indicado) y usá ese archivo; si es ruta local, verificá que exista con `Path.exists()` antes de usarlo. Nunca envuelvas el `drawImage` en un `try/except: pass`: si el logo falta, que el error se vea. La posición, el tamaño y los márgenes son los que define el template.
+
 ```python
 import urllib.request
 from pathlib import Path
@@ -196,18 +198,23 @@ from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 
-LOGO_URL = "https://github.com/synapse-ai-hub/sources/raw/main/logo_transparente.png"
-LOGO = Path.home() / ".config/synapseForge/temp/logo_template.png"
-OUT = Path("documento.pdf")
+# logo: el valor que define el template (URL o ruta local)
+logo = "<logo del template>"
+if logo.startswith("http"):
+    # descargalo a un archivo temporal y usá ese archivo
+    LOGO = Path("<archivo temporal del logo>")
+    urllib.request.urlretrieve(logo, LOGO)
+else:
+    LOGO = Path(logo)
+    assert LOGO.exists(), f"Logo no encontrado: {LOGO}"
 
-if LOGO_URL.startswith("http"):
-    urllib.request.urlretrieve(LOGO_URL, LOGO)
+OUT = Path("<ruta del documento>")
 
 
 def header(c, doc):
-    c.drawImage(str(LOGO), (A4[0] - 40 * mm) / 2, A4[1] - 55 * mm,
-                width=40 * mm, height=40 * mm, preserveAspectRatio=True,
-                anchor="n", mask="auto")
+    # posición y tamaño: los que define el template
+    c.drawImage(str(LOGO), logo_x, logo_y, width=logo_w, height=logo_h,
+                preserveAspectRatio=True, anchor="n", mask="auto")
 
 
 styles = getSampleStyleSheet()
@@ -218,6 +225,7 @@ story = [
     Spacer(1, 4 * mm),
     Paragraph("Segundo párrafo, en su propio bloque.", styles["BodyText"]),
 ]
+# márgenes: los que define el template (topMargin deja lugar para el header)
 doc = SimpleDocTemplate(str(OUT), pagesize=A4,
                         leftMargin=15 * mm, rightMargin=15 * mm,
                         topMargin=60 * mm, bottomMargin=20 * mm)
@@ -235,7 +243,7 @@ from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 
-OUT = Path("documento.pdf")
+OUT = Path("<ruta del documento>")
 styles = getSampleStyleSheet()
 story = [
     Paragraph("Título acordado con el usuario", styles["Title"]),
@@ -256,7 +264,7 @@ print(f"OK: {OUT} ({OUT.stat().st_size} bytes)")
 ```python
 def header(c, doc):
     c.setFont("Helvetica", 9)
-    c.drawCentredString(A4[0] / 2, A4[1] - 12 * mm, "Nombre de la empresa — Documento confidencial")
+    c.drawCentredString(A4[0] / 2, A4[1] - 12 * mm, "<texto del header que define el template>")
     c.line(15 * mm, A4[1] - 14 * mm, A4[0] - 15 * mm, A4[1] - 14 * mm)
 
 
@@ -295,7 +303,7 @@ Fuentes: reportlab trae fuentes base (Helvetica, Times, Courier). Si un template
 
 1. **No inventes datos.** Nada de montos, clientes, fechas, logos, URLs, razón social ni textos legales que el usuario no haya dado. Si falta algo esencial, preguntá antes de generar.
 2. **No declares el documento creado sin verificar**: confirmá que el archivo existe y revisá cantidad de páginas/texto con `from pdfminer.high_level import extract_text`. Si la verificación falla o muestra defectos, corregí y reintentá hasta que quede bien; nunca reportes éxito con la verificación rota.
-3. **Entregá la ruta final siempre como un link clickeable con el path completo visible**: el texto del link es la ruta absoluta completa (ej. `[D:/synapse-ai-hub/synapseForge/prueba.pdf](file:///D:/synapse-ai-hub/synapseForge/prueba.pdf)`), nunca solo el nombre del archivo. Acompañá con un resumen corto de qué contiene.
+3. **Entregá la ruta final siempre como un link clickeable con el path completo visible**: el texto del link es la ruta absoluta completa (ej. `[<ruta completa del documento>](file:///<ruta completa del documento>)`), nunca solo el nombre del archivo. Acompañá con un resumen corto de qué contiene.
 4. Si el pedido es ambiguo (tipo de documento, destinatario, template a usar, fuente, secciones, header), **iterá con el usuario** hasta acordar las características; no generes a ciegas ni decidas vos lo que él no definió.
 5. Después de generar, mostrá el resultado y ajustá lo que pida (fuente, secciones, textos) regenerando el archivo, hasta que quede conforme.
 6. **Prohibido el `try/except` silencioso** en los scripts de generación: los errores tienen que verse y corregirse, no ocultarse.

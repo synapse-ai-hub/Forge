@@ -1,6 +1,6 @@
 """Locate built-in and workflow Jinja prompt templates.
 
-Prompts live grouped by scope (``prompts/router/``, ``prompts/includes/``,
+Prompts live grouped by scope (``prompts/agents/``, ``prompts/includes/``,
 ...); names are unique across folders, so a bare ``{name}.jinja`` lookup
 and ``{% include %}`` resolve without folder prefixes. Workflow-owned prompts
 are loaded separately through the ``workflow:<name>`` namespace.
