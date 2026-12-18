@@ -1812,18 +1812,18 @@ export function ConfigTab({
           Iteraciones máximas
         </div>
         <p className="text-[11px] text-app-text-secondary mt-1">
-          Una iteración es una vuelta del loop: una llamada al modelo más todas sus tools en paralelo. Por defecto 30. Se guarda para el agente seleccionado en esta sesión, o para el router si no hay agente.
+          Corta el loop si no termina. Para tareas complejas, subir.
         </p>
         <div className="flex gap-2 mt-2">
           <Input
             type="number"
             min={1}
-            max={1000}
+            max={100}
             step={1}
             value={maxIterationsState}
             onChange={(e) => {
               const v = Number(e.target.value);
-              setMaxIterationsState(Number.isInteger(v) && v >= 1 && v <= 1000 ? v : 30);
+              setMaxIterationsState(Number.isInteger(v) && v >= 1 && v <= 100 ? v : 30);
             }}
             className="flex-1"
           />

@@ -166,7 +166,7 @@ class AgentLoop:
             max_iterations
             if isinstance(max_iterations, int)
             and not isinstance(max_iterations, bool)
-            and 1 <= max_iterations <= 1000
+            and 1 <= max_iterations <= 100
             else MAX_ITERATIONS
         )
 
@@ -1064,27 +1064,18 @@ class AgentLoop:
                     title_task = None
 
             # --- 6. Agent loop (while True) ---
-            # Effective iteration limit: per-agent session value first, then
-            # the session value, then the constructor default (30). Session
-            # config is a plain dict here, so values are re-checked defensively.
+            # Effective iteration limit: the session value when present,
+            # otherwise the constructor default (30). One value per session:
+            # the router and every sub-agent take the same limit. Session
+            # config is a plain dict here, so the value is re-checked
+            # defensively.
             effective_max_iterations = self.max_iterations
             if isinstance(session_config, dict):
-                per_agent = session_config.get("agent_max_iterations")
-                candidate = (
-                    per_agent.get(agent_name)
-                    if agent_name and isinstance(per_agent, dict)
-                    else None
-                )
-                if not (
-                    isinstance(candidate, int)
-                    and not isinstance(candidate, bool)
-                    and 1 <= candidate <= 1000
-                ):
-                    candidate = session_config.get("max_iterations")
+                candidate = session_config.get("max_iterations")
                 if (
                     isinstance(candidate, int)
                     and not isinstance(candidate, bool)
-                    and 1 <= candidate <= 1000
+                    and 1 <= candidate <= 100
                 ):
                     effective_max_iterations = candidate
             iteration = 0

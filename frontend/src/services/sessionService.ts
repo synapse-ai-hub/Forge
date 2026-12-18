@@ -45,7 +45,6 @@ export interface SessionChatConfig {
   resources: SessionResources;
   agent_resources?: Record<string, SessionResources>;
   max_iterations: number;
-  agent_max_iterations?: Record<string, number>;
 }
 
 export const DEFAULT_SESSION_CHAT_CONFIG: SessionChatConfig = {

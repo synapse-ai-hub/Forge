@@ -111,7 +111,30 @@ class SessionChatConfig(BaseModel):
     agent_resources: dict[str, SessionResources] = Field(default_factory=dict)
     context_window: SessionContextWindow = Field(default_factory=SessionContextWindow)
     max_iterations: int = 30
-    agent_max_iterations: dict[str, int] = Field(default_factory=dict)
+
+    @field_validator("max_iterations", mode="before")
+    @classmethod
+    def clamp_max_iterations(cls, value: Any) -> Any:
+        """Clamp out-of-range iteration limits from persisted configs.
+
+        Sessions stored under a previous higher cap must still load: values
+        above 100 clamp to 100 and values below 1 fall back to the default
+        30. Non-integer raw values pass through to the core validation.
+
+        Args:
+            value: Raw max_iterations value from persisted config or payload.
+
+        Returns:
+            The clamped value, or the raw value unchanged.
+        """
+        if isinstance(value, bool):
+            raise ValueError("max_iterations must be an integer between 1 and 100.")
+        if isinstance(value, int):
+            if value > 100:
+                return 100
+            if value < 1:
+                return 30
+        return value
 
     @field_validator("max_iterations")
     @classmethod
@@ -119,38 +142,17 @@ class SessionChatConfig(BaseModel):
         """Validate the session loop iteration limit.
 
         Args:
-            value: Maximum loop iterations for the router target.
+            value: Maximum loop iterations for the whole session.
 
         Returns:
             The validated limit.
 
         Raises:
-            ValueError: If the value is not between 1 and 1000.
+            ValueError: If the value is not between 1 and 100.
         """
-        if not 1 <= value <= 1000:
-            raise ValueError("max_iterations must be between 1 and 1000.")
+        if not 1 <= value <= 100:
+            raise ValueError("max_iterations must be between 1 and 100.")
         return value
-
-    @field_validator("agent_max_iterations")
-    @classmethod
-    def validate_agent_max_iterations(cls, values: dict[str, int]) -> dict[str, int]:
-        """Validate per-agent loop iteration limits.
-
-        Args:
-            values: Per-agent iteration limits keyed by agent name.
-
-        Returns:
-            The validated mapping.
-
-        Raises:
-            ValueError: If any value is not between 1 and 1000.
-        """
-        for agent_name, value in values.items():
-            if not 1 <= value <= 1000:
-                raise ValueError(
-                    f"agent_max_iterations[{agent_name!r}] must be between 1 and 1000."
-                )
-        return values
 
 
 def default_chat_config() -> dict[str, Any]:
