@@ -266,14 +266,17 @@ def seed_agent_resources(cfg: SessionChatConfig, agent_name: str | None) -> bool
                     return []
                 return [n for n in value if isinstance(n, str) and n]
 
-            expanded_tools = _names(raw.get("tools"))
+            tool_names = _names(raw.get("tools"))
             cfg.agent_resources[agent_name] = SessionResources.model_validate(
                 {
                     "agentes": _names(raw.get("agentes")),
-                    "tools": expanded_tools,
+                    "tools": tool_names,
                     "skills": _names(raw.get("skills")),
                     "rag": _names(raw.get("rag")),
-                    "mcp": mcp_labels_for_tools(expanded_tools),
+                    # ``tools`` no longer carries MCP tools (all-or-nothing
+                    # per server): the labels come from the payload, with
+                    # the derivation kept as a fallback for older payloads.
+                    "mcp": _names(raw.get("mcp")) or mcp_labels_for_tools(tool_names),
                     "templates": _names(raw.get("templates")),
                 }
             )

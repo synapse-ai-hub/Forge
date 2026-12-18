@@ -195,6 +195,9 @@ def get_agents_list() -> list[dict[str, Any]]:
     visible_tool_names = {
         tool["name"] for tool in get_tools_list(include_mcp=True) if tool.get("name")
     }
+    non_mcp_tool_names = {
+        tool["name"] for tool in get_tools_list(include_mcp=False) if tool.get("name")
+    }
     available_agent_names = {
         item["name"] for item in data if isinstance(item.get("name"), str)
     }
@@ -236,6 +239,17 @@ def get_agents_list() -> list[dict[str, Any]]:
             for spec in allowed_tool_specs
             if isinstance(spec.get("function"), dict)
         }
+        # MCP tools are all-or-nothing per server: they never appear in
+        # ``tools`` (the UI shows them only as their server in ``mcp``),
+        # but the server labels are derived from the full allowed set so
+        # the runtime still grants every tool of the server.
+        allowed_visible_tools = sorted(
+            name
+            for name in allowed_tool_names
+            if isinstance(name, str)
+            and name in visible_tool_names
+            and name not in {"task", "rag", "skill", "reference"}
+        )
         item["resources"] = {
             "agentes": sorted(
                 name
@@ -246,13 +260,9 @@ def get_agents_list() -> list[dict[str, Any]]:
                     {"agent_name": name},
                 )
             ),
-            "tools": sorted(
-                name
-                for name in allowed_tool_names
-                if isinstance(name, str)
-                and name in visible_tool_names
-                and name not in {"task", "rag", "skill", "reference"}
-            ),
+            "tools": [
+                name for name in allowed_visible_tools if name in non_mcp_tool_names
+            ],
             "skills": sorted(
                 name
                 for name in available_skill_names
@@ -273,7 +283,7 @@ def get_agents_list() -> list[dict[str, Any]]:
                 if evaluate(name, "*", dict_to_ruleset(template_permissions)) == "allow"
             ),
         }
-        item["resources"]["mcp"] = mcp_labels_for_tools(item["resources"]["tools"])
+        item["resources"]["mcp"] = mcp_labels_for_tools(allowed_visible_tools)
     return data
 
 

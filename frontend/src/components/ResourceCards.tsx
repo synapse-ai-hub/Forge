@@ -314,10 +314,20 @@ export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled =
     onChange(kinds.includes("agentes") ? syncTaskTool(withRag) : withRag);
   };
 
+  /**
+   * MCP server labels: the fetched servers plus the picked ones (the picked
+   * ones are known before the fetch lands). A tool belongs to a server when
+   * its name starts with `<label>_`; MCP is all-or-nothing per server, so
+   * its tools are never offered nor shown under Tools — only the server
+   * itself, in the MCP picker. The model still receives every tool of a
+   * picked server through the `mcp` selection.
+   */
+  const mcpLabels = [...new Set([...servers.map((s) => s.label), ...(selection.mcp ?? [])])];
+  const isMcpTool = (name: string): boolean => mcpLabels.some((label) => name.startsWith(`${label}_`));
   /** Tools the user may pick: `rag` and `task` follow their pickers, they are not offered. */
-  const toolOptions = tools.filter((t) => t.name !== "rag" && t.name !== "task");
-  /** Picked tools shown in the UI: `rag` and `task` stay in the data but are not displayed. */
-  const pickedTools = selection.tools.filter((t) => t !== "rag" && t !== "task");
+  const toolOptions = tools.filter((t) => t.name !== "rag" && t.name !== "task" && !isMcpTool(t.name));
+  /** Picked tools shown in the UI: `rag`, `task` and MCP tools stay in the data but are not displayed. */
+  const pickedTools = selection.tools.filter((t) => t !== "rag" && t !== "task" && !isMcpTool(t));
   /** MCP servers offered: every configured server (permitted ones arrive pre-picked via the seed). */
   const mcpOptions: Option[] = servers.map((s) => ({ name: s.label, description: `Estado: ${s.status}${s.error ? ` — ${s.error}` : ""}` }));
 
