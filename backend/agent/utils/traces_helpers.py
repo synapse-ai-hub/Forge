@@ -559,6 +559,91 @@ def build_session_nodes(
     return nodes
 
 
+def build_summary_nodes(sum_rows: list[Any]) -> list[dict[str, Any]]:
+    """Map session summary rows to graph nodes.
+
+    Args:
+        sum_rows: Raw rows from ``metrics/traces/graph_by_session_summaries.sql``.
+
+    Returns:
+        List of graph node dicts, one per stored summary, in stored order.
+    """
+    nodes: list[dict[str, Any]] = []
+    try:
+        for r in sum_rows:
+            (sum_id, t_num, content, p_tok, c_tok, tot_tok, t_time,
+             model, provider, c_in, c_out, c_tot, ts) = r
+            nodes.append({
+                "id": f"summary-{sum_id}",
+                "type": "resumen",
+                "label": f"Turn {t_num} [Resumen]",
+                "status": "success",
+                "timestamp": str(ts or ""),
+                "source": "session_summaries",
+                "details": {
+                    "content": content or "",
+                    "reasoning": "",
+                    "tool_calls": "",
+                    "tool_results": "",
+                    "tool_name": "",
+                    "tool_call_id": "",
+                    "provider": provider or "",
+                    "model": model or "",
+                    "prompt_tokens": p_tok or 0,
+                    "completion_tokens": c_tok or 0,
+                    "total_tokens": tot_tok or 0,
+                    "total_time": t_time or 0.0,
+                    "time_to_first_token": 0.0,
+                    "cost_input": c_in or 0.0,
+                    "cost_output": c_out or 0.0,
+                    "cost_total": c_tot or 0.0,
+                    "turn_number": t_num,
+                    "step": None,
+                    "substep": None,
+                    "message": "",
+                    "attachments": [],
+                },
+            })
+    except Exception:
+        return nodes
+    return nodes
+
+
+def interleave_summary_nodes(
+    nodes: list[dict[str, Any]],
+    summary_nodes: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Insert summary nodes at the exact point each summary ran.
+
+    A summary runs after the last turn it covers (its ``turn_number``) and
+    before the next turn, so it goes right after every node of that turn.
+
+    Args:
+        nodes: Session graph nodes in stored order.
+        summary_nodes: Summary graph nodes in stored order.
+
+    Returns:
+        The merged node list, summaries interleaved by turn.
+    """
+    if not summary_nodes:
+        return nodes
+    merged: list[dict[str, Any]] = []
+    pending = list(summary_nodes)
+    try:
+        for node in nodes:
+            node_turn = node.get("details", {}).get("turn_number") or 0
+            while pending:
+                sum_turn = pending[0].get("details", {}).get("turn_number") or 0
+                if sum_turn >= node_turn:
+                    break
+                merged.append(pending.pop(0))
+            merged.append(node)
+        merged.extend(pending)
+    except Exception:
+        return nodes
+    return merged
+
+
 def build_workflow_nodes(wf_rows: list[Any]) -> list[dict[str, Any]]:
     """Map workflow run rows to graph nodes in stored order.
 

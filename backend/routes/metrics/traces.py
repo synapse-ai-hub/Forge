@@ -17,7 +17,9 @@ from backend.agent.utils.traces_helpers import (
     build_creator_nodes,
     build_sequential_edges,
     build_session_nodes,
+    build_summary_nodes,
     build_workflow_nodes,
+    interleave_summary_nodes,
     load_attachments,
 )
 
@@ -63,8 +65,9 @@ async def get_trace_graph(
 
     Each section uses only its own table, like Langfuse/LangSmith
     (trace = one operation, runs = its steps, thread = turns):
-    sessions read only messages, creators read only creators,
-    workflows read only workflow_runs. Errors stay at the exact
+    sessions read messages plus their context summaries (interleaved
+    right after the last turn each one covers), creators read only
+    creators, workflows read only workflow_runs. Errors stay at the exact
     position where they happened. Reasoning is returned as stored
     (empty string when the provider returned none, e.g. Google).
 
@@ -108,6 +111,11 @@ async def get_trace_graph(
                     (session_id,)
                 ).fetchall()
                 nodes = build_session_nodes(msg_rows, msg_atts)
+                sum_rows = conn.execute(
+                    load_query("metrics/traces/graph_by_session_summaries.sql"),
+                    (session_id,)
+                ).fetchall()
+                nodes = interleave_summary_nodes(nodes, build_summary_nodes(sum_rows))
             elif run_id:
                 wf_rows = conn.execute(
                     load_query("metrics/traces/graph_by_run.sql"),

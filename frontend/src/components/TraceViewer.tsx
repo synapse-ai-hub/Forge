@@ -2,7 +2,7 @@ import React from 'react';
 
 export interface TraceNode {
   id: string;
-  type: 'usuario' | 'razonamiento' | 'llamada_a_tool' | 'tool_result' | 'error' | 'reintento' | 'workflow';
+  type: 'usuario' | 'razonamiento' | 'llamada_a_tool' | 'tool_result' | 'error' | 'reintento' | 'workflow' | 'resumen';
   label: string;
   status: 'success' | 'error' | 'retry' | 'unknown';
   timestamp: number | string;
@@ -81,6 +81,10 @@ const TraceViewer: React.FC<TraceViewerProps> = ({ nodes, edges, onNodeClick }) 
       case 'reintento':
         fill = '#fff3cd';
         stroke = '#ffc107';
+        break;
+      case 'resumen':
+        fill = '#f3e8ff';
+        stroke = '#7c3aed';
         break;
       default:
         fill = '#f8f9fa';
