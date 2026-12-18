@@ -120,6 +120,8 @@ Table attachments {
   file_name text [not null, note: 'original file name']
   size integer [note: 'size in bytes']
   content blob [note: 'bytes of the file']
+  transcription text [note: 'optional transcription for audio attachments']
+  mime_type text [note: 'original MIME type, needed to restore media previews']
   created_at text [not null, note: 'local time, ISO format']
 
   indexes {
@@ -280,6 +282,29 @@ Table external_usage {
   }
 
   Note: 'Usage of services other than chat completions, such as the embeddings of a RAG query. The provider column is free text (it can be unknown), so it has no foreign key.'
+}
+
+Table session_summaries {
+  id integer [pk, increment, note: 'internal row id; latest row per session wins']
+  session_id text [not null, note: 'session the summary belongs to']
+  turn_number integer [not null, note: 'last turn covered by the summary']
+  content text [not null, note: 'summary text produced by the model']
+  prompt_tokens integer [note: 'input tokens of the summarization call']
+  completion_tokens integer [note: 'output tokens of the summarization call']
+  total_tokens integer [note: 'prompt_tokens + completion_tokens']
+  total_time real [note: 'seconds the summarization call took']
+  model text [note: 'model that produced the summary']
+  provider text [note: 'provider of that model']
+  cost_input real [note: 'USD cost of the input tokens']
+  cost_output real [note: 'USD cost of the output tokens']
+  cost_total real [note: 'cost_input + cost_output']
+  created_at text [not null, note: 'local time, ISO format']
+
+  indexes {
+    (session_id, id) [name: 'idx_session_summaries_session']
+  }
+
+  Note: 'Session context summaries: the latest summary of a session replaces the loaded history up to its turn_number. Original messages stay in the messages table for spend, metrics and traces; nothing is deleted.'
 }
 
 Table creators {
@@ -457,6 +482,7 @@ Table router_config {
   tools text [not null, default: `'[]'`, note: 'JSON array of allowed tool names']
   skills text [not null, default: `'[]'`, note: 'JSON array of allowed skill names']
   rag text [not null, default: `'[]'`, note: 'JSON array of allowed RAG collection names']
+  templates text [not null, default: `'[]'`, note: 'JSON array of allowed template names']
   updated_at text [not null, note: 'local time of the last change']
 
   Note: 'Router permissions edited in the sidebar panel. Single row (id = 1); each column holds a JSON array of allowed names. No row (or all columns empty) means the floor defaults.'
@@ -514,6 +540,7 @@ Ref: model_catalog.provider > providers.provider
 Ref: billing.provider > providers.provider
 Ref: spend.provider > providers.provider
 Ref: spend_limits.provider > providers.provider
+Ref: session_summaries.session_id > sessions.session_id [delete: cascade]
 Ref: step_frontier.session_id > sessions.session_id [delete: cascade]
 Ref: message_feedback.session_id > sessions.session_id [delete: cascade]
 Ref: workflow_runs.workflow_name > workflows.name
