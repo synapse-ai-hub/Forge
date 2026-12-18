@@ -377,14 +377,16 @@ const handleTelegramToggle = useCallback((val: boolean) => {
     sessionLoadSequenceRef.current += 1;
     currentSessionIdRef.current = id;
     setCurrentSessionId(id);
-    setConfigPersistedSessionId(null);
     setConfigSaveError(null);
     setSessionSummary(null);
     if (!fromTelegram) {
-      setChatConfig((prev) => ({
-        ...DEFAULT_SESSION_CHAT_CONFIG,
-        model: prev.model,
-      }));
+      // Web new session: keep the config already chosen in the new-chat
+      // state (target agent, resources, model...). The POST /api/chat
+      // that follows creates the session row with this same config, so
+      // mark it persisted: later changes update the DB right away.
+      setConfigPersistedSessionId(id);
+    } else {
+      setConfigPersistedSessionId(null);
     }
     if (fromTelegram) {
       const requestSequence = sessionLoadSequenceRef.current;

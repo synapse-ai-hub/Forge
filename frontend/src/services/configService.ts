@@ -159,6 +159,8 @@ export interface ModelCapabilitiesResponse {
   reasoning_supported: boolean | null;
   response_format_supported?: boolean | null;
   reasoning_options: Array<{ value: string; label: string }>;
+  /** The model's exposed default reasoning value, when it exposes one. */
+  reasoning_default?: string | null;
   reasoning_param: string | null;
   reasoning_type: string | null;
   budget_min: number | null;

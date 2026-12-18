@@ -100,11 +100,8 @@ export function ConfigTab({
   const [savedParams, setSavedParams] = useState<AdvancedParams>(DEFAULT_PARAMS);
   const [reasoningSupported, setReasoningSupported] = useState<boolean | null>(null);
   const [responseFormatSupported, setResponseFormatSupported] = useState<boolean | null>(null);
-  const [reasoningOptions, setReasoningOptions] = useState<Array<{ value: string; label: string }>>([
-    { value: "", label: "Default" },
-    { value: "yes", label: "Sí" },
-    { value: "no", label: "No" },
-  ]);
+  const [reasoningOptions, setReasoningOptions] = useState<Array<{ value: string; label: string }>>([]);
+  const [reasoningDefault, setReasoningDefault] = useState<string | null>(null);
   const [reasoningParam, setReasoningParam] = useState<string | null>(null);
   const [reasoningType, setReasoningType] = useState<string | null>(null);
   const [budgetMin, setBudgetMin] = useState<number | null>(null);
@@ -546,7 +543,8 @@ export function ConfigTab({
   };
 
   const clearModelInfo = useCallback(() => {
-    setReasoningOptions([{ value: "", label: "Default" }]);
+    setReasoningOptions([]);
+    setReasoningDefault(null);
     setReasoningSupported(null);
     setResponseFormatSupported(null);
     setReasoningParam(null);
@@ -587,11 +585,25 @@ export function ConfigTab({
       }
 
       if (requestId !== modelInfoRequestRef.current) return;
-      setReasoningOptions(
-        response.reasoning_options?.length
-          ? response.reasoning_options
-          : [{ value: "", label: "Default" }],
-      );
+      // Show exactly the options the model exposes — never invent a
+      // "Default" entry. When the model exposes its default value, it
+      // comes in reasoning_default and the select shows it selected
+      // while no override is pending.
+      const fetchedOptions = response.reasoning_options?.length
+        ? response.reasoning_options
+        : [];
+      setReasoningOptions(fetchedOptions);
+      const modelDefault = response.reasoning_default ?? null;
+      setReasoningDefault(modelDefault);
+      // The model's default is a real pending value: it must be sent
+      // to the backend on Apply, not left empty/null.
+      if (modelDefault) {
+        setPendingParams((prev) =>
+          prev.reasoning === null
+            ? { ...prev, reasoning: modelDefault }
+            : prev,
+        );
+      }
       setReasoningSupported(response.reasoning_supported ?? true);
       setResponseFormatSupported(response.response_format_supported ?? null);
       setReasoningParam(response.reasoning_param ?? null);
@@ -1145,7 +1157,7 @@ export function ConfigTab({
             <select
               value={
                 pendingParams.reasoning === null
-                  ? ""
+                  ? reasoningDefault ?? reasoningOptions[0]?.value ?? ""
                   : String(pendingParams.reasoning)
               }
               disabled={reasoningSupported === false || reasoningOptions.length === 0}

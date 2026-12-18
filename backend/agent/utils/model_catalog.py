@@ -645,6 +645,9 @@ def get_reasoning_options(provider: str, model_id: str) -> dict:
 
     - ``reasoning_supported``: bool | None
     - ``reasoning_options``: list of ``{"value": ..., "label": ...}``
+      with exactly the values the model exposes (no invented entries)
+    - ``reasoning_default``: the model's exposed default value, or
+      ``None`` when the model does not expose one
     - ``reasoning_type``: ``"effort_levels"`` | ``"budget_tokens"`` |
       ``"toggle"`` | ``"boolean"``
     - ``response_format_supported``: bool | None (from models.dev
@@ -662,6 +665,7 @@ def get_reasoning_options(provider: str, model_id: str) -> dict:
     result = {
         "reasoning_supported": None,
         "reasoning_options": [],
+        "reasoning_default": None,
         "reasoning_type": None,
         "response_format_supported": None,
         "context_window": None,
@@ -707,13 +711,13 @@ def get_reasoning_options(provider: str, model_id: str) -> dict:
     reasoning = model.get("reasoning")
     if not reasoning:
         result["reasoning_supported"] = False
-        result["reasoning_options"] = [{"value": "default", "label": "Default"}]
+        result["reasoning_options"] = []
         return result
 
     result["reasoning_supported"] = True
     raw_opts = model.get("reasoning_options")
     if not raw_opts:
-        result["reasoning_options"] = [{"value": "default", "label": "Default"}]
+        result["reasoning_options"] = []
         return result
 
     try:
@@ -722,10 +726,11 @@ def get_reasoning_options(provider: str, model_id: str) -> dict:
         opts = []
 
     if not opts:
-        result["reasoning_options"] = [{"value": "default", "label": "Default"}]
+        result["reasoning_options"] = []
         return result
 
     effort_labels = {
+        "default": "Default",
         "max": "Máximo",
         "xhigh": "Muy alto",
         "high": "Alto",
@@ -757,11 +762,15 @@ def get_reasoning_options(provider: str, model_id: str) -> dict:
         budget_info["budget_min"] = budget_min
         budget_info["budget_max"] = budget_max
 
-    # Add a single "Default" option at the top if models.dev doesn't include it.
-    if not has_default:
-        result["reasoning_options"].append(
-            {"value": "default", "label": "Default"}
-        )
+    # Only models that explicitly expose a "default" effort value get a
+    # Default option (built below from their own values) and report it
+    # as the model's default. Never invent a Default entry. When the
+    # model exposes effort levels without a default, "medium" is the
+    # default level.
+    if has_default:
+        result["reasoning_default"] = "default"
+    elif "medium" in all_effort_values:
+        result["reasoning_default"] = "medium"
 
     for opt in opts:
         opt_type = opt.get("type")
@@ -787,24 +796,25 @@ def get_reasoning_options(provider: str, model_id: str) -> dict:
             min_tok = budget_min
             max_tok = budget_max
             # Only show the text input hint, not preset values.
-            result["reasoning_options"] = [
-                {"value": "default", "label": "Default"}
-            ]
+            result["reasoning_options"] = []
 
         elif opt_type == "toggle":
             if result["reasoning_type"] is None:
                 result["reasoning_type"] = "boolean"
-            # Only show "Desactivado" — "Activado" is implied by
-            # selecting any effort/budget level.
-            result["reasoning_options"].append(
-                {"value": "off", "label": "Desactivado"}
-            )
+            # A toggle exposes exactly on/off: offer both, unless an
+            # effort level already provided an equivalent option.
+            existing_values = {o["value"] for o in result["reasoning_options"]}
+            if "on" not in existing_values:
+                result["reasoning_options"].append(
+                    {"value": "on", "label": "Activado"}
+                )
+            if "off" not in existing_values:
+                result["reasoning_options"].append(
+                    {"value": "off", "label": "Desactivado"}
+                )
 
     if not result["reasoning_type"]:
         result["reasoning_type"] = "boolean"
-
-    if not result["reasoning_options"]:
-        result["reasoning_options"] = [{"value": "default", "label": "Default"}]
 
     # Attach budget info so the frontend can render the text input.
     if budget_info:

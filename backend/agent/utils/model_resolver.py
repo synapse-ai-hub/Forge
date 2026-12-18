@@ -348,6 +348,7 @@ def get_model_reasoning_options(provider: str, model: str) -> dict:
     result = {
         "reasoning_supported": None,
         "reasoning_options": [],
+        "reasoning_default": None,
         "reasoning_param": None,
         "reasoning_type": "boolean",
         "response_format_supported": None,
@@ -367,6 +368,7 @@ def get_model_reasoning_options(provider: str, model: str) -> dict:
     # Get model info from Ollama /api/show
     ollama_caps: list | None = None
     thinking_values: list | None = None
+    thinking_default: bool | str | None = None
     try:
         data = _fetch_ollama_show(model)
         if data is None:
@@ -398,6 +400,7 @@ def get_model_reasoning_options(provider: str, model: str) -> dict:
         thinking_info = data.get("thinking") or {}
         if isinstance(thinking_info, dict) and thinking_info.get("values"):
             thinking_values = list(thinking_info["values"])
+            thinking_default = thinking_info.get("default")
         if "vision" in caps:
             result["input_modalities"] = ["text", "image"]
         else:
@@ -411,18 +414,21 @@ def get_model_reasoning_options(provider: str, model: str) -> dict:
 
     try:
         # Reasoning support comes from the model's own capabilities as
-        # reported by ``ollama show`` — never from the model name. When
-        # the show response carries the model's real thinking values,
-        # those are exactly the offered options; otherwise fall back to
-        # the levels the Ollama server API documents for ``think``
-        # (boolean or low/medium/high/max).
+        # reported by ``ollama show`` — never from the model name. The
+        # parameter is only offered when the show response carries the
+        # model's real thinking values; those are exactly the offered
+        # options, with no invented "Default" entry. The model's own
+        # exposed default (``thinking.default``) is reported separately
+        # so the UI can show it selected. Without exposed values the
+        # parameter stays blocked in the UI (supported = False, no
+        # options) — never invent values the model did not expose.
         if ollama_caps is not None:
-            if "thinking" in ollama_caps:
+            if "thinking" in ollama_caps and thinking_values:
                 result["reasoning_supported"] = True
                 result["reasoning_param"] = "think"
                 result["reasoning_type"] = "boolean"
                 labels = {
-                    "on": "Activado (default)",
+                    "on": "Activado",
                     "off": "Desactivado",
                     "low": "Bajo",
                     "medium": "Medio",
@@ -431,27 +437,24 @@ def get_model_reasoning_options(provider: str, model: str) -> dict:
                 }
                 options: list[dict] = []
                 seen: set[str] = set()
-                for v in thinking_values or []:
+                for v in thinking_values:
                     value = "on" if v is True else "off" if v is False else str(v)
                     if value in seen:
                         continue
                     seen.add(value)
                     options.append({"value": value, "label": labels.get(value, value)})
-                if not options:
-                    options = [
-                        {"value": "on", "label": "Activado (default)"},
-                        {"value": "off", "label": "Desactivado"},
-                        {"value": "low", "label": "Bajo"},
-                        {"value": "medium", "label": "Medio"},
-                        {"value": "high", "label": "Alto"},
-                        {"value": "max", "label": "Máximo"},
-                    ]
                 result["reasoning_options"] = options
+                if thinking_default is not None:
+                    default_value = (
+                        "on" if thinking_default is True
+                        else "off" if thinking_default is False
+                        else str(thinking_default)
+                    )
+                    if default_value in seen:
+                        result["reasoning_default"] = default_value
             else:
                 result["reasoning_supported"] = False
-                result["reasoning_options"] = [
-                    {"value": "default", "label": "Default"},
-                ]
+                result["reasoning_options"] = []
 
     except Exception as e:
         log_error(str(e), source="model_resolver.py:get_model_reasoning_options")
