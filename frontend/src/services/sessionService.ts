@@ -44,6 +44,8 @@ export interface SessionChatConfig {
   };
   resources: SessionResources;
   agent_resources?: Record<string, SessionResources>;
+  max_iterations: number;
+  agent_max_iterations?: Record<string, number>;
 }
 
 export const DEFAULT_SESSION_CHAT_CONFIG: SessionChatConfig = {
@@ -67,6 +69,7 @@ export const DEFAULT_SESSION_CHAT_CONFIG: SessionChatConfig = {
     },
   },
   resources: { agentes: [], tools: [], skills: [], rag: [], templates: [], mcp: [] },
+  max_iterations: 30,
 };
 
 export interface TextBlock {

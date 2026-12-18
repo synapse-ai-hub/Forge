@@ -18,6 +18,8 @@ interface ConfigTabProps {
   sessionId: string | null;
   contextWindowTurns: number;
   onContextWindowTurnsChange: (maxTurns: number) => void;
+  maxIterations: number;
+  onMaxIterationsChange: (value: number) => void;
   summaryMode: "auto" | "manual";
   onSummaryConfigChange: (mode: "auto" | "manual") => void;
   configSaveError: string | null;
@@ -80,6 +82,8 @@ export function ConfigTab({
   sessionId,
   contextWindowTurns,
   onContextWindowTurnsChange,
+  maxIterations,
+  onMaxIterationsChange,
   summaryMode,
   onSummaryConfigChange,
   configSaveError,
@@ -91,6 +95,7 @@ export function ConfigTab({
   const [pendingModel, setPendingModel] = useState<string | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<string>("");
   const [maxTurns, setMaxTurns] = useState<number>(contextWindowTurns);
+  const [maxIterationsState, setMaxIterationsState] = useState<number>(maxIterations);
   const [summaryModeState, setSummaryModeState] = useState<"auto" | "manual">(summaryMode);
   const [loading, setLoading] = useState(true);
   const [savingModel, setSavingModel] = useState(false);
@@ -423,6 +428,10 @@ export function ConfigTab({
   useEffect(() => {
     setMaxTurns(contextWindowTurns);
   }, [contextWindowTurns, sessionId]);
+
+  useEffect(() => {
+    setMaxIterationsState(maxIterations);
+  }, [maxIterations, sessionId]);
 
   useEffect(() => {
     setSummaryModeState(summaryMode);
@@ -778,6 +787,10 @@ export function ConfigTab({
 
   const handleSaveContext = () => {
     onContextWindowTurnsChange(maxTurns);
+  };
+
+  const handleSaveMaxIterations = () => {
+    onMaxIterationsChange(maxIterationsState);
   };
 
   const handleSaveSummary = () => {
@@ -1789,6 +1802,32 @@ export function ConfigTab({
             className="flex-1"
           />
           <Button onClick={handleSaveContext} variant="gradient" disabled={maxTurns === contextWindowTurns}>
+            Guardar
+          </Button>
+        </div>
+      </div>
+
+      <div>
+        <div className="text-xs font-medium text-app-text-secondary">
+          Iteraciones máximas
+        </div>
+        <p className="text-[11px] text-app-text-secondary mt-1">
+          Una iteración es una vuelta del loop: una llamada al modelo más todas sus tools en paralelo. Por defecto 30. Se guarda para el agente seleccionado en esta sesión, o para el router si no hay agente.
+        </p>
+        <div className="flex gap-2 mt-2">
+          <Input
+            type="number"
+            min={1}
+            max={1000}
+            step={1}
+            value={maxIterationsState}
+            onChange={(e) => {
+              const v = Number(e.target.value);
+              setMaxIterationsState(Number.isInteger(v) && v >= 1 && v <= 1000 ? v : 30);
+            }}
+            className="flex-1"
+          />
+          <Button onClick={handleSaveMaxIterations} variant="gradient" disabled={maxIterationsState === maxIterations}>
             Guardar
           </Button>
         </div>

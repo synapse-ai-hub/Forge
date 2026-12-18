@@ -110,6 +110,47 @@ class SessionChatConfig(BaseModel):
     resources: SessionResources = Field(default_factory=SessionResources)
     agent_resources: dict[str, SessionResources] = Field(default_factory=dict)
     context_window: SessionContextWindow = Field(default_factory=SessionContextWindow)
+    max_iterations: int = 30
+    agent_max_iterations: dict[str, int] = Field(default_factory=dict)
+
+    @field_validator("max_iterations")
+    @classmethod
+    def validate_max_iterations(cls, value: int) -> int:
+        """Validate the session loop iteration limit.
+
+        Args:
+            value: Maximum loop iterations for the router target.
+
+        Returns:
+            The validated limit.
+
+        Raises:
+            ValueError: If the value is not between 1 and 1000.
+        """
+        if not 1 <= value <= 1000:
+            raise ValueError("max_iterations must be between 1 and 1000.")
+        return value
+
+    @field_validator("agent_max_iterations")
+    @classmethod
+    def validate_agent_max_iterations(cls, values: dict[str, int]) -> dict[str, int]:
+        """Validate per-agent loop iteration limits.
+
+        Args:
+            values: Per-agent iteration limits keyed by agent name.
+
+        Returns:
+            The validated mapping.
+
+        Raises:
+            ValueError: If any value is not between 1 and 1000.
+        """
+        for agent_name, value in values.items():
+            if not 1 <= value <= 1000:
+                raise ValueError(
+                    f"agent_max_iterations[{agent_name!r}] must be between 1 and 1000."
+                )
+        return values
 
 
 def default_chat_config() -> dict[str, Any]:

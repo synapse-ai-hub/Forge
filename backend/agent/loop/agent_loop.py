@@ -162,7 +162,13 @@ class AgentLoop:
         """
         self.agent = agent
         self.session_manager = session_manager
-        self.max_iterations = max_iterations
+        self.max_iterations = (
+            max_iterations
+            if isinstance(max_iterations, int)
+            and not isinstance(max_iterations, bool)
+            and 1 <= max_iterations <= 1000
+            else MAX_ITERATIONS
+        )
 
     async def run(
         self,
@@ -1058,6 +1064,29 @@ class AgentLoop:
                     title_task = None
 
             # --- 6. Agent loop (while True) ---
+            # Effective iteration limit: per-agent session value first, then
+            # the session value, then the constructor default (30). Session
+            # config is a plain dict here, so values are re-checked defensively.
+            effective_max_iterations = self.max_iterations
+            if isinstance(session_config, dict):
+                per_agent = session_config.get("agent_max_iterations")
+                candidate = (
+                    per_agent.get(agent_name)
+                    if agent_name and isinstance(per_agent, dict)
+                    else None
+                )
+                if not (
+                    isinstance(candidate, int)
+                    and not isinstance(candidate, bool)
+                    and 1 <= candidate <= 1000
+                ):
+                    candidate = session_config.get("max_iterations")
+                if (
+                    isinstance(candidate, int)
+                    and not isinstance(candidate, bool)
+                    and 1 <= candidate <= 1000
+                ):
+                    effective_max_iterations = candidate
             iteration = 0
             step = 0
             empty_response_retries = 0
@@ -1065,7 +1094,7 @@ class AgentLoop:
             # Usage of an empty response that is retried: it gets no row of
             # its own, so the next step's row carries it.
             carried_usage: dict[str, float] = {"prompt": 0, "completion": 0, "total": 0, "time": 0.0}
-            while iteration < self.max_iterations:
+            while iteration < effective_max_iterations:
                 iteration += 1
                 step += 1
                 # Accumulate usage across the inner retry loop so the single
@@ -1085,7 +1114,7 @@ class AgentLoop:
                         pass
                 logger.info(
                     "Iteration %d / %d — messages in context: %d, tools: %d",
-                    iteration, self.max_iterations, len(messages), len(tools),
+                    iteration, effective_max_iterations, len(messages), len(tools),
                 )
 
                 # ---- 6a. Call LLM with streaming (single API call, detects tool_calls) ----
@@ -2527,7 +2556,7 @@ class AgentLoop:
                 return
 
             # ---- Max iterations ----
-            logger.warning("Agent loop reached max_iterations (%d)", self.max_iterations)
+            logger.warning("Agent loop reached max_iterations (%d)", effective_max_iterations)
             if depth > 0:
                 # A sub-agent session is never resumed: its task is over.
                 clear_session(session_id)

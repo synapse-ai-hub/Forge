@@ -249,6 +249,26 @@ export function Sidebar({
                 context_window: { ...chatConfig.context_window, max_turns: maxTurns },
               })
             }
+            maxIterations={
+              chatConfig.target.type === "agent" && chatConfig.target.name
+                ? chatConfig.agent_max_iterations?.[chatConfig.target.name] ??
+                  chatConfig.max_iterations ??
+                  30
+                : chatConfig.max_iterations ?? 30
+            }
+            onMaxIterationsChange={(value) => {
+              if (chatConfig.target.type === "agent" && chatConfig.target.name) {
+                onChatConfigChange({
+                  ...chatConfig,
+                  agent_max_iterations: {
+                    ...(chatConfig.agent_max_iterations || {}),
+                    [chatConfig.target.name]: value,
+                  },
+                });
+              } else {
+                onChatConfigChange({ ...chatConfig, max_iterations: value });
+              }
+            }}
             summaryMode={chatConfig.context_window.summary_mode}
             onSummaryConfigChange={(mode) =>
               onChatConfigChange({
