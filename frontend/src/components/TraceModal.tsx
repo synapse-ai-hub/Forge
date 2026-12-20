@@ -96,13 +96,13 @@ export function TraceModal({ onClose }: { onClose: () => void }) {
   const hasFilter = Boolean(filters.sessionId || filters.creatorId || filters.runId);
 
   return (
-    <div className="flex flex-col h-full gap-4 relative">
-      <div className="flex gap-4 h-full min-h-[500px]">
-        <div className="w-1/3 border-r pr-4">
+    <div className="flex flex-col h-full min-h-0 gap-4 relative">
+      <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-4 flex-1 min-h-0 min-w-0 overflow-hidden">
+        <div className="min-w-0 min-h-0 border-r pr-4">
           <TraceFilters onFilterChange={handleFilterChange} currentFilters={filters} />
         </div>
-        
-        <div className="flex-1 relative flex flex-col items-start justify-start min-h-[450px]">
+
+        <div className="min-w-0 min-h-0 relative flex flex-col overflow-hidden">
           {isLoading && <div className="absolute inset-0 bg-white/80 flex items-center justify-center z-10">Cargando grafo de trazas...</div>}
           {error && <div className="text-red-500 p-4 bg-red-50 rounded">Error: {error}</div>}
           
@@ -113,7 +113,7 @@ export function TraceModal({ onClose }: { onClose: () => void }) {
           )}
 
           {hasFilter && graphData && (
-            <div className="w-full h-full flex flex-col">
+            <div className="w-full flex-1 min-w-0 min-h-0 flex flex-col">
               <TraceViewer 
                 nodes={graphData.nodes} 
                 edges={graphData.edges} 

@@ -15,7 +15,7 @@ from backend.agent.utils.db import get_connection
 from backend.agent.utils.queries import load_query
 from backend.agent.utils.traces_helpers import (
     build_creator_nodes,
-    build_sequential_edges,
+    build_grouped_edges,
     build_session_nodes,
     build_summary_nodes,
     build_workflow_nodes,
@@ -79,7 +79,10 @@ async def get_trace_graph(
     Returns:
         A contract response with nodes and edges that mirror the exact
         stored rows ordered by turn, step, substep and id, with errors
-        kept at the exact position where they happened.
+        kept at the exact position where they happened. Edges group by
+        (turn, step): same-step substeps are parallel siblings, so the
+        call node fans out to each result and every result fans in to
+        the next step instead of chaining siblings sequentially.
     """
     try:
         if not session_id and not creator_id and not run_id:
@@ -123,7 +126,7 @@ async def get_trace_graph(
                 ).fetchall()
                 nodes = build_workflow_nodes(wf_rows)
 
-        edges = build_sequential_edges(nodes)
+        edges = build_grouped_edges(nodes)
 
         return validate_response(
             make_success_response(

@@ -243,7 +243,7 @@ const TraceFilters: React.FC<TraceFiltersProps> = ({ onFilterChange, currentFilt
           onClick={() => handleTabChange('runs')}
           className={`flex-1 py-1.5 text-center border-b-2 ${activeTab === 'runs' ? 'border-blue-600 text-blue-600 font-bold' : 'border-transparent text-gray-600'}`}
         >
-          Workflows / Runs
+          Workflows
         </button>
       </div>
 
@@ -277,10 +277,10 @@ const TraceFilters: React.FC<TraceFiltersProps> = ({ onFilterChange, currentFilt
 
         {activeTab === 'runs' && (
           <div className="flex flex-col gap-1 text-xs">
-            <label htmlFor="runId">Seleccionar Workflow / Run:</label>
+            <label htmlFor="runId">Seleccionar Workflow:</label>
             <FilterableDropdown
               id="runId"
-              placeholder="Elija un workflow run — escriba para filtrar"
+              placeholder="Elija un workflow — escriba para filtrar"
               options={runOptions}
               value={localFilters.runId}
               onSelect={(v) => handleSelect('runId', v)}

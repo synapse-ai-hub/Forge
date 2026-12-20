@@ -878,11 +878,11 @@ const handleTelegramToggle = useCallback((val: boolean) => {
       />
 
       <Dialog open={showTraces} onOpenChange={(o) => { if (!o) setShowTraces(false); }}>
-        <DialogContent className="flex h-[750px] max-w-6xl w-[900px] flex-col gap-0 p-0">
+        <DialogContent className="flex h-[min(750px,92vh)] w-[min(1260px,95vw)] max-w-[1260px] flex-col gap-0 p-0">
           <DialogHeader className="px-6 pt-6 pb-4">
             <DialogTitle>Análisis de Trazas de Agentes</DialogTitle>
           </DialogHeader>
-          <div className="min-h-0 flex-1 overflow-y-auto px-6 pb-6">
+          <div className="min-h-0 flex-1 overflow-hidden px-6 pb-6">
             <TraceModal onClose={() => setShowTraces(false)} />
           </div>
         </DialogContent>

@@ -6,7 +6,9 @@ Low-level pure functions used by ``backend/routes/metrics/traces.py``:
 - ``build_creator_nodes`` maps creator rows to graph nodes.
 - ``build_session_nodes`` maps message rows to graph nodes.
 - ``build_workflow_nodes`` maps workflow run rows to graph nodes.
-- ``build_sequential_edges`` links nodes in stored order.
+- ``build_grouped_edges`` links nodes by (turn, step) group: nodes of
+  the same step that carry different substeps are parallel siblings
+  (fan-out from the call node, fan-in to the next step), never a chain.
 """
 
 from __future__ import annotations
@@ -363,8 +365,10 @@ def build_creator_nodes(
                 else:
                     ntype = "razonamiento"
                 display_role = (role or kind or "call").capitalize()
+                if role == "tool" and tname:
+                    display_role = str(tname)
                 parts = [("x", ntype, display_role, content or "", reasoning or "", tool_calls or "")]
-            for suffix, pntype, lname, pc, pr, ptc in parts:
+            for part_index, (suffix, pntype, lname, pc, pr, ptc) in enumerate(parts):
                 if is_error:
                     pntype = "error"
                 # Echo results collapse into their call node: a tool_result
@@ -427,14 +431,18 @@ def build_creator_nodes(
                         "kind": kind or "",
                         "provider": provider or "",
                         "model": model or "",
-                        "prompt_tokens": p_tok or 0,
-                        "completion_tokens": c_tok or 0,
-                        "total_tokens": tot_tok or 0,
-                        "total_time": t_time or 0.0,
-                        "time_to_first_token": ttft or 0.0,
-                        "cost_input": c_in or 0.0,
-                        "cost_output": c_out or 0.0,
-                        "cost_total": c_tot or 0.0,
+                        # One stored row split into parts (reasoning /
+                        # text / tool call) is a single LLM call: its
+                        # usage belongs to the first part only, never
+                        # duplicated onto every part.
+                        "prompt_tokens": (p_tok or 0) if part_index == 0 else 0,
+                        "completion_tokens": (c_tok or 0) if part_index == 0 else 0,
+                        "total_tokens": (tot_tok or 0) if part_index == 0 else 0,
+                        "total_time": (t_time or 0.0) if part_index == 0 else 0.0,
+                        "time_to_first_token": (ttft or 0.0) if part_index == 0 else 0.0,
+                        "cost_input": (c_in or 0.0) if part_index == 0 else 0.0,
+                        "cost_output": (c_out or 0.0) if part_index == 0 else 0.0,
+                        "cost_total": (c_tot or 0.0) if part_index == 0 else 0.0,
                         "turn_number": t_num,
                         "step": step,
                         "substep": substep,
@@ -480,8 +488,10 @@ def build_session_nodes(
                 else:
                     ntype = "razonamiento"
                 display_role = (role or "?").capitalize()
+                if role == "tool" and tname:
+                    display_role = str(tname)
                 parts = [("x", ntype, display_role, content or "", reasoning or "", tool_calls or "")]
-            for suffix, pntype, lname, pc, pr, ptc in parts:
+            for part_index, (suffix, pntype, lname, pc, pr, ptc) in enumerate(parts):
                 if is_error:
                     pntype = "error"
                 # Echo results collapse into their call node: a tool_result
@@ -539,14 +549,18 @@ def build_session_nodes(
                         "tool_call_id": tool_call_id or "",
                         "provider": provider or "",
                         "model": model or "",
-                        "prompt_tokens": p_tok or 0,
-                        "completion_tokens": c_tok or 0,
-                        "total_tokens": tot_tok or 0,
-                        "total_time": t_time or 0.0,
-                        "time_to_first_token": ttft or 0.0,
-                        "cost_input": c_in or 0.0,
-                        "cost_output": c_out or 0.0,
-                        "cost_total": c_tot or 0.0,
+                        # One stored row split into parts (reasoning /
+                        # text / tool call) is a single LLM call: its
+                        # usage belongs to the first part only, never
+                        # duplicated onto every part.
+                        "prompt_tokens": (p_tok or 0) if part_index == 0 else 0,
+                        "completion_tokens": (c_tok or 0) if part_index == 0 else 0,
+                        "total_tokens": (tot_tok or 0) if part_index == 0 else 0,
+                        "total_time": (t_time or 0.0) if part_index == 0 else 0.0,
+                        "time_to_first_token": (ttft or 0.0) if part_index == 0 else 0.0,
+                        "cost_input": (c_in or 0.0) if part_index == 0 else 0.0,
+                        "cost_output": (c_out or 0.0) if part_index == 0 else 0.0,
+                        "cost_total": (c_tot or 0.0) if part_index == 0 else 0.0,
                         "turn_number": t_num,
                         "step": step,
                         "substep": substep,
@@ -718,23 +732,151 @@ def build_workflow_nodes(wf_rows: list[Any]) -> list[dict[str, Any]]:
     return nodes
 
 
-def build_sequential_edges(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Link nodes sequentially in stored order.
+def _node_details(node: dict[str, Any]) -> dict[str, Any]:
+    """Return the details dict of a graph node, or an empty dict.
+
+    Args:
+        node: Graph node dict.
+
+    Returns:
+        The node's details dict, or ``{}`` when absent or malformed.
+    """
+    try:
+        details = node.get("details", {})
+        return details if isinstance(details, dict) else {}
+    except Exception:
+        return {}
+
+
+def build_grouped_edges(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Link nodes by (turn, step) group, honouring parallel substeps.
+
+    Nodes sharing a step but carrying different substeps ran in
+    parallel, so they are siblings, never a chain: the tool-call node
+    fans out to every result of its step, and every result fans in to
+    the first node of the next step (barrier). Parts of one assistant
+    row share a substep and stay chained in order. Workflow nodes of
+    one step are parallel lanes (one per substep, chained only within
+    a lane), and every lane exit fans in to every entry of the next
+    step. Nodes without a step (user, title, summaries) are singleton
+    groups. For a purely sequential graph this yields the same edges
+    as a plain chain.
 
     Args:
         nodes: Graph nodes in exact stored order.
 
     Returns:
-        List of edge dicts linking each node to the next one.
+        List of edge dicts with ``from``, ``to`` and ``durationMs``.
     """
     edges: list[dict[str, Any]] = []
+    seen: set[tuple[Any, Any]] = set()
+
+    def add_edge(from_node: dict[str, Any], to_node: dict[str, Any]) -> None:
+        """Append one deduplicated edge between two nodes.
+
+        Args:
+            from_node: Origin graph node.
+            to_node: Destination graph node.
+        """
+        from_id = from_node.get("id")
+        to_id = to_node.get("id")
+        if not from_id or not to_id or from_id == to_id:
+            return
+        key = (from_id, to_id)
+        if key in seen:
+            return
+        seen.add(key)
+        edges.append({
+            "from": from_id,
+            "to": to_id,
+            "durationMs": int((_node_details(to_node).get("total_time", 0.1) or 0.1) * 1000),
+        })
+
     try:
-        for i in range(len(nodes) - 1):
-            edges.append({
-                "from": nodes[i]["id"],
-                "to": nodes[i + 1]["id"],
-                "durationMs": int((nodes[i + 1].get("details", {}).get("total_time", 0.1) or 0.1) * 1000),
-            })
+        groups: list[list[dict[str, Any]]] = []
+        by_key: dict[tuple[Any, ...], list[dict[str, Any]]] = {}
+        for node in nodes:
+            if not isinstance(node, dict):
+                continue
+            details = _node_details(node)
+            step = details.get("step")
+            if step is None:
+                key = ("single", node.get("id"))
+            else:
+                key = ("step", details.get("turn_number"), step)
+            if key not in by_key:
+                by_key[key] = []
+                groups.append(by_key[key])
+            by_key[key].append(node)
+
+        exits_per_group: list[list[dict[str, Any]]] = []
+        entries_per_group: list[list[dict[str, Any]]] = []
+        for group in groups:
+            if not group:
+                exits_per_group.append([])
+                entries_per_group.append([])
+                continue
+            is_workflow = any(n.get("source") == "workflow_runs" for n in group)
+            if is_workflow:
+                by_substep: dict[Any, list[dict[str, Any]]] = {}
+                substep_order: list[Any] = []
+                for node in group:
+                    substep = _node_details(node).get("substep")
+                    if substep not in by_substep:
+                        by_substep[substep] = []
+                        substep_order.append(substep)
+                    by_substep[substep].append(node)
+                for substep in substep_order:
+                    lane = by_substep[substep]
+                    for prev_node, next_node in zip(lane, lane[1:]):
+                        add_edge(prev_node, next_node)
+                entries_per_group.append([by_substep[s][0] for s in substep_order])
+                exits_per_group.append([by_substep[s][-1] for s in substep_order])
+            else:
+                first_substep = _node_details(group[0]).get("substep")
+                pre = [
+                    n for n in group
+                    if _node_details(n).get("substep") == first_substep
+                ]
+                results = [
+                    n for n in group
+                    if _node_details(n).get("substep") != first_substep
+                ]
+                for prev_node, next_node in zip(pre, pre[1:]):
+                    add_edge(prev_node, next_node)
+                if results:
+                    call_node = next(
+                        (n for n in pre if n.get("type") == "llamada_a_tool"),
+                        pre[-1] if pre else None,
+                    )
+                    if call_node is not None:
+                        for result_node in results:
+                            add_edge(call_node, result_node)
+                    exits_per_group.append(results)
+                else:
+                    exits_per_group.append([group[-1]])
+                entries_per_group.append([group[0]])
+
+        for index in range(len(groups) - 1):
+            for exit_node in exits_per_group[index]:
+                for entry_node in entries_per_group[index + 1]:
+                    add_edge(exit_node, entry_node)
     except Exception:
         return edges
     return edges
+
+
+def build_sequential_edges(nodes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Link nodes honouring parallel groups (legacy name).
+
+    Kept for callers that imported the old sequential helper; it now
+    delegates to :func:`build_grouped_edges` so parallel siblings are
+    never chained as if they ran one after another.
+
+    Args:
+        nodes: Graph nodes in exact stored order.
+
+    Returns:
+        List of grouped edge dicts.
+    """
+    return build_grouped_edges(nodes)
