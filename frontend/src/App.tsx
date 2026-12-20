@@ -662,7 +662,7 @@ const handleTelegramToggle = useCallback((val: boolean) => {
           }
         } else if (command === TELEGRAM_COMMANDS.renombrar) {
           setRefreshTrigger((t) => t + 1);
-        } else if (command === TELEGRAM_COMMANDS.recursos || command === TELEGRAM_COMMANDS.agente || command === TELEGRAM_COMMANDS.limite || command === TELEGRAM_COMMANDS.modelo || command === TELEGRAM_COMMANDS.proveedor || command === TELEGRAM_COMMANDS.parametros) {
+        } else if (command === TELEGRAM_COMMANDS.recursos || command === TELEGRAM_COMMANDS.agente || command === TELEGRAM_COMMANDS.limite || command === TELEGRAM_COMMANDS.resumen || command === TELEGRAM_COMMANDS.modelo || command === TELEGRAM_COMMANDS.proveedor || command === TELEGRAM_COMMANDS.parametros) {
           // Telegram changed the session chat_config through the real
           // PUT /api/sessions/{id}/config route: reload it like a human
           // reselecting the session, so the panels update without refresh.

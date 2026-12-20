@@ -27,6 +27,7 @@ COMMAND_HELP: tuple[tuple[str, str], ...] = (
     ("/decision", "Ver, elegir u on/off del modelo de decisión"),
     ("/verbose", "Ver o cambiar verbose (on|off)"),
     ("/limite", "Ver o cambiar límite de turnos"),
+    ("/resumen", "Ver o cambiar resumen (auto|manual|porcentaje)"),
     ("/feedback", "Calificar respuesta (up|down [turno])"),
     ("/exportar", "Exportar conversación como archivo"),
     ("/historial", "Ver últimos turnos"),
@@ -67,7 +68,7 @@ class HelpCommandsMixin:
                 lines.append(f"{command} - {description}")
             lines.append(
                 "Sin sesión activa, /recursos /agente /proveedor /modelo /parametros "
-                "y /limite se guardan y se aplican al crear la sesión con el primer mensaje."
+                "/limite y /resumen se guardan y se aplican al crear la sesión con el primer mensaje."
             )
             help_text = "\n".join(lines)
         except Exception:

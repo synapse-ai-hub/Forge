@@ -30,6 +30,7 @@ export const TELEGRAM_COMMANDS = {
   recursos: "recursos",
   agente: "agente",
   limite: "limite",
+  resumen: "resumen",
   modelo: "modelo",
   proveedor: "proveedor",
   parametros: "parametros",

@@ -31,6 +31,7 @@ import {
   X,
   Trash2,
   ChevronDown,
+  Copy,
 } from "lucide-react";
 import LogoImage from "../assets/logo_cliente.png";
 import chatService from "../services/chatService";
@@ -2326,6 +2327,18 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
         {summaryOpen && (
           <div className="px-4 pb-4 text-sm text-app-text-secondary">
             <MarkdownRenderer content={summary.content} />
+            <div className="mt-2 flex items-stretch gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(summary.content || "");
+                }}
+                className="inline-flex items-center gap-1 rounded-full border border-app-primary/20 bg-app-primary/10 px-2 py-1 text-[11px] text-app-primary transition-colors hover:bg-app-primary/15"
+              >
+                <Copy size={12} />
+                Copiar
+              </button>
+            </div>
           </div>
         )}
       </div>

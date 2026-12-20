@@ -59,6 +59,7 @@ Respondé con el número o el texto. Si algo falla, se reintenta; con `c` se can
 | /decision | Ver, elegir u on/off del modelo de decisión |
 | /verbose | Ver o cambiar verbose (on\|off) |
 | /limite | Ver o cambiar límite de turnos |
+| /resumen | Ver o cambiar resumen (auto\|manual\|porcentaje) |
 | /feedback | Calificar respuesta (up\|down [turno]) |
 | /exportar | Exportar conversación como archivo |
 | /historial | Ver últimos turnos |
@@ -79,7 +80,7 @@ Respondé con el número o el texto. Si algo falla, se reintenta; con `c` se can
 | /facturacion | Ver/configurar límites de gasto |
 | /ayuda | Mostrar ayuda (también /help) |
 
-Sin sesión activa, `/recursos /agente /proveedor /modelo /parametros` y `/limite` se guardan y se aplican al crear la sesión con el primer mensaje.
+Sin sesión activa, `/recursos /agente /proveedor /modelo /parametros`, `/limite` y `/resumen` se guardan y se aplican al crear la sesión con el primer mensaje.
 
 En `/recursos`, si elegís uno que ya está, se saca (como la X de la UI); `0` o `vaciar` deja el campo vacío; `limpiar` vacía todo.
 

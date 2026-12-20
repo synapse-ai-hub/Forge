@@ -775,6 +775,10 @@ class AgentLoop:
             summary_mode = session_context.get("summary_mode", "manual")
             if summary_mode not in ("auto", "manual"):
                 summary_mode = "manual"
+            summary_percent = session_context.get("summary_percent", 70)
+            if isinstance(summary_percent, bool) or not isinstance(summary_percent, int):
+                summary_percent = 70
+            summary_percent = max(30, min(70, summary_percent))
             # Creators always load the full history; normal chat uses its own setting.
             turns = -1 if is_creator else max_turns
             messages = build_initial_messages(
@@ -794,9 +798,9 @@ class AgentLoop:
                     audio_contents,
                 )
 
-            # --- 5-b2. Automatic summary at 70% of the context window ---
+            # --- 5-b2. Automatic summary at the configured percent ---
             # Pre-flight only (once per run): when the estimated prompt
-            # reaches 70% of the model window, summarize first and rebuild
+            # reaches summary_percent of the model window, summarize first and rebuild
             # the messages so this same turn continues with the summary
             # loaded. A failure never blocks the turn: it continues with
             # the originally built messages.
@@ -827,7 +831,7 @@ class AgentLoop:
                     _estimated = sum(
                         _estimate_content_tokens(m.get("content")) for m in messages
                     )
-                    if _window and _estimated >= int(_window * 0.7):
+                    if _window and _estimated >= int(_window * (summary_percent / 100)):
                         # Let the UI show the "Resumiendo..." typing while
                         # the summary call runs (stream is silent until the
                         # LLM answers).

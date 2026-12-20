@@ -21,7 +21,8 @@ interface ConfigTabProps {
   maxIterations: number;
   onMaxIterationsChange: (value: number) => void;
   summaryMode: "auto" | "manual";
-  onSummaryConfigChange: (mode: "auto" | "manual") => void;
+  summaryPercent: number;
+  onSummaryConfigChange: (mode: "auto" | "manual", percent: number) => void;
   configSaveError: string | null;
 }
 
@@ -85,6 +86,7 @@ export function ConfigTab({
   maxIterations,
   onMaxIterationsChange,
   summaryMode,
+  summaryPercent,
   onSummaryConfigChange,
   configSaveError,
 }: ConfigTabProps) {
@@ -97,6 +99,7 @@ export function ConfigTab({
   const [maxTurns, setMaxTurns] = useState<number>(contextWindowTurns);
   const [maxIterationsState, setMaxIterationsState] = useState<number>(maxIterations);
   const [summaryModeState, setSummaryModeState] = useState<"auto" | "manual">(summaryMode);
+  const [summaryPercentState, setSummaryPercentState] = useState<number>(summaryPercent);
   const [loading, setLoading] = useState(true);
   const [savingModel, setSavingModel] = useState(false);
 
@@ -436,6 +439,10 @@ export function ConfigTab({
   useEffect(() => {
     setSummaryModeState(summaryMode);
   }, [summaryMode, sessionId]);
+
+  useEffect(() => {
+    setSummaryPercentState(summaryPercent);
+  }, [summaryPercent, sessionId]);
 
   useEffect(() => {
     load();
@@ -789,7 +796,11 @@ export function ConfigTab({
   };
 
   const handleSaveSummary = () => {
-    onSummaryConfigChange(summaryModeState);
+    const percent = Number.isInteger(summaryPercentState)
+      ? Math.min(70, Math.max(30, summaryPercentState))
+      : 70;
+    setSummaryPercentState(percent);
+    onSummaryConfigChange(summaryModeState, percent);
   };
 
   /* ---- decision model handlers (independent from chat models) ---- */
@@ -1833,7 +1844,7 @@ export function ConfigTab({
           Resumen de conversación
         </div>
         <p className="text-[11px] text-app-text-secondary mt-1">
-          Automático: al llegar al 70% de la ventana del modelo se resume solo. Manual: solo con /resumen.
+          Automático: al llegar al porcentaje indicado de la ventana del modelo se resume solo. Manual: solo con /resumen.
         </p>
         <select
           value={summaryModeState}
@@ -1843,8 +1854,29 @@ export function ConfigTab({
           <option value="auto">Automático</option>
           <option value="manual">Manual</option>
         </select>
+        {summaryModeState === "auto" && (
+          <div className="flex gap-2 mt-2">
+            <Input
+              type="number"
+              min={30}
+              max={70}
+              step={1}
+              value={summaryPercentState}
+              onChange={(e) => {
+                const v = Number(e.target.value);
+                setSummaryPercentState(Number.isInteger(v) ? v : 70);
+              }}
+              onBlur={() => {
+                setSummaryPercentState((prev) =>
+                  Number.isInteger(prev) ? Math.min(70, Math.max(30, prev)) : 70
+                );
+              }}
+              className="flex-1"
+            />
+          </div>
+        )}
         <div className="flex gap-2 mt-2">
-          <Button onClick={handleSaveSummary} variant="gradient" disabled={summaryModeState === summaryMode}>
+          <Button onClick={handleSaveSummary} variant="gradient" disabled={summaryModeState === summaryMode && summaryPercentState === summaryPercent}>
             Guardar
           </Button>
         </div>

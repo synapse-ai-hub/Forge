@@ -24,7 +24,7 @@ export interface SessionChatConfig {
   context_window: {
     max_turns: number;
     summary_mode: "auto" | "manual";
-
+    summary_percent: number;
   };
   model: {
     provider: string;
@@ -50,7 +50,7 @@ export interface SessionChatConfig {
 export const DEFAULT_SESSION_CHAT_CONFIG: SessionChatConfig = {
   version: 1,
   target: { type: "router", name: null },
-  context_window: { max_turns: -1, summary_mode: "manual" },
+  context_window: { max_turns: -1, summary_mode: "manual", summary_percent: 70 },
   model: {
     provider: "google",
     model: "gemini-3.5-flash-lite",

@@ -1,4 +1,4 @@
-"""Settable settings commands: parameters, router, decision, verbose, limit."""
+"""Settable settings commands: parameters, router, decision, verbose, limit, summary."""
 
 from __future__ import annotations
 
@@ -50,7 +50,7 @@ async def _emit_config_changed() -> None:
 
 
 class SettingsCommandsMixin:
-    """``/parametros``, ``/router``, ``/decision``, ``/verbose`` and ``/limite``."""
+    """``/parametros``, ``/router``, ``/decision``, ``/verbose``, ``/limite`` and ``/resumen``."""
 
     async def _cmd_parametros(self, chat_id: int, arg: str | None = None) -> None:
         """Answer ``/parametros``: show or set the session model parameters.
@@ -361,3 +361,99 @@ class SettingsCommandsMixin:
         except Exception as exc:
             logger.warning("No se pudo emitir telegram_command: %s", exc)
         await self.send_message(chat_id, f"Límite de turnos: {max_turns}.")
+
+    async def _cmd_resumen(self, chat_id: int, arg: str | None = None) -> None:
+        """Answer ``/resumen``: show or set the conversation summary config.
+
+        Same as the web UI: the per-session ``context_window.summary_mode``
+        and ``context_window.summary_percent`` of the active session,
+        persisted with ``PUT /api/sessions/{id}/config``.
+
+        Args:
+            chat_id: Telegram chat id.
+            arg: Optional ``"auto"``, ``"manual"`` or a percent between
+                30 and 70; when None the summary config is shown.
+        """
+        from backend.agent.utils.chat_helpers import read_chat_config
+
+        sid = self._active_session(chat_id)
+        if sid:
+            self._clear_pending(chat_id)
+            try:
+                cfg = read_chat_config(sid, None)
+            except Exception as exc:
+                logger.warning("No se pudo leer chat_config: %s", exc)
+                await self.send_message(chat_id, "No se pudo leer la configuración de la sesión.")
+                return
+        else:
+            try:
+                cfg = self._pending_config(chat_id)
+            except Exception as exc:
+                logger.warning("No se pudo leer el pendiente: %s", exc)
+                await self.send_message(chat_id, "No se pudo leer la configuración.")
+                return
+        if not arg:
+            message = (
+                f"Resumen: {cfg.context_window.summary_mode}. "
+                f"Porcentaje: {cfg.context_window.summary_percent}%."
+            )
+            if not sid:
+                message += " Sin sesión activa: se guarda y se aplica al crear la sesión con el primer mensaje."
+            await self.send_message(chat_id, message)
+            return
+        choice = arg.strip().lower()
+        percent: int | None = None
+        if choice in ("auto", "manual"):
+            cfg.context_window.summary_mode = choice
+        else:
+            try:
+                percent = int(choice)
+            except ValueError:
+                await self.send_message(chat_id, "Usá: /resumen auto|manual|<porcentaje entre 30 y 70>.")
+                return
+            if percent < 30 or percent > 70:
+                await self.send_message(chat_id, "Usá: /resumen auto|manual|<porcentaje entre 30 y 70>.")
+                return
+            cfg.context_window.summary_percent = percent
+        if not sid:
+            self._save_pending(chat_id, cfg)
+            await self._emit_pending(chat_id)
+            if percent is not None:
+                await self.send_message(
+                    chat_id,
+                    f"Porcentaje de resumen guardado sin sesión: {percent}%. "
+                    "Se aplicará al crear la sesión con el primer mensaje.",
+                )
+            else:
+                await self.send_message(
+                    chat_id,
+                    f"Resumen guardado sin sesión: {choice}. "
+                    "Se aplicará al crear la sesión con el primer mensaje.",
+                )
+            return
+        try:
+            from backend.routes.sessions import update_session_config
+
+            result = _payload(await update_session_config(sid, cfg))
+        except Exception as exc:
+            logger.warning("No se pudo guardar el resumen: %s", exc)
+            await self.send_message(chat_id, f"No se pudo guardar el resumen: {exc}")
+            return
+        if result.get("status") != "success":
+            await self.send_message(chat_id, result.get("message") or "No se pudo guardar el resumen.")
+            return
+        try:
+            from backend.event_bus import event_bus
+
+            await event_bus.emit({
+                "type": "telegram_command",
+                "command": "resumen",
+                "session_id": sid,
+                "chat_id": chat_id,
+            })
+        except Exception as exc:
+            logger.warning("No se pudo emitir telegram_command: %s", exc)
+        if percent is not None:
+            await self.send_message(chat_id, f"Porcentaje de resumen: {percent}%.")
+        else:
+            await self.send_message(chat_id, f"Resumen: {choice}.")

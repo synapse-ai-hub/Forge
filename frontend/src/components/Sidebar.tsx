@@ -254,12 +254,14 @@ export function Sidebar({
               onChatConfigChange({ ...chatConfig, max_iterations: value })
             }
             summaryMode={chatConfig.context_window.summary_mode}
-            onSummaryConfigChange={(mode) =>
+            summaryPercent={chatConfig.context_window.summary_percent}
+            onSummaryConfigChange={(mode, percent) =>
               onChatConfigChange({
                 ...chatConfig,
                 context_window: {
                   ...chatConfig.context_window,
                   summary_mode: mode,
+                  summary_percent: percent,
                 },
               })
             }

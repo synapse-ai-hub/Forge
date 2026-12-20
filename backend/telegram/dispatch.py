@@ -490,6 +490,8 @@ class DispatchMixin:
             await self._cmd_verbose(chat_id, arg or None)
         elif cmd == "/limite":
             await self._cmd_limite(chat_id, arg or None)
+        elif cmd == "/resumen":
+            await self._cmd_resumen(chat_id, arg or None)
         elif cmd == "/feedback":
             await self._cmd_feedback(chat_id, arg or None)
         elif cmd == "/exportar":

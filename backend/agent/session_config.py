@@ -68,6 +68,7 @@ class SessionContextWindow(BaseModel):
 
     max_turns: int = -1
     summary_mode: Literal["auto", "manual"] = "manual"
+    summary_percent: int = 70
 
     @field_validator("max_turns")
     @classmethod
@@ -99,6 +100,24 @@ class SessionContextWindow(BaseModel):
             ``"auto"`` or ``"manual"`` (default for anything else).
         """
         return summary_mode if summary_mode in ("auto", "manual") else "manual"
+
+    @field_validator("summary_percent", mode="before")
+    @classmethod
+    def validate_summary_percent(cls, summary_percent: Any) -> Any:
+        """Clamp the automatic summary threshold to the 30-70 range.
+
+        Args:
+            summary_percent: Raw percent value from persisted config.
+
+        Returns:
+            The percent clamped to 30-70, or 70 for boolean input.
+            Non-integer raw values pass through to the core validation.
+        """
+        if isinstance(summary_percent, bool):
+            return 70
+        if isinstance(summary_percent, int):
+            return max(30, min(70, summary_percent))
+        return summary_percent
 
 
 class SessionChatConfig(BaseModel):

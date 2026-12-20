@@ -746,7 +746,7 @@ Sos el coordinador de soporte. Recibís el reclamo, pedís los datos...
           <h3>Modo automático y manual</h3>
           <p>En la pestaña <strong>Configuración</strong>, sección <strong>Resumen de conversación</strong>, elegís el modo:</p>
           <ul>
-            <li><strong>Automático</strong>: al llegar al 70% de la ventana de contexto del modelo, el sistema resume solo antes de responder.</li>
+            <li><strong>Automático</strong>: al llegar al porcentaje configurado (entre 30% y 70%) de la ventana de contexto del modelo, el sistema resume solo antes de responder.</li>
             <li><strong>Manual</strong>: el resumen solo se genera cuando lo pedís.</li>
           </ul>
           <p>En ambos modos podés forzar un resumen en cualquier momento desde el textarea: escribí <code>/</code>, elegí <strong>resumen</strong> en el desplegable y confirmá. El comando funciona igual en modo automático y en manual.</p>
@@ -808,6 +808,7 @@ Sos el coordinador de soporte. Recibís el reclamo, pedís los datos...
               <tr><td><code>/decision</code></td><td>Ver, elegir u on/off del modelo de decisión.</td></tr>
               <tr><td><code>/verbose</code></td><td>Ver o cambiar verbose (on|off).</td></tr>
               <tr><td><code>/limite</code></td><td>Ver o cambiar límite de turnos.</td></tr>
+              <tr><td><code>/resumen</code></td><td>Ver o cambiar resumen (auto|manual|porcentaje).</td></tr>
               <tr><td><code>/feedback</code></td><td>Calificar respuesta (up|down [turno]).</td></tr>
               <tr><td><code>/exportar</code></td><td>Exportar conversación como archivo.</td></tr>
               <tr><td><code>/historial</code></td><td>Ver últimos turnos.</td></tr>
@@ -829,7 +830,7 @@ Sos el coordinador de soporte. Recibís el reclamo, pedís los datos...
               <tr><td><code>/ayuda</code></td><td>Mostrar ayuda (también /help).</td></tr>
             </tbody>
           </table>
-          <p>Los comandos usan un sistema de <strong>pregunta y respuesta</strong>: el bot muestra la lista numerada y espera que respondas con el número o el texto. Si algo falla, se ofrece reintentar; con <code>/cancelar</code> (o <code>c</code>) se aborta la espera. Sin sesión activa, <code>/recursos</code>, <code>/agente</code>, <code>/proveedor</code>, <code>/modelo</code>, <code>/parametros</code> y <code>/limite</code> se guardan y se aplican al crear la sesión con el primer mensaje.</p>
+          <p>Los comandos usan un sistema de <strong>pregunta y respuesta</strong>: el bot muestra la lista numerada y espera que respondas con el número o el texto. Si algo falla, se ofrece reintentar; con <code>/cancelar</code> (o <code>c</code>) se aborta la espera. Sin sesión activa, <code>/recursos</code>, <code>/agente</code>, <code>/proveedor</code>, <code>/modelo</code>, <code>/parametros</code>, <code>/limite</code> y <code>/resumen</code> se guardan y se aplican al crear la sesión con el primer mensaje.</p>
           <h3>Creación de skills, tools, agentes, MCP y RAG por Telegram</h3>
           <p>El bot detecta la intención de crear (por ejemplo, "crear skill", "crear tool", "crear agente", "crear mcp" o "crear rag") y entra en un <strong>modo de creación</strong>:</p>
           <ul>
