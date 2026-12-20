@@ -2313,32 +2313,32 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
         key="session-summary"
         className="rounded-xl border border-app-border bg-app-bg-tertiary"
       >
-        <button
-          type="button"
-          onClick={() => setSummaryOpen((v) => !v)}
-          className="flex w-full items-center gap-2 px-4 py-3 text-left text-sm font-medium text-app-text"
-          aria-expanded={summaryOpen}
-        >
-          <ChevronDown
-            className={`h-4 w-4 shrink-0 transition-transform ${summaryOpen ? "rotate-180" : ""}`}
-          />
-          Resumen
-        </button>
+        <div className="flex items-center gap-2 px-4 py-3">
+          <button
+            type="button"
+            onClick={() => setSummaryOpen((v) => !v)}
+            className="flex flex-1 items-center gap-2 text-left text-sm font-medium text-app-text"
+            aria-expanded={summaryOpen}
+          >
+            <ChevronDown
+              className={`h-4 w-4 shrink-0 transition-transform ${summaryOpen ? "rotate-180" : ""}`}
+            />
+            Resumen
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard?.writeText(summary.content || "");
+            }}
+            className="inline-flex items-center gap-1 rounded-full border border-app-primary/20 bg-app-primary/10 px-2 py-1 text-[11px] text-app-primary transition-colors hover:bg-app-primary/15"
+          >
+            <Copy size={12} />
+            Copiar
+          </button>
+        </div>
         {summaryOpen && (
           <div className="px-4 pb-4 text-sm text-app-text-secondary">
             <MarkdownRenderer content={summary.content} />
-            <div className="mt-2 flex items-stretch gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  navigator.clipboard?.writeText(summary.content || "");
-                }}
-                className="inline-flex items-center gap-1 rounded-full border border-app-primary/20 bg-app-primary/10 px-2 py-1 text-[11px] text-app-primary transition-colors hover:bg-app-primary/15"
-              >
-                <Copy size={12} />
-                Copiar
-              </button>
-            </div>
           </div>
         )}
       </div>
