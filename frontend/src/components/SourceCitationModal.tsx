@@ -64,7 +64,7 @@ export function SourceCitationModal({ source, index, onClose }: SourceCitationMo
   // chunk text is fetched on demand from Chroma when the modal opens.
   // Legacy turns may still carry an inline excerpt: use it as fallback.
   useEffect(() => {
-    if (!open || hasSafeUrl) return;
+    if (!open) return;
     if (source?.excerpt) {
       setChunkText(source.excerpt);
       return;
@@ -114,39 +114,30 @@ export function SourceCitationModal({ source, index, onClose }: SourceCitationMo
           </DialogDescription>
         </DialogHeader>
         <div className="min-h-0 flex-1 overflow-y-auto pt-1">
-        {hasSafeUrl && source?.url ? (
-          <div className="space-y-3">
-            <a
-              href={source.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              referrerPolicy="no-referrer"
-              title={`Abrir ${source.url}`}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium
-                         bg-app-primary/10 border border-app-primary/20 text-app-primary
-                         hover:bg-app-primary/20 hover:underline transition-colors"
-            >
-              <ExternalLink size={14} className="shrink-0" aria-hidden="true" />
-              <span className="truncate max-w-[420px]">Abrir enlace</span>
-            </a>
-            <p className="text-xs text-app-text-secondary break-all">{source.url}</p>
-            <iframe
-              src={source.url}
-              title={referenceLabel || "Vista previa de la fuente"}
-              referrerPolicy="no-referrer"
-              className="w-full h-80 rounded-lg border border-app-border bg-white"
-              sandbox="allow-popups"
-            />
-          </div>
-        ) : (
-          <div className="space-y-2">
-            <div className="bg-app-bg-tertiary p-3 rounded-lg overflow-x-auto whitespace-pre-wrap break-words text-sm text-app-text border border-app-border">
-              {loadingChunk
-                ? "Cargando contenido de la fuente…"
-                : chunkText || "Sin contenido disponible para esta fuente."}
+        <div className="space-y-2">
+          {hasSafeUrl && source?.url && (
+            <div className="flex flex-wrap items-center gap-2">
+              <a
+                href={source.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                referrerPolicy="no-referrer"
+                title={`Abrir ${source.url}`}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium
+                           bg-app-primary/10 border border-app-primary/20 text-app-primary
+                           hover:bg-app-primary/20 hover:underline transition-colors"
+              >
+                <ExternalLink size={14} className="shrink-0" aria-hidden="true" />
+                <span className="truncate max-w-[420px]">Abrir enlace</span>
+              </a>
             </div>
+          )}
+          <div className="bg-app-bg-tertiary p-3 rounded-lg overflow-x-auto whitespace-pre-wrap break-words text-sm text-app-text border border-app-border">
+            {loadingChunk
+              ? "Cargando contenido de la fuente…"
+              : chunkText || "Sin contenido disponible para esta fuente."}
           </div>
-        )}
+        </div>
         </div>
       </DialogContent>
     </Dialog>

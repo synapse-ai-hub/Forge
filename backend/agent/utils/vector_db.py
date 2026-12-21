@@ -25,7 +25,9 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import random
 import sqlite3
+import threading
 import time
 from datetime import datetime
 from typing import Any, AsyncIterator, Callable
@@ -40,12 +42,30 @@ from backend.agent.utils.error_logger import log_error
 logger = logging.getLogger(__name__)
 
 _DEFAULT_MODEL = "gemini-embedding-2"
-# Presupuesto por request de embeddings: ~30000 tokens de cuota por minuto
-# a ~3 chars/token, con margen. Se acumulan chunks enteros hasta el tope.
-_EMBED_BATCH_CHAR_BUDGET = 100000
+# Presupuesto por request de embeddings: 85000 caracteres (~21000-28000
+# tokens a 4-3 chars/token), siempre por debajo de la cuota free de
+# 30K TPM. Se acumulan chunks enteros hasta el tope.
+_EMBED_BATCH_CHAR_BUDGET = 85000
 # Tope de textos por request: la API batchEmbedContents acepta como máximo
 # 100 requests por llamada. Se aplica junto al presupuesto por caracteres.
 _EMBED_BATCH_MAX_TEXTS = 100
+# Pacing contra la cuota free por minuto (30K TPM / 100 RPM): ventana de
+# 60s con presupuestos conservadores (25000 tokens estimados y 90
+# requests) y jitter en la espera.
+_EMBED_TPM_BUDGET = 25000
+_EMBED_RPM_BUDGET = 90
+_EMBED_WINDOW_SECONDS = 60.0
+# Reintentos ante fallos transitorios (429/503) con backoff exponencial.
+_EMBED_MAX_RETRIES = 4
+_EMBED_RETRY_BASE_SECONDS = 2.0
+_EMBED_TRANSIENT_MARKERS = (
+    "429",
+    "rate limit",
+    "too many requests",
+    "resource exhausted",
+    "503",
+    "unavailable",
+)
 
 
 def _valid_source_number(value: Any) -> int | None:
@@ -214,7 +234,9 @@ class GeminiEmbeddingFunction(EmbeddingFunction[Documents]):
     (``_EMBED_BATCH_CHAR_BUDGET``, whole texts only) and by count
     (``_EMBED_BATCH_MAX_TEXTS``, API limit) to
     ``client.models.embed_content`` using the ``google-genai`` SDK
-    and returns the resulting vectors.
+    and returns the resulting vectors. Calls are paced against the
+    free-tier per-minute token budget and transient failures are
+    retried with exponential backoff plus jitter.
 
     Attributes:
         model_name: Gemini embedding model identifier.
@@ -233,6 +255,10 @@ class GeminiEmbeddingFunction(EmbeddingFunction[Documents]):
         self.client = genai.Client(
             api_key=api_key, http_options={"api_version": "v1beta"}
         )
+        self._pace_lock = threading.Lock()
+        self._window_start = 0.0
+        self._window_tokens = 0
+        self._window_requests = 0
 
     def __call__(self, input: Documents) -> Embeddings:
         """Embed a batch of documents.
@@ -246,18 +272,11 @@ class GeminiEmbeddingFunction(EmbeddingFunction[Documents]):
         Raises:
             RuntimeError: If the Gemini API call fails.
         """
-        from google.genai import types
-
         vectors: list[list[float]] = []
         try:
             for batch in split_char_batches(list(input)):
-                resp = self.client.models.embed_content(
-                    model=self.model_name,
-                    contents=[
-                        types.Content(parts=[types.Part.from_text(text=text)])
-                        for text in batch
-                    ],
-                )
+                self._wait_for_budget(sum(len(t) for t in batch) // 4)
+                resp = self._embed_batch_with_retry(batch)
                 embeddings = resp.embeddings or []
                 if len(embeddings) != len(batch):
                     raise RuntimeError(
@@ -269,6 +288,88 @@ class GeminiEmbeddingFunction(EmbeddingFunction[Documents]):
             logger.error("Error llamando a Gemini embeddings: %s", e)
             raise RuntimeError(f"No se pudieron generar los embeddings: {e}") from e
         return vectors
+
+    def _wait_for_budget(self, est_tokens: int) -> None:
+        """Sleep until the per-minute token budget allows this batch.
+
+        Args:
+            est_tokens: Estimated tokens of the upcoming batch.
+        """
+        while True:
+            with self._pace_lock:
+                now = time.monotonic()
+                if now - self._window_start >= _EMBED_WINDOW_SECONDS:
+                    self._window_start = now
+                    self._window_tokens = 0
+                    self._window_requests = 0
+                if (
+                    (
+                        self._window_tokens + est_tokens <= _EMBED_TPM_BUDGET
+                        or self._window_tokens == 0
+                    )
+                    and self._window_requests < _EMBED_RPM_BUDGET
+                ):
+                    self._window_tokens += est_tokens
+                    self._window_requests += 1
+                    return
+                wait = _EMBED_WINDOW_SECONDS - (now - self._window_start)
+            time.sleep(max(0.1, wait * random.uniform(0.9, 1.1)))
+
+    def _embed_batch_with_retry(self, batch: list[str]) -> Any:
+        """Embed one batch, retrying transient failures with backoff + jitter.
+
+        Args:
+            batch: Texts to embed.
+
+        Returns:
+            The embed_content response.
+
+        Raises:
+            Exception: The last failure when it is not transient or
+                retries are exhausted.
+        """
+        from google.genai import types
+
+        return self._call_embed_with_retry(
+            lambda: self.client.models.embed_content(
+                model=self.model_name,
+                contents=[
+                    types.Content(parts=[types.Part.from_text(text=text)])
+                    for text in batch
+                ],
+            )
+        )
+
+    def _call_embed_with_retry(self, call: Callable[[], Any]) -> Any:
+        """Run an embed_content call, retrying transient failures.
+
+        Args:
+            call: Zero-argument callable performing the API call.
+
+        Returns:
+            Whatever the call returns.
+
+        Raises:
+            Exception: The last failure when it is not transient or
+                retries are exhausted.
+        """
+        delay = _EMBED_RETRY_BASE_SECONDS
+        for attempt in range(_EMBED_MAX_RETRIES + 1):
+            try:
+                return call()
+            except Exception as exc:
+                message = str(exc).lower()
+                transient = any(m in message for m in _EMBED_TRANSIENT_MARKERS)
+                if not transient or attempt == _EMBED_MAX_RETRIES:
+                    raise
+                sleep_s = delay * random.uniform(0.8, 1.2)
+                logger.warning(
+                    "Embedding fallo (intento %d/%d), reintentando en %.1fs: %s",
+                    attempt + 1, _EMBED_MAX_RETRIES, sleep_s, exc,
+                )
+                time.sleep(sleep_s)
+                delay *= 2
+        raise RuntimeError("Unreachable: embedding retry loop exhausted.")
 
     def embed_multimodal(
         self,
@@ -304,9 +405,13 @@ class GeminiEmbeddingFunction(EmbeddingFunction[Documents]):
                             mime_type=mime or "application/octet-stream",
                         )
                     )
-            resp = self.client.models.embed_content(
-                model=self.model_name,
-                contents=[types.Content(parts=parts)],
+            est_tokens = len(text or "") // 4 + 1000 * len(media or [])
+            self._wait_for_budget(est_tokens)
+            resp = self._call_embed_with_retry(
+                lambda: self.client.models.embed_content(
+                    model=self.model_name,
+                    contents=[types.Content(parts=parts)],
+                )
             )
             embeddings = resp.embeddings or []
             if not embeddings or not embeddings[0].values:
@@ -830,8 +935,8 @@ class VectorDB:
         documents: list[str],
         metadatas: list[dict[str, Any]] | None = None,
         batch_char_budget: int = _EMBED_BATCH_CHAR_BUDGET,
-        pace_seconds: float = 60.0,
-        safety_seconds: float = 2.0,
+        pace_seconds: float = 0.0,
+        safety_seconds: float = 0.0,
         max_retries: int = 2,
         should_cancel: Callable[[], bool] | None = None,
     ) -> AsyncIterator[dict[str, Any]]:

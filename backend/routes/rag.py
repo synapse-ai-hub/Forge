@@ -503,6 +503,27 @@ async def list_sources(name: str) -> dict:
         return make_error_response(message="No se pudieron listar las fuentes.")
 
 
+def _stored_source_pairs(
+    db: VectorDB, name: str, where: dict[str, Any]
+) -> set[tuple[Any, str]]:
+    """Return the (chunk_number, document) pairs already stored for a source.
+
+    Args:
+        db: The vector database.
+        name: Collection name.
+        where: Metadata filter identifying the source (filename or url).
+
+    Returns:
+        Set of (chunk_number, document) pairs stored for that source.
+    """
+    data = db.get_documents(name, where=where)
+    pairs: set[tuple[Any, str]] = set()
+    for doc, meta in zip(data.get("documents") or [], data.get("metadatas") or []):
+        if isinstance(meta, dict) and isinstance(doc, str):
+            pairs.add((meta.get("chunk_number"), doc))
+    return pairs
+
+
 def _get_chunk_sync(db: VectorDB, name: str, chunk_id: str) -> dict[str, Any] | None:
     """Fetch one chunk document with its metadata (blocking).
 
@@ -956,6 +977,15 @@ async def upload_files(
 
                 content_bytes = bytes(content_buffer)
                 if media_kind is not None:
+                    # Source-level dedup: same filename already indexed.
+                    stored_pairs = await asyncio.to_thread(
+                        _stored_source_pairs, db, name, {"filename": filename}
+                    )
+                    if stored_pairs:
+                        resultados.append(
+                            {"filename": filename, "chunks": len(stored_pairs)}
+                        )
+                        continue
                     yield f"data: {json.dumps({'type': 'file', 'filename': filename, 'batches': 1, 'chunks': 1, 'upload_id': upload_id}, ensure_ascii=False)}\n\n"
                     try:
                         media_error = await _index_media_file(
@@ -1027,6 +1057,25 @@ async def upload_files(
                     }
                     for c in chunks
                 ]
+
+                # Source-level dedup by filename: if this file is already
+                # indexed (with any chunking), skip it. A strict subset of
+                # the expected chunks means a partial upload of this same
+                # chunking -> fall through so the batched add resumes it.
+                stored_pairs = await asyncio.to_thread(
+                    _stored_source_pairs, db, name, {"filename": filename}
+                )
+                expected_pairs = {
+                    (c["chunk_number"], c["chunk_text"]) for c in chunks
+                }
+                if stored_pairs and (
+                    not stored_pairs.issubset(expected_pairs)
+                    or len(stored_pairs) >= len(expected_pairs)
+                ):
+                    resultados.append(
+                        {"filename": filename, "chunks": len(stored_pairs)}
+                    )
+                    continue
 
                 n_batches = len(split_char_batches(documents))
                 yield f"data: {json.dumps({'type': 'file', 'filename': filename, 'batches': n_batches, 'chunks': len(chunks), 'upload_id': upload_id}, ensure_ascii=False)}\n\n"
@@ -1221,7 +1270,16 @@ async def add_url(name: str, req: AddUrlRequest) -> dict:
                 message="No se generaron chunks para la URL."
             )
 
-        ids = [c["chunk_id"] for c in chunks]
+        # Stable ids (same scheme as file uploads) so re-adding the same
+        # page with the same chunking params is detected as duplicate and
+        # already-stored chunks are not re-embedded.
+        ids = [
+            stable_chunk_id(
+                url, chunk_size_chars, overlap_chars,
+                c["chunk_number"], c["chunk_text"],
+            )
+            for c in chunks
+        ]
         documents = [c["chunk_text"] for c in chunks]
         metadatas = []
         for c in chunks:
@@ -1233,26 +1291,73 @@ async def add_url(name: str, req: AddUrlRequest) -> dict:
             }
             metadatas.append(meta)
 
-        _url_t0 = time.time()
-        await asyncio.to_thread(db.add_documents, name, ids=ids, documents=documents, metadatas=metadatas)
-        _url_duration = round(time.time() - _url_t0, 2)
-        # Track the embedding-model call in SQLite (one row with the
-        # embedded chunk count). Never breaks the flow.
-        try:
-            from backend.agent.utils.spend_handler import record_external_usage
-
-            record_external_usage(
-                "embedding", "google", db.embed_func.model_name, len(documents),
-                duration=_url_duration,
-                prompt_tokens=db.embed_func.count_tokens(documents),
+        # Source-level dedup by URL: if this page is already indexed (with
+        # any chunking), skip it. A strict subset of the expected chunks
+        # means a partial add of this same chunking -> resume below.
+        stored_pairs = await asyncio.to_thread(
+            _stored_source_pairs, db, name, {"url": url}
+        )
+        expected_pairs = {(c["chunk_number"], c["chunk_text"]) for c in chunks}
+        if stored_pairs and (
+            not stored_pairs.issubset(expected_pairs)
+            or len(stored_pairs) >= len(expected_pairs)
+        ):
+            return validate_response(
+                make_success_response(
+                    message=f"La página ya estaba en '{name}' (sin cambios).",
+                    data={
+                        "url": url,
+                        "chunks": len(stored_pairs),
+                        "added": 0,
+                        "existing": len(stored_pairs),
+                    },
+                    usage=zero_usage(),
+                )
             )
-        except Exception:
-            pass
 
+        existing = await asyncio.to_thread(db.existing_ids, name, ids)
+        pending = [
+            (doc_id, doc, meta)
+            for doc_id, doc, meta in zip(ids, documents, metadatas)
+            if doc_id not in existing
+        ]
+
+        if pending:
+            new_ids = [doc_id for doc_id, _, _ in pending]
+            new_documents = [doc for _, doc, _ in pending]
+            new_metadatas = [meta for _, _, meta in pending]
+            _url_t0 = time.time()
+            await asyncio.to_thread(
+                db.add_documents, name,
+                ids=new_ids, documents=new_documents, metadatas=new_metadatas,
+            )
+            _url_duration = round(time.time() - _url_t0, 2)
+            # Track the embedding-model call in SQLite (one row with the
+            # embedded chunk count). Never breaks the flow.
+            try:
+                from backend.agent.utils.spend_handler import record_external_usage
+
+                record_external_usage(
+                    "embedding", "google", db.embed_func.model_name, len(new_documents),
+                    duration=_url_duration,
+                    prompt_tokens=db.embed_func.count_tokens(new_documents),
+                )
+            except Exception:
+                pass
+
+        if pending:
+            message = f"Página web agregada a '{name}'."
+        else:
+            message = f"La página ya estaba en '{name}' (sin cambios)."
         return validate_response(
             make_success_response(
-                message=f"Página web agregada a '{name}'.",
-                data={"url": url, "chunks": len(chunks)},
+                message=message,
+                data={
+                    "url": url,
+                    "chunks": len(chunks),
+                    "added": len(pending),
+                    "existing": len(existing),
+                },
                 usage=zero_usage(),
             )
         )

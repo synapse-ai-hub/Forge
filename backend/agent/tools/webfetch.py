@@ -61,23 +61,23 @@ class WebfetchMixin:
                 if format == "html":
                     return make_success_response(
                         message="Content fetched successfully.",
-                        data=content[:10000],
+                        data=content,
                         usage=zero_usage(),
                     )
                 if format == "text":
                     text = re.sub(r"<[^>]+>", "", content)
                     return make_success_response(
                         message="Content fetched successfully.",
-                        data=text[:10000],
+                        data=text,
                         usage=zero_usage(),
                     )
 
                 # Markdown
                 try:
-                
+
                     converter = html2text.HTML2Text()
                     converter.body_width = 0
-                    md = converter.handle(content)[:10000]
+                    md = converter.handle(content)
                     return make_success_response(
                         message="Content fetched successfully.",
                         data=md,
@@ -89,7 +89,7 @@ class WebfetchMixin:
                     text = re.sub(r"<[^>]+>", "", content)
                     return make_success_response(
                         message="Content fetched successfully (html2text not available, using text fallback).",
-                        data=text[:10000],
+                        data=text,
                         usage=zero_usage(),
                     )
             except Exception as e:
