@@ -32,6 +32,7 @@ import {
   Trash2,
   ChevronDown,
   Copy,
+  Pencil,
 } from "lucide-react";
 import LogoImage from "../assets/logo_cliente.png";
 import chatService from "../services/chatService";
@@ -350,11 +351,27 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   // server-side auto-summary): drives the "Resumiendo..." typing.
   const [summarizing, setSummarizing] = useState(false);
   const [summaryOpen, setSummaryOpen] = useState(false);
+  // In-place summary editing: the summary text itself becomes editable
+  // (no textarea); only the content changes, never the spend.
+  const [summaryEditing, setSummaryEditing] = useState(false);
+  const [summaryConfirmDelete, setSummaryConfirmDelete] = useState(false);
+  const [summaryBusy, setSummaryBusy] = useState(false);
+  const summaryEditRef = useRef<HTMLDivElement | null>(null);
   // A summary error belongs to the session that produced it.
   useEffect(() => {
     setSummaryError(null);
     setSummaryOpen(false);
+    setSummaryEditing(false);
+    setSummaryConfirmDelete(false);
+    setSummaryBusy(false);
   }, [sessionId]);
+  // Seed the editable region with the current summary text.
+  useEffect(() => {
+    if (summaryEditing && summaryEditRef.current) {
+      summaryEditRef.current.textContent = summary?.content ?? "";
+      summaryEditRef.current.focus();
+    }
+  }, [summaryEditing]);
   const [isRecordingAudio, setIsRecordingAudio] = useState(false);
   const [isProcessingAudio, setIsProcessingAudio] = useState(false);
   const [recordedAudioFile, setRecordedAudioFile] = useState<File | null>(null);
@@ -2308,6 +2325,40 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       />
     ));
     if (!summary?.content) return rows;
+    const handleSaveSummaryEdit = async (): Promise<void> => {
+      if (!sessionId || summary.turn_number == null || summaryBusy) return;
+      const text = summaryEditRef.current?.innerText ?? "";
+      setSummaryBusy(true);
+      try {
+        await sessionService.updateSummary(sessionId, summary.turn_number, text);
+        setSummaryEditing(false);
+        await onSummaryAvailable?.();
+      } catch (err) {
+        console.error("Error guardando el resumen editado:", err);
+        setSummaryError(
+          err instanceof Error ? err.message : "No se pudo guardar el resumen.",
+        );
+      } finally {
+        setSummaryBusy(false);
+      }
+    };
+    const handleConfirmDeleteSummary = async (): Promise<void> => {
+      if (!sessionId || summary.turn_number == null || summaryBusy) return;
+      setSummaryBusy(true);
+      try {
+        await sessionService.deleteSummary(sessionId, summary.turn_number);
+        setSummaryConfirmDelete(false);
+        setSummaryEditing(false);
+        await onSummaryAvailable?.();
+      } catch (err) {
+        console.error("Error eliminando el resumen:", err);
+        setSummaryError(
+          err instanceof Error ? err.message : "No se pudo eliminar el resumen.",
+        );
+      } finally {
+        setSummaryBusy(false);
+      }
+    };
     const summaryBlock = (
       <div
         key="session-summary"
@@ -2325,20 +2376,96 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
             />
             Resumen
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              navigator.clipboard?.writeText(summary.content || "");
-            }}
-            className="inline-flex items-center gap-1 rounded-full border border-app-primary/20 bg-app-primary/10 px-2 py-1 text-[11px] text-app-primary transition-colors hover:bg-app-primary/15"
-          >
-            <Copy size={12} />
-            Copiar
-          </button>
+          {summaryConfirmDelete ? (
+            <>
+              <span className="text-[11px] text-app-text-secondary">
+                ¿Eliminar resumen?
+              </span>
+              <button
+                type="button"
+                disabled={summaryBusy}
+                onClick={handleConfirmDeleteSummary}
+                className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/10 px-2 py-1 text-[11px] text-red-600 transition-colors hover:bg-red-500/15 disabled:opacity-50"
+              >
+                Sí
+              </button>
+              <button
+                type="button"
+                disabled={summaryBusy}
+                onClick={() => setSummaryConfirmDelete(false)}
+                className="inline-flex items-center gap-1 rounded-full border border-app-primary/20 bg-app-primary/10 px-2 py-1 text-[11px] text-app-primary transition-colors hover:bg-app-primary/15 disabled:opacity-50"
+              >
+                No
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  navigator.clipboard?.writeText(summary.content || "");
+                }}
+                className="inline-flex items-center gap-1 rounded-full border border-app-primary/20 bg-app-primary/10 px-2 py-1 text-[11px] text-app-primary transition-colors hover:bg-app-primary/15"
+              >
+                <Copy size={12} />
+                Copiar
+              </button>
+              <button
+                type="button"
+                disabled={summarizing}
+                onClick={() => {
+                  setSummaryOpen(true);
+                  setSummaryEditing(true);
+                }}
+                className="inline-flex items-center gap-1 rounded-full border border-app-primary/20 bg-app-primary/10 px-2 py-1 text-[11px] text-app-primary transition-colors hover:bg-app-primary/15 disabled:opacity-50"
+              >
+                <Pencil size={12} />
+                Editar
+              </button>
+              <button
+                type="button"
+                disabled={summarizing}
+                onClick={() => setSummaryConfirmDelete(true)}
+                className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/10 px-2 py-1 text-[11px] text-red-600 transition-colors hover:bg-red-500/15 disabled:opacity-50"
+              >
+                <Trash2 size={12} />
+                Eliminar
+              </button>
+            </>
+          )}
         </div>
         {summaryOpen && (
           <div className="px-4 pb-4 text-sm text-app-text-secondary">
-            <MarkdownRenderer content={summary.content} />
+            {summaryEditing ? (
+              <div>
+                <div
+                  ref={summaryEditRef}
+                  contentEditable
+                  suppressContentEditableWarning
+                  className="whitespace-pre-wrap outline-none"
+                />
+                <div className="mt-3 flex gap-2">
+                  <button
+                    type="button"
+                    disabled={summaryBusy}
+                    onClick={handleSaveSummaryEdit}
+                    className="inline-flex items-center gap-1 rounded-full border border-app-primary/20 bg-app-primary/10 px-2 py-1 text-[11px] text-app-primary transition-colors hover:bg-app-primary/15 disabled:opacity-50"
+                  >
+                    Guardar
+                  </button>
+                  <button
+                    type="button"
+                    disabled={summaryBusy}
+                    onClick={() => setSummaryEditing(false)}
+                    className="inline-flex items-center gap-1 rounded-full border border-app-primary/20 bg-app-primary/10 px-2 py-1 text-[11px] text-app-primary transition-colors hover:bg-app-primary/15 disabled:opacity-50"
+                  >
+                    Cancelar
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <MarkdownRenderer content={summary.content} />
+            )}
           </div>
         )}
       </div>
@@ -2347,7 +2474,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     return rows.length > 0
       ? [rows[0], summaryBlock, ...rows.slice(1)]
       : [summaryBlock];
-  }, [messages, verboseMode, feedback, vote, downloadForFile, summary, summaryOpen, summarizing]);
+  }, [messages, verboseMode, feedback, vote, downloadForFile, summary, summaryOpen, summarizing, summaryEditing, summaryConfirmDelete, summaryBusy, sessionId, onSummaryAvailable]);
 
   /* ---- render ---- */
   return (

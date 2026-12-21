@@ -231,6 +231,10 @@ _NO_RELATION_REASONS = {
     "secrets": (
         "Each credential is independently managed and encrypted for runtime use, so it has no relation to another table."
     ),
+    "vector_references": (
+        "Global correlative ids of the documents stored in the Chroma collections: the "
+        "collections live in Chroma, not in this database, so there is nothing to reference."
+    ),
 }
 """Why each table without relations has none (shown in the ER section of the dictionary)."""
 

@@ -1,8 +1,9 @@
--- Usage of services other than chat completions, such as the embeddings of a RAG query. The
--- provider column is free text (it can be unknown), so it has no foreign key.
+-- Usage of services other than chat completions: embeddings and reranking of a RAG query,
+-- transcriptions and the summarization calls. The provider column is free text (it can be
+-- unknown), so it has no foreign key.
 CREATE TABLE IF NOT EXISTS external_usage (
     id INTEGER PRIMARY KEY AUTOINCREMENT,  -- internal row id
-    kind TEXT NOT NULL,  -- kind of service, e.g. embedding
+    kind TEXT NOT NULL,  -- kind of service: embedding | rerank | summary | transcription
     provider TEXT NOT NULL,  -- provider of the service
     model TEXT NOT NULL,  -- model used
     units INTEGER DEFAULT 0,  -- number of calls

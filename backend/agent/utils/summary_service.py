@@ -50,6 +50,82 @@ def get_latest_summary(session_id: str) -> dict[str, Any] | None:
         return None
 
 
+def update_summary_content(session_id: str, turn_number: int, content: str) -> bool:
+    """Update only the text of a stored summary (manual in-place edit).
+
+    Spend and usage rows are left untouched: text added by hand is not
+    LLM spend. Both the context row (``session_summaries``) and the
+    trace row (``messages`` with role ``summary``) are updated in one
+    transaction so traces and context stay in sync.
+
+    Args:
+        session_id: The session the summary belongs to.
+        turn_number: Last turn covered by the summary.
+        content: New summary text.
+
+    Returns:
+        True when a summary row was updated, False when none exists.
+
+    Raises:
+        Exception: Database failures propagate so callers can answer
+            500 instead of masking them as not-found.
+    """
+    try:
+        with db_transaction() as conn:
+            cursor = conn.execute(
+                load_query("summaries/update_content.sql"),
+                (content, session_id, turn_number),
+            )
+            updated = cursor.rowcount > 0
+            if updated:
+                conn.execute(
+                    load_query("messages/update_summary_content.sql"),
+                    (content, session_id, turn_number),
+                )
+        return updated
+    except Exception as e:
+        log_error(str(e), source="summary_service.py:update_summary_content")
+        logger.error("Failed to update summary text: %s", e)
+        raise
+
+
+def delete_summary(session_id: str, turn_number: int) -> bool:
+    """Delete a stored summary and its trace row.
+
+    Original messages and spend are untouched: without this summary the
+    full history loads into the context again (or the previous summary
+    applies when one exists).
+
+    Args:
+        session_id: The session the summary belongs to.
+        turn_number: Last turn covered by the summary.
+
+    Returns:
+        True when a summary row was deleted, False when none exists.
+
+    Raises:
+        Exception: Database failures propagate so callers can answer
+            500 instead of masking them as not-found.
+    """
+    try:
+        with db_transaction() as conn:
+            cursor = conn.execute(
+                load_query("summaries/delete_by_session_turn.sql"),
+                (session_id, turn_number),
+            )
+            deleted = cursor.rowcount > 0
+            if deleted:
+                conn.execute(
+                    load_query("messages/delete_summary_trace.sql"),
+                    (session_id, turn_number),
+                )
+        return deleted
+    except Exception as e:
+        log_error(str(e), source="summary_service.py:delete_summary")
+        logger.error("Failed to delete summary: %s", e)
+        raise
+
+
 def _estimate_tokens(text: str) -> int:
     """Rough token estimate for overflow guards (about 4 chars per token)."""
     return max(1, len(text) // 4)

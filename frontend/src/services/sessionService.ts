@@ -251,6 +251,42 @@ export const sessionService = {
     return (result?.data ?? {}) as Record<string, unknown>;
   },
 
+  /** Update only the text of a stored summary (manual in-place edit). */
+  async updateSummary(
+    sessionId: string,
+    turnNumber: number,
+    content: string,
+  ): Promise<void> {
+    const response = await fetch(
+      `${API_BASE_URL}/api/sessions/${encodeURIComponent(sessionId)}/summary/${turnNumber}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ content }),
+      },
+    );
+    const result = await response.json().catch(() => null);
+    if (!response.ok || (result && result.status === "error")) {
+      throw new Error(
+        (result && result.message) || `HTTP ${response.status}: ${response.statusText}`,
+      );
+    }
+  },
+
+  /** Delete a stored summary and its trace row. Spend is untouched. */
+  async deleteSummary(sessionId: string, turnNumber: number): Promise<void> {
+    const response = await fetch(
+      `${API_BASE_URL}/api/sessions/${encodeURIComponent(sessionId)}/summary/${turnNumber}`,
+      { method: "DELETE" },
+    );
+    const result = await response.json().catch(() => null);
+    if (!response.ok || (result && result.status === "error")) {
+      throw new Error(
+        (result && result.message) || `HTTP ${response.status}: ${response.statusText}`,
+      );
+    }
+  },
+
   /** Delete a session and all its messages. */
   async deleteSession(sessionId: string): Promise<void> {
     const response = await fetch(

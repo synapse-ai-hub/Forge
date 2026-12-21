@@ -19,7 +19,7 @@ Table sessions {
 Table messages {
   id integer [pk, increment, note: 'internal row id; orders the messages']
   session_id text [not null, note: 'session the message belongs to']
-  role text [not null, note: 'system | user | assistant | tool | title | decisor (verdict of the decision model)']
+  role text [not null, note: 'system | user | assistant | tool | title | decisor (verdict of the decision model) | summary (trace of a summarization call)']
   content text [note: 'text of the message']
   reasoning text [note: 'reasoning of the model, when it produced one']
   tool_calls text [note: 'JSON list of the tool calls the assistant requested']
@@ -47,7 +47,7 @@ Table messages {
     session_id [name: 'idx_messages_session_id']
   }
 
-  Note: 'Every message of every session: what the user wrote, what the model answered, the tool results and the verdicts of the decision model. One row per message, with the tokens, time and cost of the LLM call that produced it. A turn is one user message and all the steps the agent takes to answer it.'
+  Note: 'Every message of every session: what the user wrote, what the model answered, the tool results, the verdicts of the decision model and the trace rows of the summarization calls (role summary). One row per message, with the tokens, time and cost of the LLM call that produced it. A turn is one user message and all the steps the agent takes to answer it.'
 }
 
 Table turn_latency {
@@ -265,7 +265,7 @@ Table spend_limits {
 
 Table external_usage {
   id integer [pk, increment, note: 'internal row id']
-  kind text [not null, note: 'kind of service, e.g. embedding']
+  kind text [not null, note: 'kind of service: embedding | rerank | summary | transcription']
   provider text [not null, note: 'provider of the service']
   model text [not null, note: 'model used']
   units integer [default: 0, note: 'number of calls']
@@ -281,14 +281,14 @@ Table external_usage {
     kind [name: 'idx_external_usage_kind']
   }
 
-  Note: 'Usage of services other than chat completions, such as the embeddings of a RAG query. The provider column is free text (it can be unknown), so it has no foreign key.'
+  Note: 'Usage of services other than chat completions: embeddings and reranking of a RAG query, transcriptions and the summarization calls. The provider column is free text (it can be unknown), so it has no foreign key.'
 }
 
 Table session_summaries {
   id integer [pk, increment, note: 'internal row id; latest row per session wins']
   session_id text [not null, note: 'session the summary belongs to']
   turn_number integer [not null, note: 'last turn covered by the summary']
-  content text [not null, note: 'summary text produced by the model']
+  content text [not null, note: 'summary text produced by the model (editable by hand from the UI)']
   prompt_tokens integer [note: 'input tokens of the summarization call']
   completion_tokens integer [note: 'output tokens of the summarization call']
   total_tokens integer [note: 'prompt_tokens + completion_tokens']
@@ -304,7 +304,7 @@ Table session_summaries {
     (session_id, id) [name: 'idx_session_summaries_session']
   }
 
-  Note: 'Session context summaries: the latest summary of a session replaces the loaded history up to its turn_number. Original messages stay in the messages table for spend, metrics and traces; nothing is deleted.'
+  Note: 'Session context summaries: the latest summary of a session replaces the loaded history up to its turn_number. Original messages stay in the messages table for spend, metrics and traces. The summary text can be edited by hand and the summary deleted from the UI (content only; the tokens and cost of the summarization call are never changed).'
 }
 
 Table creators {
@@ -531,6 +531,16 @@ Table secrets {
   updated_at text [not null, note: 'time the secret was saved']
 
   Note: 'User-managed credentials. Values are encrypted and never returned to the UI.'
+}
+
+Table vector_references {
+  id integer [pk, increment, note: 'global reference id; the citable number']
+  collection text [not null, note: 'Chroma collection holding the document']
+  chunk_id text [not null, note: 'Chroma document id inside the collection']
+  value text [not null, note: 'JSON with retrieval metadata (collection, chunk_id)']
+  created_at text [not null, note: 'local time, ISO format']
+
+  Note: 'Global vector reference ids: every document stored in any Chroma collection gets one correlative id here (starting at 1, never 0), used as the citable source_number across all collections so citations never collide between collections. The JSON value carries the minimum metadata needed to retrieve the document.'
 }
 
 Ref: sessions.parent_id > sessions.session_id [delete: cascade]

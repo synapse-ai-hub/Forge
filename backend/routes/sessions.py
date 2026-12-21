@@ -645,6 +645,124 @@ async def summarize_session(session_id: str) -> dict:
         )
 
 
+@router.put("/sessions/{session_id}/summary/{turn_number}")
+async def update_summary_content(
+    session_id: str, turn_number: int, request: Request
+) -> dict:
+    """Update only the text of a stored summary (manual in-place edit).
+
+    Spend and usage are never touched: text added by hand is not LLM
+    spend. Both the context row and the trace row are updated.
+
+    Args:
+        session_id: The session the summary belongs to.
+        turn_number: Last turn covered by the summary.
+        request: JSON body with the new ``content`` text.
+
+    Returns:
+        A contract response with the updated summary, or an error when
+        the content is empty or the summary does not exist.
+    """
+    if session_manager is None:
+        return validate_response(
+            make_error_response(message="Session manager no disponible")
+        )
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+    content = payload.get("content") if isinstance(payload, dict) else None
+    if not isinstance(content, str) or not content.strip():
+        return JSONResponse(
+            status_code=422,
+            content=validate_response(
+                make_error_response(message="El resumen no puede quedar vacío.")
+            ),
+        )
+    try:
+        from backend.agent.utils.summary_service import (
+            update_summary_content as run_update,
+        )
+
+        if not run_update(session_id, turn_number, content):
+            return JSONResponse(
+                status_code=404,
+                content=validate_response(
+                    make_error_response(message="Resumen no encontrado.")
+                ),
+            )
+        return validate_response(
+            make_success_response(
+                message="Resumen actualizado",
+                data={"turn_number": turn_number, "content": content},
+                usage=zero_usage(),
+            )
+        )
+    except Exception as exc:
+        log_error(str(exc), source="sessions.py:update_summary_content")
+        logger.exception(
+            "Error updating summary %s turn %s: %s", session_id, turn_number, exc
+        )
+        return JSONResponse(
+            status_code=500,
+            content=validate_response(
+                make_error_response(message="Error al guardar el resumen.")
+            ),
+        )
+
+
+@router.delete("/sessions/{session_id}/summary/{turn_number}")
+async def remove_summary(session_id: str, turn_number: int) -> dict:
+    """Delete a stored summary and its trace row.
+
+    Original messages and spend are untouched: without this summary the
+    full history loads into the context again (or the previous summary
+    applies when one exists).
+
+    Args:
+        session_id: The session the summary belongs to.
+        turn_number: Last turn covered by the summary.
+
+    Returns:
+        A contract response confirming the deletion, or an error when
+        the summary does not exist.
+    """
+    if session_manager is None:
+        return validate_response(
+            make_error_response(message="Session manager no disponible")
+        )
+    try:
+        from backend.agent.utils.summary_service import (
+            delete_summary as run_delete,
+        )
+
+        if not run_delete(session_id, turn_number):
+            return JSONResponse(
+                status_code=404,
+                content=validate_response(
+                    make_error_response(message="Resumen no encontrado.")
+                ),
+            )
+        return validate_response(
+            make_success_response(
+                message="Resumen eliminado",
+                data={"turn_number": turn_number, "deleted": True},
+                usage=zero_usage(),
+            )
+        )
+    except Exception as exc:
+        log_error(str(exc), source="sessions.py:remove_summary")
+        logger.exception(
+            "Error deleting summary %s turn %s: %s", session_id, turn_number, exc
+        )
+        return JSONResponse(
+            status_code=500,
+            content=validate_response(
+                make_error_response(message="Error al eliminar el resumen.")
+            ),
+        )
+
+
 @router.put("/sessions/{session_id}/config")
 async def update_session_config(session_id: str, chat_config: SessionChatConfig) -> dict:
     """Persist the chat configuration owned by a session.

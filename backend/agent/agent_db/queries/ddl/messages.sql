@@ -1,11 +1,12 @@
 -- Every message of every session: what the user wrote, what the model answered, the tool
--- results and the verdicts of the decision model. One row per message, with the tokens,
--- time and cost of the LLM call that produced it. A turn is one user message and all the
--- steps the agent takes to answer it.
+-- results, the verdicts of the decision model and the trace rows of the summarization
+-- calls (role summary). One row per message, with the tokens, time and cost of the LLM
+-- call that produced it. A turn is one user message and all the steps the agent takes to
+-- answer it.
 CREATE TABLE IF NOT EXISTS messages (
     id INTEGER PRIMARY KEY AUTOINCREMENT,  -- internal row id; orders the messages
     session_id TEXT NOT NULL,  -- session the message belongs to
-    role TEXT NOT NULL,  -- system | user | assistant | tool | title | decisor (verdict of the decision model)
+    role TEXT NOT NULL,  -- system | user | assistant | tool | title | decisor (verdict of the decision model) | summary (trace of a summarization call)
     content TEXT,  -- text of the message
     reasoning TEXT,  -- reasoning of the model, when it produced one
     tool_calls TEXT,  -- JSON list of the tool calls the assistant requested
