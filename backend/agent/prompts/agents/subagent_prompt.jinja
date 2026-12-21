@@ -25,11 +25,16 @@
 
 ## Seguridad
 {{ seguridad }}
-{% endif %}{% if "rag" in tools %}
+{% endif %}{% if "rag" in tools or "search_help" in tools or "search_memory" in tools %}
 
 ---
 
 {% include "rag.jinja" %}
+{% endif %}{% if citas_obligatorias is defined and citas_obligatorias %}
+
+---
+
+{% include "citas_obligatorias.jinja" %}
 {% endif %}{% if skills_section is defined and skills_section %}
 
 ---

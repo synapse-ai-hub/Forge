@@ -161,7 +161,7 @@ def _build_sources(
     Returns:
         List of ``{id, collection, url, filename, chunk_number,
         source_number}`` dicts where ``id`` is the Chroma id and
-        ``source_number`` is the citable per-collection number.
+        ``source_number`` is the citable global number.
     """
     sources: list[dict[str, Any]] = []
     try:
@@ -216,7 +216,7 @@ def _source_number(meta: dict[str, Any] | None, position: int) -> int:
 def _numbered_chunks(documents: list[str], metas: list[dict[str, Any]]) -> str:
     """Format documents as a numbered list with their references.
 
-    Each chunk is labeled with its per-collection ``source_number``
+    Each chunk is labeled with its global ``source_number``
     (the number the answer model must cite), falling back to the
     1-based position when the chunk was ingested before numbering.
     Chunks are delimited as untrusted data (not instructions) and
@@ -284,6 +284,17 @@ def _parse_reference_answer(raw: str) -> tuple[str | None, list[int]]:
             _take,
             text,
         )
+        # Deterministic fallback: models that ignore the tag format still
+        # emit plain [N] citations. Collect them too (in order,
+        # deduplicated); the caller filters against the known chunk
+        # numbers, so stray brackets in the prose never become sources.
+        for match in re.finditer(r"\[(\d{1,6})\]", clean):
+            try:
+                number = int(match.group(1))
+            except (TypeError, ValueError):
+                continue
+            if number >= 1 and number not in cited:
+                cited.append(number)
         return _split_joined_citations(clean.strip()), cited
     except Exception:
         return None, []

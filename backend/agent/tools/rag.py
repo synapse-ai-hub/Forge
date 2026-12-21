@@ -55,7 +55,34 @@ class RagMixin:
         chunk texts never go back to the agent context: only the
         isolated answer and its cited references are returned; the
         frontend fetches the full text from Chroma for the modal.
-    """
+        """
+        return await self._rag_query(collection, query, rerank=rerank, prompt=prompt)
+
+    async def _rag_query(
+        self,
+        collection: str,
+        query: str,
+        rerank: bool = False,
+        prompt: str | None = None,
+        n_results: int | None = None,
+        where: dict | None = None,
+    ) -> dict:
+        """Run the shared RAG core: vector search plus isolated cited answer.
+
+        Used by the ``rag`` tool and by the ``search_help``/``search_memory``
+        wrappers so every vector lookup follows the same flow.
+
+        Args:
+            collection: Chroma collection to query.
+            query: Natural language query.
+            rerank: When True, fetch the rerank candidate pool.
+            prompt: Optional extra context for the isolated call.
+            n_results: Explicit result count; overrides the rerank defaults.
+            where: Optional Chroma metadata filter.
+
+        Returns:
+            Same contract as the ``rag`` tool.
+        """
         try:
             from backend.agent.utils.vector_db import get_vector_db
 
@@ -78,8 +105,13 @@ class RagMixin:
                     usage=zero_usage(),
                 )
             _rag_t0 = time.time()
+            _n_results = (
+                n_results
+                if n_results is not None
+                else (_RERANK_N_RESULTS if rerank else _PLAIN_N_RESULTS)
+            )
             results = db.query(
-                collection, query, n_results=_RERANK_N_RESULTS if rerank else _PLAIN_N_RESULTS
+                collection, query, n_results=max(1, int(_n_results)), where=where
             )
             _rag_duration = round(time.time() - _rag_t0, 2)
             # Never send raw HTML to the LLM: documents are already

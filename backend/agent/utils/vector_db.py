@@ -23,8 +23,11 @@ Typical usage::
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import sqlite3
 import time
+from datetime import datetime
 from typing import Any, AsyncIterator, Callable
 
 import chromadb
@@ -70,6 +73,97 @@ def _valid_source_number(value: Any) -> int | None:
         return None
     except (TypeError, ValueError):
         return None
+
+
+_REFERENCE_TABLE_READY = False
+
+
+def global_reference_id(collection_name: str, chunk_id: str) -> int:
+    """Return the global reference id for a stored document.
+
+    Looks the document up in ``vector_references`` and inserts a row on
+    first sight, so every document in every collection owns one
+    correlative id (starting at 1, never 0) that never collides with
+    another collection's numbers. Module-level so seed paths that
+    bypass ``VectorDB`` (precomputed embeddings, no API key) can assign
+    ids the same way.
+
+    Args:
+        collection_name: Chroma collection holding the document.
+        chunk_id: Chroma document id inside the collection.
+
+    Returns:
+        The global reference id of the document.
+
+    Raises:
+        RuntimeError: If the row cannot be read back after an insert race.
+    """
+    global _REFERENCE_TABLE_READY
+    from backend.agent.utils.db import get_connection
+    from backend.agent.utils.queries import load_query
+
+    value = json.dumps({"collection": collection_name, "chunk_id": chunk_id})
+    created_at = datetime.now().isoformat(timespec="seconds")
+    with get_connection() as conn:
+        if not _REFERENCE_TABLE_READY:
+            conn.executescript(load_query("ddl/vector_references.sql"))
+            _REFERENCE_TABLE_READY = True
+        row = conn.execute(
+            "SELECT id FROM vector_references WHERE collection = ? AND chunk_id = ?",
+            (collection_name, chunk_id),
+        ).fetchone()
+        if row is not None:
+            return int(row["id"])
+        try:
+            cursor = conn.execute(
+                "INSERT INTO vector_references (collection, chunk_id, value, created_at)"
+                " VALUES (?, ?, ?, ?)",
+                (collection_name, chunk_id, value, created_at),
+            )
+            conn.commit()
+            return int(cursor.lastrowid)
+        except sqlite3.IntegrityError:
+            conn.rollback()
+            row = conn.execute(
+                "SELECT id FROM vector_references WHERE collection = ? AND chunk_id = ?",
+                (collection_name, chunk_id),
+            ).fetchone()
+            if row is None:
+                raise RuntimeError(
+                    f"No se pudo obtener la referencia global de {collection_name}/{chunk_id}."
+                )
+            return int(row["id"])
+
+
+def assign_global_reference_ids(
+    collection_name: str,
+    ids: list[str],
+    metadatas: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Return copies of the metadatas with global source_number assigned.
+
+    Args:
+        collection_name: Chroma collection holding the documents.
+        ids: Chunk ids in order.
+        metadatas: Metadata per chunk.
+
+    Returns:
+        New metadata list with ``source_number`` set per document.
+        Never raises: documents whose id cannot be assigned keep their
+        metadata unchanged.
+    """
+    assigned: list[dict[str, Any]] = []
+    for doc_id, meta in zip(ids, metadatas):
+        current = dict(meta) if isinstance(meta, dict) else {}
+        try:
+            current["source_number"] = global_reference_id(collection_name, str(doc_id))
+        except Exception as exc:
+            logger.warning(
+                "No se pudo asignar referencia global a '%s/%s': %s",
+                collection_name, doc_id, exc,
+            )
+        assigned.append(current)
+    return assigned
 
 
 def split_char_batches(
@@ -510,6 +604,22 @@ class VectorDB:
             if target in existing:
                 raise ValueError(f"La colección '{target}' ya existe.")
         col.modify(name=target, metadata=current_meta)
+        if target != name:
+            try:
+                from backend.agent.utils.db import get_connection
+
+                with get_connection() as conn:
+                    conn.execute(
+                        "UPDATE vector_references"
+                        " SET collection = ?, value = json_set(value, '$.collection', ?)"
+                        " WHERE collection = ?",
+                        (target, target, name),
+                    )
+                    conn.commit()
+            except Exception as e:
+                logger.warning(
+                    "No se pudieron renombrar las referencias de '%s': %s", name, e
+                )
         logger.info("Colección '%s' actualizada (nuevo nombre: '%s').", name, target)
         return self.get_collection_info(target)
 
@@ -602,29 +712,19 @@ class VectorDB:
             logger.warning("No se pudo verificar IDs existentes: %s", e)
             return set()
 
-    def max_source_number(self, collection_name: str) -> int:
-        """Return the highest stored source_number in a collection.
+    def _reference_id_for(self, collection_name: str, chunk_id: str) -> int:
+        """Return the global reference id for a stored document.
+
+        Delegates to :func:`global_reference_id`.
 
         Args:
-            collection_name: Collection to scan.
+            collection_name: Chroma collection holding the document.
+            chunk_id: Chroma document id inside the collection.
 
         Returns:
-            Highest valid ``source_number`` found, or 0 when the
-            collection holds none (empty or pre-numbering chunks).
+            The global reference id of the document.
         """
-        highest = 0
-        try:
-            col = self.get_collection(collection_name)
-            data = col.get(include=["metadatas"])
-            for meta in (data.get("metadatas") or []):
-                number = _valid_source_number((meta or {}).get("source_number"))
-                if number is not None and number > highest:
-                    highest = number
-        except Exception as e:
-            logger.warning(
-                "No se pudo leer source_number de '%s': %s", collection_name, e
-            )
-        return highest
+        return global_reference_id(collection_name, chunk_id)
 
     def prepare_source_numbers(
         self,
@@ -632,17 +732,17 @@ class VectorDB:
         ids: list[str],
         metadatas: list[dict[str, Any]] | None,
     ) -> list[dict[str, Any]] | None:
-        """Fill missing source_number values, continuing the collection counter.
+        """Fill missing source_number values with global reference ids.
 
-        Numbers are per collection, incremental from 1: new chunks take
-        ``max + 1`` in input order. Ids already stored keep their metadata
-        untouched (resume-safe); explicit valid numbers are kept and the
-        counter moves past them so later chunks never collide.
+        Every new document takes its correlative id from the
+        ``vector_references`` table (unique across all collections, so
+        citations never collide between collections). Ids already
+        stored keep their metadata untouched (resume-safe).
 
         Args:
             collection_name: Target collection.
             ids: Chunk ids in ingestion order.
-            metadatas: Metadata per chunk (None = nothing to number).
+            metadatas: Optional metadata per chunk (None = nothing to number).
 
         Returns:
             New metadata list with numbers filled, or None when the
@@ -659,22 +759,23 @@ class VectorDB:
                 )
             except Exception:
                 stored = set()
-            next_number = self.max_source_number(collection_name) + 1
             prepared: list[dict[str, Any]] = []
             for doc_id, meta in zip(ids, metadatas):
                 current = dict(meta) if isinstance(meta, dict) else {}
-                if doc_id in stored:
+                if doc_id in stored and _valid_source_number(
+                    current.get("source_number")
+                ) is not None:
                     prepared.append(current)
                     continue
-                explicit = _valid_source_number(current.get("source_number"))
-                if explicit is not None and explicit >= next_number:
-                    next_number = explicit + 1
-                    prepared.append(current)
-                    continue
-                # Missing, stale or colliding numbers take a fresh one:
-                # uniqueness within the collection always wins.
-                current["source_number"] = next_number
-                next_number += 1
+                try:
+                    current["source_number"] = self._reference_id_for(
+                        collection_name, str(doc_id)
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "No se pudo asignar referencia global a '%s/%s': %s",
+                        collection_name, doc_id, exc,
+                    )
                 prepared.append(current)
             return prepared
         except Exception as e:
@@ -682,6 +783,45 @@ class VectorDB:
                 "No se pudo numerar chunks de '%s': %s", collection_name, e
             )
             return list(metadatas)
+
+    def backfill_reference_ids(self) -> dict[str, int]:
+        """Assign global reference ids to documents already in Chroma.
+
+        One-time migration: every stored document gets its row in
+        ``vector_references`` and its metadata ``source_number`` updated
+        to the global id. Idempotent: documents already numbered keep
+        their id.
+
+        Returns:
+            Dict with ``documents`` scanned and ``updated`` renumbered.
+        """
+        documents = 0
+        updated = 0
+        for entry in self.list_collections():
+            name = entry["name"]
+            try:
+                col = self.get_collection(name)
+                data = col.get(include=["metadatas"])
+                ids = data.get("ids") or []
+                metas = data.get("metadatas") or []
+                for doc_id, meta in zip(ids, metas):
+                    try:
+                        documents += 1
+                        ref_id = self._reference_id_for(name, str(doc_id))
+                        current = dict(meta) if isinstance(meta, dict) else {}
+                        if _valid_source_number(current.get("source_number")) != ref_id:
+                            current["source_number"] = ref_id
+                            col.update(ids=[doc_id], metadatas=[current])
+                            updated += 1
+                    except Exception as e:
+                        logger.warning(
+                            "No se pudo backfillear '%s/%s': %s", name, doc_id, e
+                        )
+            except Exception as e:
+                logger.warning(
+                    "No se pudo backfillear referencias de '%s': %s", name, e
+                )
+        return {"documents": documents, "updated": updated}
 
     async def add_documents_batched(
         self,
@@ -847,6 +987,10 @@ class VectorDB:
             documents: New texts (None = keep).
             metadatas: New metadata (None = keep).
         """
+        if metadatas is not None:
+            metadatas = self.prepare_source_numbers(
+                collection_name, list(ids), list(metadatas)
+            )
         col = self.get_collection(collection_name)
         col.update(
             ids=ids,

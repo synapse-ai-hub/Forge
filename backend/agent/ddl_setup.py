@@ -36,6 +36,7 @@ _DDL_SCRIPTS: tuple[str, ...] = (
     "ddl/email_domains.sql",
     "ddl/environment_variables.sql",
     "ddl/secrets.sql",
+    "ddl/vector_references.sql",
 )
 
 

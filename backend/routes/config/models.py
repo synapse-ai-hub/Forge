@@ -384,16 +384,23 @@ async def select_model(data: dict[str, Any]) -> JSONResponse:
                 },
             )
 
-    # Liberar modelo anterior si es LOCAL (Ollama) y cambió
-    modelo_anterior = agent._resolved_model
-    if modelo_anterior and modelo_anterior != model and agent.provider == "LOCAL":
-        try:
-            from backend.agent.utils.clean_memory import liberar_modelo
-            await asyncio.to_thread(liberar_modelo, modelo_anterior)
-            logger.info("Modelo anterior liberado: %s", modelo_anterior)
-        except Exception as exc:
-            log_error(str(exc), source="backend/routes/config.py:select_model")
-            logger.warning("No se pudo liberar modelo anterior %s: %s", modelo_anterior, exc)
+    # Liberate the previously loaded LOCAL model only when switching to a
+    # DIFFERENT local model. Switching local -> cloud keeps the weights
+    # loaded (local calls use keep_alive=-1), so returning to the same
+    # local model does not pay the reload; switching cloud -> local with
+    # the same model as the last local one reuses them. The last local
+    # model is remembered in agent._last_local_model across cloud switches.
+    if provider == "LOCAL":
+        modelo_local_anterior = getattr(agent, "_last_local_model", None)
+        if modelo_local_anterior and modelo_local_anterior != model:
+            try:
+                from backend.agent.utils.clean_memory import liberar_modelo
+                await asyncio.to_thread(liberar_modelo, modelo_local_anterior)
+                logger.info("Modelo local anterior liberado: %s", modelo_local_anterior)
+            except Exception as exc:
+                log_error(str(exc), source="backend/routes/config.py:select_model")
+                logger.warning("No se pudo liberar modelo local anterior %s: %s", modelo_local_anterior, exc)
+        agent._last_local_model = model
 
     agent._resolved_model = model
     agent.provider = provider

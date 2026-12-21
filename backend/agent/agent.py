@@ -84,6 +84,9 @@ class Agent(
         - provider (str | None): ``LOCAL`` or any curated cloud provider
           name; set at runtime by the model selection endpoint.
         - _resolved_model (str | None): Currently resolved model identifier.
+        - _last_local_model (str | None): Last LOCAL model selected; kept
+          across cloud switches so its weights stay loaded until a
+          different local model replaces it.
         - _context_window (int | None): Context window (tokens) of the
           resolved model.
         - _openai_clients (dict): OpenAI-compatible clients, one per
@@ -143,6 +146,7 @@ class Agent(
         self.__anthropic_api_key = provider_keys.resolve_api_key('anthropic')
         self.provider: str | None = None
         self._resolved_model: str | None = None
+        self._last_local_model: str | None = None
         self._context_window: int | None = None
 
         # Decision-model selection (System One API): independent from the

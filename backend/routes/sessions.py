@@ -505,7 +505,7 @@ async def get_session(session_id: str) -> dict:
                                 if (
                                     isinstance(b, dict)
                                     and b.get("type") == "tool"
-                                    and b.get("name") in ("rag", "search_help")
+                                    and b.get("name") in ("rag", "search_help", "search_memory")
                                     and isinstance(b.get("result"), dict)
                                 ):
                                     stored_results.append({

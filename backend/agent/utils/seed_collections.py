@@ -23,7 +23,11 @@ import chromadb
 from backend.agent.utils.config_dir import get_agents_dir, get_knowledge_dir
 from backend.agent.utils.error_logger import log_error
 from backend.agent.utils.rag_helpers import HELP_COLLECTION
-from backend.agent.utils.vector_db import GeminiEmbeddingFunction, _DEFAULT_MODEL
+from backend.agent.utils.vector_db import (
+    GeminiEmbeddingFunction,
+    _DEFAULT_MODEL,
+    assign_global_reference_ids,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -78,10 +82,13 @@ def seed_help_collection() -> int:
                 and first_metadata.get("seed_version") == seed_version
             ):
                 return 0
+        metadatas = assign_global_reference_ids(
+            HELP_COLLECTION, list(seed["ids"]), list(seed["metadatas"])
+        )
         collection.upsert(
             ids=seed["ids"],
             documents=seed["documents"],
-            metadatas=seed["metadatas"],
+            metadatas=metadatas,
             embeddings=seed["embeddings"],
         )
         logger.info(

@@ -222,8 +222,8 @@ def validar_nombre_coleccion(name: str) -> str | None:
         return "El nombre de la colección no debe contener espacios."
     if name != name.lower():
         return "El nombre de la colección debe estar todo en minúscula."
-    if not re.match(r"^[a-z0-9-]+$", name):
-        return "Solo se permiten minúsculas, números y guiones."
+    if not re.match(r"^[a-z0-9_-]+$", name):
+        return "Solo se permiten minúsculas, números, guiones y guiones bajos."
     if len(name) < 3:
         return "El nombre de la colección debe tener al menos 3 caracteres."
     if name.startswith(("-", ".")) or name.endswith(("-", ".")):

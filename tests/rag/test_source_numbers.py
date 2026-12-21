@@ -1,25 +1,37 @@
-"""Per-collection source_number: validation, ingestion prep and backfill plan.
+"""Global source_number: validation, ingestion prep and backfill.
 
-Covers ``_valid_source_number``, ``VectorDB.max_source_number``,
-``VectorDB.prepare_source_numbers`` (fresh numbering, stored skip,
-explicit kept with counter bump, failure fallback) and
-``plan_backfill`` ordering (chunk_number, id tiebreak, valid skipped).
+Covers ``_valid_source_number``, ``VectorDB.prepare_source_numbers``
+(fresh global numbering, cross-collection uniqueness, stored skip,
+failure fallback), ``assign_global_reference_ids`` (seed path) and
+``VectorDB.backfill_reference_ids``. Reference ids live in the
+``vector_references`` table, so DB-touching tests run against an
+isolated temporary SQLite file.
 """
 
 from __future__ import annotations
 
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent.parent))
 
+import backend.agent.utils.db as db_module  # noqa: E402
+import backend.agent.utils.vector_db as vdb_module  # noqa: E402
 from backend.agent.utils.vector_db import (  # noqa: E402
     VectorDB,
     _valid_source_number,
+    assign_global_reference_ids,
 )
 
-from docs.backfill.backfill_source_numbers import plan_backfill  # noqa: E402
+
+def _isolated_db() -> str:
+    """Point the reference table at a fresh temporary SQLite file."""
+    path = str(Path(tempfile.mkdtemp()) / "agent.db")
+    db_module.DB_PATH = path
+    vdb_module._REFERENCE_TABLE_READY = False
+    return path
 
 
 class _FakeCol:
@@ -73,6 +85,16 @@ def _db(col: _FakeCol) -> VectorDB:
     return db
 
 
+def _db_multi(cols: dict[str, _FakeCol]) -> VectorDB:
+    """VectorDB without __init__: get_collection resolves by name."""
+    db = VectorDB.__new__(VectorDB)
+    db.get_collection = lambda name: cols[name]  # type: ignore[method-assign]
+    db.list_collections = lambda: [  # type: ignore[method-assign]
+        {"name": name, "metadata": {}} for name in cols
+    ]
+    return db
+
+
 def test_valid_source_number() -> None:
     """Ints >= 1 pass; bool, floats, strings and < 1 fail."""
     assert _valid_source_number(45) == 45
@@ -87,20 +109,9 @@ def test_valid_source_number() -> None:
     assert _valid_source_number([6]) is None
 
 
-def test_max_source_number_reads_highest() -> None:
-    """max_source_number returns the highest valid stored number."""
-    col = _FakeCol(["a", "b", "c"], [{"source_number": 45}, {}, {"source_number": "x"}])
-    assert VectorDB.max_source_number(_db(col), "col") == 45
-
-
-def test_max_source_number_empty_is_zero() -> None:
-    """No valid numbers means the counter starts at 1."""
-    col = _FakeCol([], [])
-    assert VectorDB.max_source_number(_db(col), "col") == 0
-
-
 def test_prepare_numbers_fresh_collection() -> None:
-    """New chunks in an empty collection take 1, 2, 3 in order."""
+    """New chunks in an empty collection take 1, 2 in order."""
+    _isolated_db()
     col = _FakeCol([], [])
     out = VectorDB.prepare_source_numbers(
         _db(col), "col", ["a", "b"], [{}, {}]
@@ -109,44 +120,52 @@ def test_prepare_numbers_fresh_collection() -> None:
     assert [m["source_number"] for m in out] == [1, 2]
 
 
-def test_prepare_skips_stored_and_continues_counter() -> None:
-    """Stored ids keep metadata; new ones continue from the max."""
-    col = _FakeCol(
-        ["a", "b"],
-        [{"source_number": 45}, {}],
-        stored={"a"},
-    )
-    out = VectorDB.prepare_source_numbers(
-        _db(col), "col", ["a", "b"], [{"source_number": 45}, {}]
-    )
-    assert out is not None
-    assert [m["source_number"] for m in out] == [45, 46]
+def test_prepare_global_across_collections() -> None:
+    """Ids never restart per collection: one global sequence."""
+    _isolated_db()
+    db = _db_multi({"col_a": _FakeCol([], []), "col_b": _FakeCol([], [])})
+    out_a = VectorDB.prepare_source_numbers(db, "col_a", ["a"], [{}])
+    out_b = VectorDB.prepare_source_numbers(db, "col_b", ["x"], [{}])
+    assert out_a is not None and out_b is not None
+    assert out_a[0]["source_number"] == 1
+    assert out_b[0]["source_number"] == 2
 
 
-def test_prepare_keeps_explicit_and_bumps_counter() -> None:
-    """Explicit valid numbers are kept; later chunks move past them."""
+def test_prepare_reuses_id_for_same_document() -> None:
+    """The same (collection, chunk) always resolves to the same id."""
+    _isolated_db()
     col = _FakeCol([], [])
+    db = _db(col)
+    first = VectorDB.prepare_source_numbers(db, "col", ["a"], [{}])
+    second = VectorDB.prepare_source_numbers(db, "col", ["a"], [{}])
+    assert first is not None and second is not None
+    assert first[0]["source_number"] == second[0]["source_number"] == 1
+
+
+def test_prepare_skips_stored_with_number() -> None:
+    """Stored ids carrying a valid number keep their metadata."""
+    _isolated_db()
+    col = _FakeCol(["a"], [{"source_number": 45}], stored={"a"})
     out = VectorDB.prepare_source_numbers(
-        _db(col), "col", ["a", "b"], [{"source_number": 10}, {}]
+        _db(col), "col", ["a"], [{"source_number": 45}]
     )
     assert out is not None
-    assert [m["source_number"] for m in out] == [10, 11]
+    assert out[0]["source_number"] == 45
+
+
+def test_prepare_assigns_stored_without_number() -> None:
+    """Stored ids without a number get their global id assigned."""
+    _isolated_db()
+    col = _FakeCol(["a"], [{}], stored={"a"})
+    out = VectorDB.prepare_source_numbers(_db(col), "col", ["a"], [{}])
+    assert out is not None
+    assert out[0]["source_number"] == 1
 
 
 def test_prepare_none_stays_none() -> None:
     """None metadatas mean nothing to number."""
     col = _FakeCol([], [])
     assert VectorDB.prepare_source_numbers(_db(col), "col", ["a"], None) is None
-
-
-def test_prepare_reassigns_stale_and_duplicate_explicits() -> None:
-    """Explicit numbers below the counter are reassigned, never duplicated."""
-    col = _FakeCol(["old"], [{"source_number": 45}])
-    out = VectorDB.prepare_source_numbers(
-        _db(col), "col", ["a", "b"], [{"source_number": 5}, {"source_number": 5}]
-    )
-    assert out is not None
-    assert [m["source_number"] for m in out] == [46, 47]
 
 
 def test_prepare_failure_returns_input_unchanged() -> None:
@@ -161,8 +180,18 @@ def test_prepare_failure_returns_input_unchanged() -> None:
     assert VectorDB.prepare_source_numbers(db, "col", ["a"], metas) == metas
 
 
+def test_assign_global_reference_ids_seed_path() -> None:
+    """Seed-style assignment numbers metadatas without a VectorDB."""
+    _isolated_db()
+    out = assign_global_reference_ids("help", ["s1", "s2"], [{}, {}])
+    assert [m["source_number"] for m in out] == [1, 2]
+    again = assign_global_reference_ids("help", ["s1"], [{}])
+    assert again[0]["source_number"] == 1
+
+
 def test_add_documents_wires_numbering() -> None:
     """add_documents stores metadatas with numbers filled."""
+    _isolated_db()
     col = _FakeCol([], [])
     VectorDB.add_documents(
         _db(col), "col", ["a", "b"], ["uno", "dos"], [{}, {}]
@@ -176,6 +205,7 @@ def test_add_documents_batched_wires_numbering() -> None:
     """add_documents_batched stores metadatas with numbers filled."""
     import asyncio
 
+    _isolated_db()
     col = _FakeCol([], [])
 
     async def _run() -> None:
@@ -196,80 +226,21 @@ def test_add_documents_batched_wires_numbering() -> None:
     assert [m["source_number"] for m in stored_metas] == [1, 2]
 
 
-def test_plan_backfill_orders_by_chunk_number() -> None:
-    """Backfill numbers follow chunk_number order with id tiebreak."""
-    planned = plan_backfill(
-        ["c", "a", "b"],
-        [{"chunk_number": 2}, {"chunk_number": 0}, {"chunk_number": 1}],
-    )
-    assert [(doc_id, number) for doc_id, _, number in planned] == [
-        ("a", 1),
-        ("b", 2),
-        ("c", 3),
-    ]
-
-
-def test_plan_backfill_skips_numbered() -> None:
-    """Chunks with a valid number are left out of the plan."""
-    planned = plan_backfill(
-        ["a", "b"],
-        [{"chunk_number": 0, "source_number": 45}, {"chunk_number": 1}],
-    )
-    assert [(doc_id, number) for doc_id, _, number in planned] == [("b", 1)]
-    assert planned[0][1]["source_number"] == 1
-    assert planned[0][1]["chunk_number"] == 1
-
-
-def test_plan_backfill_starts_after_existing_max() -> None:
-    """Partial collections continue from max + 1, never from 1."""
-    planned = plan_backfill(
-        ["a", "b"],
-        [{"chunk_number": 0, "source_number": 45}, {"chunk_number": 1}],
-        start=46,
-    )
-    assert [(doc_id, number) for doc_id, _, number in planned] == [("b", 46)]
-
-
-def test_backfill_collection_continues_on_rerun() -> None:
-    """A second pass (e.g. after --limit) numbers the rest, no duplicates."""
-    from docs.backfill.backfill_source_numbers import backfill_collection
-
+def test_backfill_reference_ids_assigns_and_is_idempotent() -> None:
+    """Backfill numbers every stored doc once; reruns update nothing."""
+    _isolated_db()
     col = _FakeCol(
-        ["a", "b", "c"],
-        [{"chunk_number": 0}, {"chunk_number": 1}, {"chunk_number": 2}],
+        ["a", "b"],
+        [{"chunk_number": 0}, {"chunk_number": 1, "source_number": 99}],
     )
-    db = _db(col)
-    first = backfill_collection(db, "col", limit=2)
-    assert first == {"total": 3, "numbered": 2, "updated": 2}
+    db = _db_multi({"col": col})
+    first = VectorDB.backfill_reference_ids(db)
+    assert first == {"documents": 2, "updated": 2}
+    assert [m[0]["source_number"] for _, m in col.updated] == [1, 2]
     # Simulate persisted numbers for the rerun.
     col._metas = [
         {"chunk_number": 0, "source_number": 1},
         {"chunk_number": 1, "source_number": 2},
-        {"chunk_number": 2},
     ]
-    second = backfill_collection(db, "col")
-    assert second == {"total": 3, "numbered": 1, "updated": 1}
-    assert col.updated[-1][1][0]["source_number"] == 3
-    # Third pass: nothing left to number.
-    col._metas = [
-        {"chunk_number": 0, "source_number": 1},
-        {"chunk_number": 1, "source_number": 2},
-        {"chunk_number": 2, "source_number": 3},
-    ]
-    third = backfill_collection(db, "col")
-    assert third == {"total": 3, "numbered": 0, "updated": 0}
-
-
-def test_backfill_updates_metadata_only() -> None:
-    """Backfill uses update (full metadata), never add or embeddings."""
-    from docs.backfill.backfill_source_numbers import backfill_collection
-
-    col = _FakeCol(["a"], [{"chunk_number": 0, "filename": "f.pdf"}])
-    backfill_collection(_db(col), "col")
-    assert col.added == []
-    assert len(col.updated) == 1
-    assert col.updated[0][1][0] == {
-        "chunk_number": 0,
-        "filename": "f.pdf",
-        "source_number": 1,
-    }
+    second = VectorDB.backfill_reference_ids(db)
+    assert second == {"documents": 2, "updated": 0}

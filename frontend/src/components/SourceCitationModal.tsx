@@ -49,7 +49,12 @@ interface SourceCitationModalProps {
 export function SourceCitationModal({ source, index, onClose }: SourceCitationModalProps): ReactElement | null {
   const open = source !== null;
   const referenceLabel = source
-    ? `${source.filename} · chunk ${source.chunk_number}`
+    ? [
+        source.filename,
+        source.chunk_number != null ? `chunk ${source.chunk_number}` : null,
+      ]
+        .filter(Boolean)
+        .join(" · ")
     : "";
   const hasSafeUrl = isSafeHttpUrl(source?.url);
   const [chunkText, setChunkText] = useState<string | null>(null);

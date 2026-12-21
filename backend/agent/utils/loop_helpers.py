@@ -267,6 +267,7 @@ def build_system_prompt(
     temp_dir: str = "",
     user_memory: str = "",
     context: str = "",
+    mandatory_references: str = "",
 ) -> str:
     """Build the system prompt for an agent.
 
@@ -303,6 +304,10 @@ def build_system_prompt(
         context: Context-files text (``contexto.jinja``). Router and
             sub-agents alike (pass ``""`` when empty). Empty means the
             section is left out.
+        mandatory_references: Pre-rendered list of every citation source
+            already retrieved this turn (``citas_obligatorias.jinja``
+            body). Non-empty makes citations mandatory in the prompt.
+            Empty (the default) leaves the section out.
 
     Returns:
         The system prompt string.
@@ -343,6 +348,7 @@ def build_system_prompt(
                 temp_dir=temp_dir,
                 tools=tools,
                 email_accounts=email_accounts,
+                citas_obligatorias=mandatory_references,
             )
         logger.warning(
             "Agent '%s' no encontrado; usando system prompt del router.", agent_name
@@ -380,6 +386,7 @@ def build_system_prompt(
         temp_dir=temp_dir,
         user_memory=user_memory,
         email_accounts=email_accounts,
+        citas_obligatorias=mandatory_references,
     )
 
 

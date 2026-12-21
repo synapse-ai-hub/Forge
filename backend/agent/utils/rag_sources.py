@@ -24,7 +24,7 @@ def normalize_rag_source(raw: Any) -> dict[str, Any] | None:
     Returns:
         A ``{id, url, filename, chunk_number, source_number,
         excerpt}`` dict, or ``None`` when ``raw`` is not a usable
-        source entry. ``source_number`` is the citable per-collection
+        source entry. ``source_number`` is the citable global
         number (validated int >= 1, else None).
     """
     try:
@@ -77,6 +77,7 @@ def extract_rag_sources(result: Any) -> list[dict[str, Any]]:
         source_number, excerpt}`` dicts, preserving tool order. Empty when the
         result holds no usable sources.
     """
+
     sources: list[dict[str, Any]] = []
     try:
         if not isinstance(result, dict):
@@ -146,6 +147,49 @@ def accumulate_rag_sources(
     return accumulated
 
 
+def format_mandatory_references(sources: list[dict[str, Any]]) -> str:
+    """Render every accumulated source as a mandatory-citation reference list.
+
+    One line per source, in accumulation order: ``- [N] (collection)``
+    plus the url or filename when present and the one-line excerpt. The
+    agent loop injects this text into the system prompt (via the
+    ``citas_obligatorias.jinja`` section) as soon as a turn holds cited
+    sources, so reproducing the citations is a code-driven obligation,
+    not a model decision.
+
+    Args:
+        sources: Normalized sources accumulated this turn (see
+            :func:`normalize_rag_source`).
+
+    Returns:
+        The references block, or ``""`` when no source carries a number.
+    """
+    lines: list[str] = []
+    try:
+        for source in sources or []:
+            try:
+                if not isinstance(source, dict):
+                    continue
+                number = source.get("source_number")
+                if not isinstance(number, int) or isinstance(number, bool) or number < 1:
+                    continue
+                label = source.get("url") or source.get("filename") or ""
+                collection = source.get("collection") or ""
+                where = f" ({collection})" if collection else ""
+                if label:
+                    where += f" {label}"
+                excerpt = " ".join(str(source.get("excerpt") or "").split())
+                line = f"- [{number}]{where}"
+                if excerpt:
+                    line += f": {excerpt}"
+                lines.append(line)
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return "\n".join(lines)
+
+
 def collect_turn_rag_sources(tool_results: Any) -> list[dict[str, Any]]:
     """Collect turn-level RAG sources from persisted tool results.
 
@@ -160,7 +204,7 @@ def collect_turn_rag_sources(tool_results: Any) -> list[dict[str, Any]]:
     Returns:
         Accumulated sources in commit order, deduplicated by id
         (same rule as :func:`accumulate_rag_sources`). Empty when no
-        successful ``rag``/``search_help`` call is present.
+        successful ``rag``/``search_help``/``search_memory`` call is present.
     """
     collected: list[dict[str, Any]] = []
     try:
@@ -171,7 +215,7 @@ def collect_turn_rag_sources(tool_results: Any) -> list[dict[str, Any]]:
                 if not isinstance(entry, dict):
                     continue
                 name = entry.get("tool_name", entry.get("name", ""))
-                if str(name) not in ("rag", "search_help"):
+                if str(name) not in ("rag", "search_help", "search_memory"):
                     continue
                 result = entry.get("result")
                 if isinstance(result, dict) and result.get("status") == "error":

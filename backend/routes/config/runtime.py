@@ -307,6 +307,10 @@ def load_persisted_config() -> None:
         if model and agent is not None:
             agent._resolved_model = model
             logger.info("Modelo persistido cargado desde SQLite: %s", model)
+            # Seed the last-local tracker so a later switch to a different
+            # local model liberates this one (see select_model).
+            if provider and provider.strip() == "LOCAL":
+                agent._last_local_model = model
     except Exception as exc:
         log_error(str(exc), source="backend/routes/config.py")
         logger.warning("No se pudo cargar el modelo o proveedor persistidos: %s", exc)

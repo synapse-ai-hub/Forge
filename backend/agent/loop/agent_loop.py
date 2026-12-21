@@ -85,6 +85,7 @@ from backend.agent.utils.media_content import (
 from backend.agent.utils.rag_sources import (
     accumulate_rag_sources,
     extract_rag_sources,
+    format_mandatory_references,
 )
 from backend.agent.utils.media_inputs import (
     build_delegated_media_user_content,
@@ -289,6 +290,13 @@ class AgentLoop:
         delegated_media_for_turn: list[dict[str, Any]] = []
         generated_media_for_turn: list[dict[str, Any]] = []
         rag_sources_for_turn: list[dict[str, Any]] = []
+        # Mandatory-citation injection state: base system prompt captured
+        # lazily at first injection, plus how many sources were injected.
+        _base_system_prompt: str | None = None
+        _injected_refs_count = 0
+        # How many accumulated sources were already streamed to the
+        # frontend (incremental sources events during the turn).
+        _sources_emitted_count = 0
 
         try:
             # Use the injected instances (creators pass CreatorSessionManager).
@@ -2294,12 +2302,12 @@ class AgentLoop:
                         })
 
                         # SPEC-3: accumulate RAG citation sources for the
-                        # turn. Every successful direct ``rag``/``search_help``
-                        # call appends its ``data.sources`` in commit order
+                        # turn. Every successful direct ``rag``/``search_help``/
+                        # ``search_memory`` call appends its ``data.sources`` in commit order
                         # (deduplicated by id); sub-agent sources stay in the
                         # child session.
                         if (
-                            tc.get("name") in ("rag", "search_help")
+                            tc.get("name") in ("rag", "search_help", "search_memory")
                             and isinstance(result_data, dict)
                             and result_data.get("status") != "error"
                         ):
@@ -2310,6 +2318,48 @@ class AgentLoop:
                                 )
                             except Exception:
                                 pass
+                            # Mandatory citations, by code: as soon as the
+                            # turn holds cited sources, inject every
+                            # reference into the system prompt (the
+                            # ``citas_obligatorias.jinja`` section) so the
+                            # next LLM call must reproduce the [N] citations.
+                            # Rebuilt from the base prompt on every growth,
+                            # so the section never duplicates.
+                            if len(rag_sources_for_turn) > _injected_refs_count:
+                                try:
+                                    if _base_system_prompt is None:
+                                        _base_system_prompt = str(
+                                            messages[0].get("content") or ""
+                                        )
+                                    _refs_text = format_mandatory_references(
+                                        rag_sources_for_turn
+                                    )
+                                    _section = agent.prompt(
+                                        "citas_obligatorias",
+                                        citas_obligatorias=_refs_text,
+                                    )
+                                    if _section.strip():
+                                        messages[0]["content"] = (
+                                            _base_system_prompt
+                                            + "\n\n---\n\n"
+                                            + _section
+                                        )
+                                    _injected_refs_count = len(rag_sources_for_turn)
+                                except Exception:
+                                    pass
+                            # Emit the accumulated sources right away so the
+                            # frontend renders [N] citations as chips while
+                            # the final text streams, instead of only at
+                            # turn end. The final sources event still fires
+                            # with the complete list (idempotent).
+                            if len(rag_sources_for_turn) > _sources_emitted_count:
+                                try:
+                                    yield (
+                                        f"data: {json.dumps({'type': 'sources', 'content': {'sources': rag_sources_for_turn}}, ensure_ascii=False)}\n\n"
+                                    )
+                                    _sources_emitted_count = len(rag_sources_for_turn)
+                                except Exception:
+                                    pass
 
                     # Update assistant message with tool_results so frontend can display them on history load
                     session_manager.update_message_tool_results(session_id, turn_number, tool_results, step=step)

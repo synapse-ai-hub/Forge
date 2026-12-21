@@ -1,0 +1,18 @@
+{# name: citas_obligatorias
+   description: Sección inyectada por código cuando el turno ya tiene fuentes citadas: las citas pasan a ser obligatorias y se listan todas las referencias.
+   version: 0.0.1
+   updated: 2026-12-20 #}
+{% if citas_obligatorias %}
+## Citas obligatorias
+
+En este turno ya hay fuentes recuperadas con sus citas. Es OBLIGATORIO reproducir en tu respuesta final las citas `[N]` de las fuentes que uses, tal cual, en ASCII entre corchetes, sin renumerar ni convertir a otro formato. No omitas ninguna cita de una fuente que cites. No inventes citas que no estén en esta lista.
+
+Referencias de este turno:
+{{ citas_obligatorias }}
+
+Checklist obligatoria antes de responder:
+- [ ] Cada dato que viene de una de estas fuentes lleva su cita `[N]` exacta, copiada verbatim.
+- [ ] Ninguna cita de una fuente que usaste fue omitida.
+- [ ] Ningún número fue renumerado, convertido a otro formato ni inventado: toda cita está en la lista de arriba.
+- [ ] Las citas van en ASCII entre corchetes, pegadas a la frase que usa el dato.
+{% endif %}
