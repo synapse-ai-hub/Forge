@@ -76,7 +76,14 @@ function ReasoningBlock({ content, defaultOpen, isStreaming = false }: { content
 
   if (!text) return null;
   return (
-    <div className="rounded-lg border border-app-border bg-app-bg-tertiary p-2.5">
+    <div
+      className="rounded-lg border border-app-border bg-app-bg-tertiary p-2.5"
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest("a, button, input, select, textarea, label, audio, video, [contenteditable]")) return;
+        e.stopPropagation();
+        setOpen(!open);
+      }}
+    >
       <button
         type="button"
         onClick={() => setOpen(!open)}
@@ -690,7 +697,14 @@ function ToolCallBlock({
     (isTask && childSteps.length === 0 && displayChildTools.length > 0);
 
   return (
-    <div className="rounded-lg border border-app-border bg-app-bg-tertiary p-2.5">
+    <div
+      className="rounded-lg border border-app-border bg-app-bg-tertiary p-2.5"
+      onClick={(e) => {
+        if (!hasExpandableContent) return;
+        if ((e.target as HTMLElement).closest("a, button, input, select, textarea, label, audio, video, [contenteditable]")) return;
+        handleToggle();
+      }}
+    >
       <button
         type="button"
         onClick={hasExpandableContent ? handleToggle : undefined}

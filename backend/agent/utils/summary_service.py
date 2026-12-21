@@ -18,6 +18,7 @@ from typing import Any
 
 from backend.agent.utils.db import db_transaction, get_connection
 from backend.agent.utils.error_logger import log_error
+from backend.agent.utils.model_resolver import resolve_context_window
 from backend.agent.utils.queries import load_query
 from backend.agent.utils.spend_handler import calculate_cost, record_external_detail
 
@@ -129,21 +130,6 @@ def delete_summary(session_id: str, turn_number: int) -> bool:
 def _estimate_tokens(text: str) -> int:
     """Rough token estimate for overflow guards (about 4 chars per token)."""
     return max(1, len(text) // 4)
-
-
-def _resolve_context_window(provider: str, model: str) -> int | None:
-    """Resolve the model context window from the real source for its provider."""
-    try:
-        if (provider or "").strip().upper() == "LOCAL":
-            from backend.agent.utils.model_resolver import get_ollama_context_window
-
-            return get_ollama_context_window(model)
-        from backend.agent.utils.model_catalog import get_context_window
-
-        return get_context_window(provider, model)
-    except Exception as e:
-        log_error(str(e), source="summary_service.py:_resolve_context_window")
-        return None
 
 
 def _serialize_messages(messages: list[dict[str, Any]]) -> str:
@@ -294,7 +280,7 @@ async def _summarize_session_impl(
     if prior_content:
         conversation_text = f"Resumen previo:\n{prior_content}\n\n{conversation_text}"
 
-    window = _resolve_context_window(provider, model)
+    window = resolve_context_window(provider, model)
     # The system template also occupies window space.
     system_est = _estimate_tokens(agent.prompt("summary", max_tokens=max_tokens))
     estimated_input = _estimate_tokens(conversation_text) + system_est

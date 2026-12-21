@@ -34,6 +34,7 @@ export interface SessionChatConfig {
       top_p: number | null;
       reasoning: string | null;
       budget_tokens: number | null;
+      max_tokens: number | null;
       response_format: string | null;
       output: string | null;
       voice: string | null;
@@ -59,6 +60,7 @@ export const DEFAULT_SESSION_CHAT_CONFIG: SessionChatConfig = {
       top_p: null,
       reasoning: null,
       budget_tokens: null,
+      max_tokens: null,
       response_format: null,
       output: null,
       voice: null,

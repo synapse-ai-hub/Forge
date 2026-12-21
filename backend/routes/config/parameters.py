@@ -23,6 +23,7 @@ _PARAM_KEYS = {
     "top_p": "param_top_p",
     "reasoning": "param_reasoning",
     "budget_tokens": "param_budget_tokens",
+    "max_tokens": "param_max_tokens",
     "response_format": "param_response_format",
     "output": "param_output",
     "voice": "param_voice",
@@ -102,6 +103,8 @@ def _read_param(key: str) -> Any:
         if key == _PARAM_KEYS["voice_format"]:
             return raw.strip().lower()
         if key == _PARAM_KEYS["budget_tokens"]:
+            return int(float(raw))
+        if key == _PARAM_KEYS["max_tokens"]:
             return int(float(raw))
         return float(raw)
     except (TypeError, ValueError):
@@ -301,6 +304,7 @@ async def get_parameters() -> JSONResponse:
                 "top_p": _read_param(_PARAM_KEYS["top_p"]),
                 "reasoning": _read_param(_PARAM_KEYS["reasoning"]),
                 "budget_tokens": _read_param(_PARAM_KEYS["budget_tokens"]),
+                "max_tokens": _read_param(_PARAM_KEYS["max_tokens"]),
                 "response_format": _read_param(_PARAM_KEYS["response_format"]),
                 "output": _read_param(_PARAM_KEYS["output"]),
                 "voice": _read_param(_PARAM_KEYS["voice"]),

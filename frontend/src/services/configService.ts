@@ -121,6 +121,7 @@ export interface AdvancedParams {
   top_p: number | null;
   reasoning: string | null;
   budget_tokens: number | null;
+  max_tokens: number | null;
   response_format: string | null;
   output: string | null;
   voice: string | null;
@@ -135,6 +136,7 @@ export interface ParametersResponse {
   top_p: number | null;
   reasoning: string | null;
   budget_tokens: number | null;
+  max_tokens: number | null;
   response_format: string | null;
   output: string | null;
   voice: string | null;
@@ -300,6 +302,7 @@ export const configService = {
         top_p: params ? params.top_p : null,
         reasoning: params ? params.reasoning : null,
         budget_tokens: params ? params.budget_tokens : null,
+        max_tokens: params ? params.max_tokens : null,
         response_format: params ? params.response_format : null,
         output: params ? params.output : null,
         voice: params ? params.voice : null,

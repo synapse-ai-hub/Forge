@@ -842,7 +842,13 @@ export function ToolInterface() {
     abierto: boolean,
     setAbierto: (v: boolean) => void,
   ): ReactElement => (
-    <div className="border border-app-border rounded-lg">
+    <div
+      className="border border-app-border rounded-lg"
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest("a, button, input, select, textarea, label, audio, video, [contenteditable]")) return;
+        setAbierto(!abierto);
+      }}
+    >
       <button
         type="button"
         onClick={() => setAbierto(!abierto)}

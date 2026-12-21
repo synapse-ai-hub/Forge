@@ -220,6 +220,20 @@ async def select_model(data: dict[str, Any]) -> JSONResponse:
                     "message": "budget_tokens must be a positive integer or null.",
                 },
             )
+    max_tokens = data.get("max_tokens", None)
+    if max_tokens is not None:
+        try:
+            max_tokens = int(max_tokens)
+            if max_tokens <= 0:
+                raise ValueError
+        except (TypeError, ValueError):
+            return JSONResponse(
+                status_code=400,
+                content={
+                    "status": "error",
+                    "message": "max_tokens must be a positive integer or null.",
+                },
+            )
     from backend.routes.config.parameters import (
         _parse_optional_output,
         _parse_optional_voice,
@@ -415,6 +429,7 @@ async def select_model(data: dict[str, Any]) -> JSONResponse:
             _persist_param(_PARAM_KEYS["top_p"], top_p)
             _persist_param(_PARAM_KEYS["reasoning"], reasoning)
             _persist_param(_PARAM_KEYS["budget_tokens"], budget_tokens)
+            _persist_param(_PARAM_KEYS["max_tokens"], max_tokens)
             _persist_param(_PARAM_KEYS["response_format"], response_format)
             _persist_param(_PARAM_KEYS["output"], output)
             _persist_param(_PARAM_KEYS["voice"], voice)
@@ -454,7 +469,8 @@ async def select_model(data: dict[str, Any]) -> JSONResponse:
             "temperature": temperature,
             "top_p": top_p,
             "reasoning": reasoning,
-            "budget_tokens": budget_tokens,
+                "budget_tokens": budget_tokens,
+                "max_tokens": max_tokens,
             "response_format": response_format,
             "output": output,
             "voice": voice,

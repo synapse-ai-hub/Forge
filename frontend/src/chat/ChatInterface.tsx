@@ -2361,7 +2361,13 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     };
     const summaryBlock = (
       <div key="session-summary">
-        <div className="rounded-xl border border-app-border bg-app-bg-tertiary">
+        <div
+          className="rounded-xl border border-app-border bg-app-bg-tertiary"
+          onClick={(e) => {
+            if ((e.target as HTMLElement).closest("a, button, input, select, textarea, label, audio, video, [contenteditable]")) return;
+            setSummaryOpen((v) => !v);
+          }}
+        >
           <div className="flex items-center gap-2 px-4 py-3">
             <button
               type="button"

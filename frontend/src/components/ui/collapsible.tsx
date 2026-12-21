@@ -11,7 +11,13 @@ export function Collapsible({ title, children, defaultOpen = false }: Collapsibl
   const [isOpen, setIsOpen] = useState(defaultOpen);
 
   return (
-    <div className="border border-app-border rounded-lg bg-white overflow-hidden">
+    <div
+      className="border border-app-border rounded-lg bg-white overflow-hidden"
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest("a, button, input, select, textarea, label, audio, video, [contenteditable]")) return;
+        setIsOpen(!isOpen);
+      }}
+    >
       <button
         type="button"
         onClick={() => setIsOpen(!isOpen)}

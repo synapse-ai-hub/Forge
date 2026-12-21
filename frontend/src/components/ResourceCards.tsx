@@ -108,7 +108,13 @@ function ToolCard({ tool, name, args, onArgs, onRemove }: ToolCardProps): ReactE
   const filled = Object.keys(args).length;
 
   return (
-    <div className="rounded-lg border border-app-primary/20 bg-app-primary/5">
+    <div
+      className="rounded-lg border border-app-primary/20 bg-app-primary/5"
+      onClick={(e) => {
+        if ((e.target as HTMLElement).closest("a, button, input, select, textarea, label, audio, video, [contenteditable]")) return;
+        setOpen(!open);
+      }}
+    >
       <div className="flex items-center gap-1.5 px-2 py-1">
         <button
           type="button"

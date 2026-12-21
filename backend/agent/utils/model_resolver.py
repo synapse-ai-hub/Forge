@@ -141,6 +141,30 @@ def get_ollama_context_window(model: str) -> int | None:
 # Context window detection (delegates cloud to model_catalog)
 # ---------------------------------------------------------------------------
 
+def resolve_context_window(provider: str, model: str) -> int | None:
+    """Resolve a model's context window from its provider's real source.
+
+    - ``LOCAL`` → ``get_ollama_context_window()``
+    - Cloud providers → ``model_catalog.get_context_window()``
+
+    Args:
+        provider: ``"LOCAL"`` or a cloud provider name.
+        model: The model name/ID.
+
+    Returns:
+        The context window in tokens, or ``None`` if it cannot be resolved.
+    """
+    try:
+        if (provider or "").strip().upper() == "LOCAL":
+            return get_ollama_context_window(model)
+        from backend.agent.utils import model_catalog
+
+        return model_catalog.get_context_window(provider.strip(), model)
+    except Exception as e:
+        log_error(str(e), source="model_resolver.py:resolve_context_window")
+        return None
+
+
 def ensure_context_window(agent: Agent, model: str) -> int | None:
     """Return the model's context window, detecting and caching it if needed.
 
@@ -162,16 +186,7 @@ def ensure_context_window(agent: Agent, model: str) -> int | None:
         return agent._context_window
 
     provider = (getattr(agent, "provider", None) or "LOCAL").strip()
-    cw = None
-    try:
-        if provider == "LOCAL":
-            cw = get_ollama_context_window(model)
-        else:
-            from backend.agent.utils import model_catalog
-            cw = model_catalog.get_context_window(provider, model)
-    except Exception as e:
-        log_error(str(e), source="model_resolver.py:ensure_context_window")
-        cw = None
+    cw = resolve_context_window(provider, model)
 
     if cw and agent is not None:
         agent._context_window = cw

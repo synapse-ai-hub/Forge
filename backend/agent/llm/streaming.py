@@ -207,6 +207,7 @@ class StreamingMixin:
                 getattr(response, "usage", None)
             ) or usage_data
             if usage_data is not None:
+                usage_data['finish_reason'] = getattr(response, "stop_reason", None)
                 usage_data['total_time'] = round(time.time() - stream_t0, 2)
             self._record_spend(effective_provider, model, usage_data)
             if usage_data is not None:
@@ -294,10 +295,15 @@ class StreamingMixin:
                             await asyncio.sleep(0.01)
                         usage = getattr(response, "usage", None)
                         if usage is not None:
+                            _incomplete = getattr(response, "incomplete_details", None)
                             usage_data = {
                                 "prompt_tokens": getattr(usage, "input_tokens", 0) or 0,
                                 "completion_tokens": getattr(usage, "output_tokens", 0) or 0,
                                 "total_tokens": getattr(usage, "total_tokens", 0) or 0,
+                                "finish_reason": (
+                                    getattr(_incomplete, "reason", None)
+                                    or getattr(response, "status", None)
+                                ),
                             }
                         normalized_tool_calls = response_tool_calls(response)
                     elif event_type in ("response.failed", "error"):
@@ -381,6 +387,7 @@ class StreamingMixin:
             in_think_tag = False  #  thinking tag state machine
             has_dedicated_thinking = False  # si vimos delta.reasoning, no parseamos  thinking
             usage_data: dict[str, Any] | None = None
+            _last_finish_reason: str | None = None
             # Batch mode for OpenAI-style audio: data chunks are buffered
             # and emitted as ONE event when the stream ends (the UI shows
             # typing meanwhile). Mirrors the Gemini audio batching below.
@@ -399,6 +406,14 @@ class StreamingMixin:
                     self._record_spend(effective_provider, model, usage_data)
                     yield {'type': 'aborted'}
                     return
+                # Track the last finish_reason seen on any chunk: with
+                # stream_options.include_usage the usage chunk carries
+                # choices=[] and the real finish_reason ('length', ...)
+                # arrives on the previous chunk.
+                if chunk.choices:
+                    _fr = getattr(chunk.choices[0], 'finish_reason', None)
+                    if _fr:
+                        _last_finish_reason = _fr
                 # Capturar usage del chunk final (standard OpenAI field).
                 if getattr(chunk, 'usage', None):
                     _u = chunk.usage
@@ -406,6 +421,7 @@ class StreamingMixin:
                         'prompt_tokens': _u.prompt_tokens,
                         'completion_tokens': _u.completion_tokens,
                         'total_tokens': _u.total_tokens,
+                        'finish_reason': _last_finish_reason,
                     }
                 if chunk.choices:
                     delta = chunk.choices[0].delta
@@ -499,6 +515,8 @@ class StreamingMixin:
             # ``total_time`` is always measured client-side (wall-clock),
             # the same way for every provider.
             if usage_data is not None:
+                if _last_finish_reason and not usage_data.get('finish_reason'):
+                    usage_data['finish_reason'] = _last_finish_reason
                 usage_data['total_time'] = round(time.time() - _stream_t0, 2)
             self._record_spend(effective_provider, model, usage_data)
             if usage_data is not None:
@@ -599,6 +617,7 @@ class StreamingMixin:
                             'prompt_tokens': getattr(chunk, 'prompt_eval_count', 0) or 0,
                             'completion_tokens': getattr(chunk, 'eval_count', 0) or 0,
                             'total_tokens': (getattr(chunk, 'prompt_eval_count', 0) or 0) + (getattr(chunk, 'eval_count', 0) or 0),
+                            'finish_reason': getattr(chunk, 'done_reason', None),
                         }
                     # Ollama thinking (DeepSeek R1, gemma4, qwen3.5, etc.)
                     if chunk.message and hasattr(chunk.message, 'thinking') and chunk.message.thinking:
@@ -668,6 +687,7 @@ class StreamingMixin:
                                 'prompt_tokens': getattr(chunk, 'prompt_eval_count', 0) or 0,
                                 'completion_tokens': getattr(chunk, 'eval_count', 0) or 0,
                                 'total_tokens': (getattr(chunk, 'prompt_eval_count', 0) or 0) + (getattr(chunk, 'eval_count', 0) or 0),
+                                'finish_reason': getattr(chunk, 'done_reason', None),
                             }
                         if chunk.message and hasattr(chunk.message, 'thinking') and chunk.message.thinking:
                             has_dedicated_thinking = True
@@ -854,15 +874,21 @@ class StreamingMixin:
                 # Capture usage from the final chunk
                 if chunk.usage_metadata:
                     # Thinking tokens are billed as output: count them too.
+                    _prev_finish = (usage_data or {}).get('finish_reason')
                     usage_data = {
                         'prompt_tokens': chunk.usage_metadata.prompt_token_count or 0,
                         'completion_tokens': (chunk.usage_metadata.candidates_token_count or 0)
                         + (getattr(chunk.usage_metadata, 'thoughts_token_count', None) or 0),
                         'total_tokens': chunk.usage_metadata.total_token_count or 0,
                         'total_time': 0.0,
+                        'finish_reason': _prev_finish,
                     }
 
                 candidate = (chunk.candidates or [None])[0]
+                if candidate is not None and usage_data is not None:
+                    _cand_finish = getattr(candidate, 'finish_reason', None)
+                    if _cand_finish:
+                        usage_data['finish_reason'] = str(_cand_finish)
                 for part in ((candidate.content.parts if candidate and candidate.content else None) or []):
                     # Streaming function calls (Gemini sends them as parts)
                     fc = getattr(part, "function_call", None)

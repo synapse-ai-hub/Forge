@@ -7,24 +7,25 @@ sidebar that shows the conversation history.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import logging
-import mimetypes
 import os
-import re
-import sqlite3
 import sys
 
 from backend.agent.utils.error_logger import log_error
 from backend.agent.utils.db import db_transaction, get_connection
-from backend.agent.utils.queries import load_query
 from backend.agent.permissions import get_agent_parameters, get_agent_prompt
 from backend.agent.session_config import SessionChatConfig, default_chat_config
-from backend.agent.utils.media_content import extract_media_blocks
 from backend.agent.utils.rag_sources import collect_turn_rag_sources
+from backend.agent.utils.sessions_helpers import (
+    attachment_response,
+    build_blocks,
+    fetch_attachments,
+)
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse
 
 # ---------------------------------------------------------------------------
 # Ensure the project root is in sys.path so absolute imports (backend.*)
@@ -37,7 +38,7 @@ if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
 from backend.agent.loop.constants import BLOCKED_USER_TEXT
-from backend.instances import session_manager
+from backend.instances import agent, session_manager
 from backend.agent.utils.contract import (
     make_error_response,
     make_success_response,
@@ -48,116 +49,7 @@ from backend.agent.utils.contract import (
 logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["sessions"])
-_BYTE_RANGE_RE = re.compile(r"bytes=(\d*)-(\d*)")
 
-
-def _attachment_response(request: Request, row: sqlite3.Row) -> Response:
-    """Return an attachment response with byte-range support for media seeking.
-
-    Args:
-        request: Incoming request, including an optional ``Range`` header.
-        row: Attachment row containing name, content, and MIME type.
-
-    Returns:
-        A full ``200`` response, partial ``206`` response, or ``416`` response
-        when the requested range is invalid.
-    """
-    data = bytes(row["content"])
-    name = (row["file_name"] or "archivo").replace('"', "").replace("\r", "").replace("\n", "")
-    media_type = row["mime_type"] or mimetypes.guess_type(name)[0]
-    headers = {
-        "Accept-Ranges": "bytes",
-        "Content-Disposition": f'inline; filename="{name}"',
-    }
-    range_header = request.headers.get("range")
-    if range_header is None:
-        return Response(
-            content=data,
-            media_type=media_type or "application/octet-stream",
-            headers=headers,
-        )
-
-    match = _BYTE_RANGE_RE.fullmatch(range_header.strip())
-    total_size = len(data)
-    if match is None or total_size == 0:
-        return Response(
-            status_code=416,
-            headers={**headers, "Content-Range": f"bytes */{total_size}"},
-        )
-
-    start_text, end_text = match.groups()
-    if not start_text:
-        suffix_size = int(end_text or "0")
-        if suffix_size <= 0:
-            return Response(
-                status_code=416,
-                headers={**headers, "Content-Range": f"bytes */{total_size}"},
-            )
-        start = max(total_size - suffix_size, 0)
-        end = total_size - 1
-    else:
-        start = int(start_text)
-        end = int(end_text) if end_text else total_size - 1
-
-    if start >= total_size or end < start:
-        return Response(
-            status_code=416,
-            headers={**headers, "Content-Range": f"bytes */{total_size}"},
-        )
-
-    end = min(end, total_size - 1)
-    return Response(
-        content=data[start : end + 1],
-        status_code=206,
-        media_type=media_type or "application/octet-stream",
-        headers={
-            **headers,
-            "Content-Range": f"bytes {start}-{end}/{total_size}",
-        },
-    )
-
-
-def _fetch_attachments(session_id: str) -> dict[int, list[dict]]:
-    """Fetch attachment metadata needed to restore media previews.
-
-    Args:
-        session_id: Session identifier.
-
-    Returns:
-        Dict mapping turn_number to attachment metadata dictionaries.
-    """
-    try:
-        with get_connection() as conn:
-            rows = conn.execute(
-                load_query("attachments/list_for_session.sql"),
-                (session_id,),
-            ).fetchall()
-
-        attachments: dict[int, list[dict]] = {}
-        for row in rows:
-            tn = row["turn_number"]
-            mime_type = row["mime_type"]
-            if (
-                not mime_type
-                and row["transcription"] is not None
-                and str(row["file_name"]).lower().endswith(".mp4")
-            ):
-                mime_type = "audio/mp4"
-            if not mime_type:
-                mime_type = mimetypes.guess_type(row["file_name"])[0]
-            attachments.setdefault(tn, []).append(
-                {
-                    "id": row["id"],
-                    "name": row["file_name"],
-                    "size": row["size"],
-                    "mime_type": mime_type,
-                }
-            )
-        return attachments
-    except Exception as exc:
-        log_error(str(exc), source="sessions.py:_fetch_attachments")
-        logger.warning("Failed to fetch attachments for session %s: %s", session_id, exc)
-        return {}
 
 
 @router.get("/sessions/titles")
@@ -208,118 +100,6 @@ async def list_sessions() -> dict:
         return make_error_response(message="Error al obtener las sesiones")
 
 
-def _build_blocks(messages: list[dict]) -> list[dict] | None:
-    """Build ordered blocks from assistant + tool messages in one turn.
-
-    Each step produces a text block (if the LLM wrote something) followed
-    by one tool block per tool call. The tool result is matched to the
-    first unmatched tool block, preferring tool_call_id when available
-    and falling back to name match in emission order.
-
-    Args:
-        messages: All messages in a turn, ordered by ``(turn_number, step, id)``.
-
-    Returns:
-        A list of ``{"type","content"}`` / ``{"type","name","args","result"}``
-        dicts, or ``None`` if the list is empty.
-    """
-    blocks: list[dict] = []
-    for msg in messages:
-        role = msg.get("role")
-        if role == "assistant":
-            # Reasoning block (si existe) — va ANTES del texto/tools porque en streaming
-            # el LLM razona antes de responder
-            reasoning = msg.get("reasoning")
-            if reasoning and reasoning != "no mostrado":
-                blocks.append({"type": "reasoning", "content": reasoning})
-            content = msg.get("content") or ""
-            if content:
-                blocks.extend(extract_media_blocks(content))
-            tool_calls = msg.get("tool_calls")
-            if tool_calls:
-                for tc in tool_calls:
-                    name = tc.get("name", "")
-                    args = tc.get("args", tc.get("function", {}).get("arguments", {}))
-                    if isinstance(args, str):
-                        try:
-                            args = json.loads(args)
-                        except (json.JSONDecodeError, TypeError):
-                            args = {"raw": args}
-                    if not isinstance(args, dict):
-                        args = {"raw": str(args)}
-                    blocks.append({
-                        "type": "tool",
-                        "name": name,
-                        "args": args,
-                        "result": None,
-                        "tool_call_id": tc.get("id", "") or tc.get("tool_call_id", ""),
-                    })
-        elif role == "tool":
-            tool_name = msg.get("tool_name", "")
-            tool_call_id = msg.get("tool_call_id", "")
-            raw_content = msg.get("content") or ""
-            parsed: str | dict = raw_content
-            try:
-                parsed = json.loads(raw_content) if raw_content else ""
-            except (json.JSONDecodeError, TypeError):
-                parsed = raw_content
-            matched = False
-            if tool_call_id:
-                for b in blocks:
-                    if b["type"] == "tool" and b.get("result") is None and b.get("tool_call_id") == tool_call_id:
-                        b["result"] = parsed
-                        matched = True
-                        break
-            if not matched:
-                # Match to first unmatched tool block with same name (emission order)
-                for b in blocks:
-                    if b["type"] == "tool" and b["name"] == tool_name and b.get("result") is None:
-                        b["result"] = parsed
-                        matched = True
-                        break
-            if not matched:
-                # Provider without ids/names: first pending block in order
-                for b in blocks:
-                    if b["type"] == "tool" and b.get("result") is None:
-                        b["result"] = parsed
-                        break
-
-    # Fallback: fill remaining None results from assistant's tool_results
-    for msg in messages:
-        if msg.get("role") == "assistant" and msg.get("tool_results"):
-            trs = msg["tool_results"]
-            if isinstance(trs, str):
-                try:
-                    trs = json.loads(trs)
-                except (json.JSONDecodeError, TypeError):
-                    continue
-            for tr in trs:
-                if not isinstance(tr, dict):
-                    continue
-                tr_id = tr.get("tool_call_id", "")
-                tr_name = tr.get("tool_name", tr.get("name", ""))
-                tr_result = tr.get("result", "")
-                placed = False
-                if tr_id:
-                    for b in blocks:
-                        if b["type"] == "tool" and b.get("result") is None and b.get("tool_call_id") == tr_id:
-                            b["result"] = tr_result
-                            placed = True
-                            break
-                if not placed and tr_name:
-                    for b in blocks:
-                        if b["type"] == "tool" and b.get("result") is None and b.get("name") == tr_name:
-                            b["result"] = tr_result
-                            placed = True
-                            break
-                if not placed:
-                    for b in blocks:
-                        if b["type"] == "tool" and b.get("result") is None:
-                            b["result"] = tr_result
-                            break
-
-    return blocks if blocks else None
-
 
 @router.get("/sessions/{session_id}")
 async def get_session(session_id: str) -> dict:
@@ -360,15 +140,16 @@ async def get_session(session_id: str) -> dict:
             ]
         # "Tokens used" = the current prompt size (the last assistant message's
         # prompt_tokens), which is what fills the context window. Summing would
-        # double-count the conversation history across turns.
-        prompt_tokens = max(
-            (int(m.get("prompt_tokens") or 0) for m in gauge_messages),
-            default=0,
-        )
-        total_tokens = max(
-            (int(m.get("total_tokens") or 0) for m in gauge_messages),
-            default=0,
-        )
+        # double-count the conversation history across turns, and taking the
+        # max would resurrect older, larger prompts (e.g. rows saved before
+        # failed attempts stopped being folded into prompt_tokens).
+        prompt_tokens = 0
+        total_tokens = 0
+        for m in reversed(gauge_messages):
+            if m.get("prompt_tokens") is not None:
+                prompt_tokens = int(m.get("prompt_tokens") or 0)
+                total_tokens = int(m.get("total_tokens") or 0)
+                break
         if summary_turn is not None and not gauge_messages:
             prompt_tokens = int(summary_row.get("completion_tokens") or 0)
             total_tokens = int(summary_row.get("total_tokens") or 0)
@@ -394,18 +175,11 @@ async def get_session(session_id: str) -> dict:
                     agent_parameters = {}
                 model = agent_parameters.get("model") or model
                 provider = agent_parameters.get("provider") or provider
-        try:
-            if provider.strip().upper() == "LOCAL":
-                from backend.agent.utils.model_resolver import get_ollama_context_window
+        from backend.agent.utils.model_resolver import resolve_context_window
 
-                context_window = get_ollama_context_window(model)
-            else:
-                from backend.agent.utils.model_catalog import get_context_window
-
-                context_window = get_context_window(provider, model)
-        except Exception as exc:
-            log_error(str(exc), source="sessions.py:get_session:context_window")
-            context_window = None
+        context_window = resolve_context_window(provider, model)
+        if context_window and agent is not None:
+            agent._context_window = context_window
         percent = round((prompt_tokens / context_window) * 100, 2) if context_window else None
         # Turn counts for the gauge: with a summary, every covered turn
         # collapses into one single total turn; loaded mirrors
@@ -433,7 +207,7 @@ async def get_session(session_id: str) -> dict:
             context_units if max_turns <= 0 else min(max_turns, context_units)
         )
         # Fetch attachments for this session
-        attachments = _fetch_attachments(session_id)
+        attachments = fetch_attachments(session_id)
         # Group by turn_number
         turns: dict[int, list[dict]] = {}
         for msg in raw_messages:
@@ -474,7 +248,7 @@ async def get_session(session_id: str) -> dict:
                 })
 
             if non_user:
-                blocks = _build_blocks(non_user)
+                blocks = build_blocks(non_user)
                 if blocks:
                     # Acumular reasoning de todos los mensajes assistant del turno
                     # (puede haber reasoning en step de tool_calls y en step final)
@@ -795,6 +569,30 @@ async def update_session_config(session_id: str, chat_config: SessionChatConfig)
             chat_config.model_dump(mode="json"),
         )
         if result.get("status") == "success":
+            _model = chat_config.model.model
+            _provider = chat_config.model.provider
+            try:
+                if chat_config.target.type == "agent" and chat_config.target.name:
+                    _params = get_agent_parameters(chat_config.target.name)
+                    if _params.get("status") == "success":
+                        try:
+                            _agent_params = json.loads(_params.get("data", "{}"))
+                        except (json.JSONDecodeError, TypeError):
+                            _agent_params = {}
+                        if isinstance(_agent_params, dict):
+                            _model = _agent_params.get("model") or _model
+                            _provider = _agent_params.get("provider") or _provider
+            except Exception as exc:
+                log_error(
+                    str(exc), source="sessions.py:update_session_config:agent_parameters"
+                )
+            from backend.agent.utils.model_resolver import resolve_context_window
+
+            _context_window = await asyncio.to_thread(
+                resolve_context_window, _provider, _model
+            )
+            if _context_window and agent is not None:
+                agent._context_window = _context_window
             return result
         if "not found" in str(result.get("message", "")).lower():
             return JSONResponse(status_code=404, content=result)
@@ -858,7 +656,7 @@ async def open_attachment_by_name(
                 status_code=404,
                 content=validate_response(make_error_response(message="Archivo no encontrado", usage=zero_usage())),
             )
-        return _attachment_response(request, row)
+        return attachment_response(request, row)
     except Exception as exc:
         log_error(str(exc), source="sessions.py:open_attachment_by_name")
         logger.exception("Error opening attachment %s: %s", file_name, exc)
@@ -895,7 +693,7 @@ async def open_attachment_by_id(
                 status_code=404,
                 content=validate_response(make_error_response(message="Archivo no encontrado", usage=zero_usage())),
             )
-        return _attachment_response(request, row)
+        return attachment_response(request, row)
     except Exception as exc:
         log_error(str(exc), source="sessions.py:open_attachment_by_id")
         logger.exception("Error opening attachment with id %s.", attachment_id)
@@ -934,7 +732,7 @@ async def download_attachment(
                 status_code=404,
                 content=validate_response(make_error_response(message="Archivo no encontrado", usage=zero_usage())),
             )
-        return _attachment_response(request, row)
+        return attachment_response(request, row)
     except Exception as exc:
         log_error(str(exc), source="sessions.py:download_attachment")
         logger.exception("Error downloading attachment %s: %s", file_name, exc)

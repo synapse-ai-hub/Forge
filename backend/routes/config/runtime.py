@@ -10,11 +10,10 @@ from fastapi.responses import JSONResponse
 
 from backend.instances import agent, session_manager
 from backend.agent.utils.model_resolver import (
-    get_ollama_context_window,
     get_vram_gb,
     ollama_default_context,
+    resolve_context_window,
 )
-from backend.agent.utils import model_catalog
 from backend.agent.utils.error_logger import log_error
 
 router = APIRouter()
@@ -60,17 +59,7 @@ def _detect_and_persist_context_window(model: str, provider: str) -> int | None:
         The context window in tokens, or ``None`` if it cannot be resolved.
     """
     global _context_window_tokens
-    cw = None
-    try:
-        if provider == "LOCAL":
-            cw = get_ollama_context_window(model)
-        else:
-            # Cloud providers: use model_catalog from models.dev
-            cw = model_catalog.get_context_window(provider.strip(), model)
-    except Exception as exc:
-        log_error(str(exc), source="backend/routes/config.py:_detect_and_persist_context_window")
-        logger.warning("No se pudo detectar la context window de %s: %s", model, exc)
-        return None
+    cw = resolve_context_window(provider, model)
     if cw:
         _context_window_tokens = cw
         if agent is not None:

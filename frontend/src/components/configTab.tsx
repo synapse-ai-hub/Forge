@@ -31,6 +31,7 @@ const DEFAULT_PARAMS: AdvancedParams = {
   top_p: null,
   reasoning: null,
   budget_tokens: null,
+  max_tokens: null,
   response_format: null,
   output: null,
   voice: null,
@@ -45,6 +46,7 @@ function paramsEqual(a: AdvancedParams, b: AdvancedParams): boolean {
     a.top_p === b.top_p &&
     a.reasoning === b.reasoning &&
     a.budget_tokens === b.budget_tokens &&
+    a.max_tokens === b.max_tokens &&
     a.response_format === b.response_format &&
     a.output === b.output &&
     a.voice === b.voice &&
@@ -1391,6 +1393,25 @@ export function ConfigTab({
               />
             </div>
           )}
+
+          {/* Max Tokens (output limit) */}
+          <div className="pt-2 border-t border-app-border space-y-1">
+            <label className="block text-xs text-app-text">Tokens máximos de salida</label>
+            <span className="block text-[10px] text-app-text-secondary">
+              Vacío = default (8192)
+            </span>
+            <input
+              type="number"
+              min={1}
+              value={pendingParams.max_tokens ?? ""}
+              placeholder="Ej. 8192"
+              onChange={(e) => {
+                const val = e.target.value === "" ? null : Number(e.target.value);
+                setPendingParams((prev) => ({ ...prev, max_tokens: val }));
+              }}
+              className="w-full rounded-lg border border-app-border bg-white px-2 py-1 text-xs text-app-text focus:outline-none focus:ring-2 focus:ring-app-primary-light"
+            />
+          </div>
         </div>
       </Collapsible>
 

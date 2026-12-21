@@ -291,6 +291,8 @@ def _read_param_override(key: str) -> Any:
             return raw.strip().lower()
         if key == "param_output":
             return raw.strip().lower()
+        if key == "param_max_tokens":
+            return int(float(raw))
         return float(raw)
     except (TypeError, ValueError):
         return None

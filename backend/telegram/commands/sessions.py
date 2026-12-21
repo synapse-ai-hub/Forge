@@ -249,14 +249,9 @@ class SessionCommandsMixin:
                         agent_parameters = {}
                     model = agent_parameters.get("model") or model
                     provider = agent_parameters.get("provider") or provider
-            if (provider or "").strip().upper() == "LOCAL":
-                from backend.agent.utils.model_resolver import get_ollama_context_window
+            from backend.agent.utils.model_resolver import resolve_context_window
 
-                context_window = get_ollama_context_window(model or "")
-            else:
-                from backend.agent.utils.model_catalog import get_context_window
-
-                context_window = get_context_window(provider or "", model or "")
+            context_window = resolve_context_window(provider or "", model or "")
         except Exception as exc:
             logger.warning("No se pudo leer modelo/context window: %s", exc)
 

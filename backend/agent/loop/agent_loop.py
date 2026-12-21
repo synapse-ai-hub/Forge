@@ -424,6 +424,13 @@ class AgentLoop:
             )
             if override_budget is not None:
                 budget_tokens = override_budget
+            override_max_tokens = (
+                session_parameters.get("max_tokens")
+                if session_config is not None
+                else _read_param_override("param_max_tokens")
+            )
+            if override_max_tokens is not None:
+                max_tokens = override_max_tokens
             override_response_format = (
                 session_parameters.get("response_format")
                 if session_config is not None
@@ -814,12 +821,10 @@ class AgentLoop:
             # the originally built messages.
             if summary_mode == "auto" and not is_creator:
                 try:
-                    from backend.agent.utils.summary_service import (
-                        _resolve_context_window,
-                        summarize_session,
-                    )
+                    from backend.agent.utils.model_resolver import resolve_context_window
+                    from backend.agent.utils.summary_service import summarize_session
 
-                    _window = _resolve_context_window(effective_provider, model)
+                    _window = resolve_context_window(effective_provider, model)
 
                     def _estimate_content_tokens(content: Any) -> int:
                         # Only text parts count: multimodal parts carry
@@ -1094,20 +1099,9 @@ class AgentLoop:
             step = 0
             empty_response_retries = 0
             empty_response_hint: dict[str, str] | None = None
-            # Usage of an empty response that is retried: it gets no row of
-            # its own, so the next step's row carries it.
-            carried_usage: dict[str, float] = {"prompt": 0, "completion": 0, "total": 0, "time": 0.0}
             while iteration < effective_max_iterations:
                 iteration += 1
                 step += 1
-                # Accumulate usage across the inner retry loop so the single
-                # messages row saved for this step carries the sum of every
-                # LLM attempt (SUM(messages) == SUM(spend) per provider/model).
-                step_prompt = int(carried_usage["prompt"])
-                step_completion = int(carried_usage["completion"])
-                step_total = int(carried_usage["total"])
-                step_time = float(carried_usage["time"])
-                carried_usage = {"prompt": 0, "completion": 0, "total": 0, "time": 0.0}
                 # Drain non-blocking title generation result (if ready)
                 if title_queue is not None and not title_queue.empty():
                     try:
@@ -1163,12 +1157,6 @@ class AgentLoop:
                                 model=model, provider=effective_provider,
                                 turn_number=turn_number, step=step,
                                 status="error", message="spend_limit",
-                                usage={
-                                    "prompt_tokens": step_prompt,
-                                    "completion_tokens": step_completion,
-                                    "total_tokens": step_total,
-                                    "total_time": round(step_time, 2),
-                                },
                             )
                             yield f"data: {json.dumps({'type': 'chunk', 'content': budget_msg}, ensure_ascii=False)}\n\n"
                             yield "data: [DONE]\n\n"
@@ -1467,13 +1455,12 @@ class AgentLoop:
                             elif event["type"] == "aborted":
                                 # Guardar respuesta parcial antes de terminar (patrón ProspectingAgent/opencode)
                                 # NOTE: se guarda siempre (aunque esté vacía) con
-                                # status "aborted" para que SUM(messages) ==
-                                # SUM(spend) también en cancelaciones.
+                                # status "aborted", también en cancelaciones.
                                 _eff_usage = {
-                                    "prompt_tokens": step_prompt + int((usage_data or {}).get("prompt_tokens") or 0),
-                                    "completion_tokens": step_completion + int((usage_data or {}).get("completion_tokens") or 0),
-                                    "total_tokens": step_total + int((usage_data or {}).get("total_tokens") or 0),
-                                    "total_time": round(step_time + float((usage_data or {}).get("total_time") or 0), 2),
+                                    "prompt_tokens": int((usage_data or {}).get("prompt_tokens") or 0),
+                                    "completion_tokens": int((usage_data or {}).get("completion_tokens") or 0),
+                                    "total_tokens": int((usage_data or {}).get("total_tokens") or 0),
+                                    "total_time": round(float((usage_data or {}).get("total_time") or 0), 2),
                                     "time_to_first_token": (usage_data or {}).get("time_to_first_token"),
                                 }
                                 if audio_pcm_parts:
@@ -1505,20 +1492,19 @@ class AgentLoop:
                             log_error(str(e), source="loop.py:run(llm_stream)")
                             # The failed attempt never reached the agent's
                             # spend record: count it here (zero tokens when
-                            # no usage was captured) so SUM(spend) == SUM(messages).
+                            # no usage was captured).
                             try:
                                 agent._record_spend(effective_provider, model, usage_data)
                             except Exception:
                                 pass
-                            # Step accumulators hold completed attempts; usage_data
-                            # holds the current attempt: combine both so the
-                            # row carries every LLM call of this step exactly
-                            # once (SUM(messages) == SUM(spend)).
+                            # The row carries only the current attempt's usage:
+                            # failed attempts count toward spend, never toward
+                            # the context-window gauge.
                             _eff_usage = {
-                                "prompt_tokens": step_prompt + int((usage_data or {}).get("prompt_tokens") or 0),
-                                "completion_tokens": step_completion + int((usage_data or {}).get("completion_tokens") or 0),
-                                "total_tokens": step_total + int((usage_data or {}).get("total_tokens") or 0),
-                                "total_time": round(step_time + float((usage_data or {}).get("total_time") or 0), 2),
+                                "prompt_tokens": int((usage_data or {}).get("prompt_tokens") or 0),
+                                "completion_tokens": int((usage_data or {}).get("completion_tokens") or 0),
+                                "total_tokens": int((usage_data or {}).get("total_tokens") or 0),
+                                "total_time": round(float((usage_data or {}).get("total_time") or 0), 2),
                                 "time_to_first_token": (usage_data or {}).get("time_to_first_token"),
                             }
                             if collected_content:
@@ -1572,20 +1558,19 @@ class AgentLoop:
                             # Guardar respuesta parcial antes de terminar con error
                             # The failed attempt never reached the agent's
                             # spend record: count it here (zero tokens when
-                            # no usage was captured) so SUM(spend) == SUM(messages).
+                            # no usage was captured).
                             try:
                                 agent._record_spend(effective_provider, model, usage_data)
                             except Exception:
                                 pass
-                            # Step accumulators hold completed attempts; usage_data
-                            # holds the current attempt: combine both so the
-                            # row carries every LLM call of this step exactly
-                            # once (SUM(messages) == SUM(spend)).
+                            # The row carries only the current attempt's usage:
+                            # failed attempts count toward spend, never toward
+                            # the context-window gauge.
                             _eff_usage = {
-                                "prompt_tokens": step_prompt + int((usage_data or {}).get("prompt_tokens") or 0),
-                                "completion_tokens": step_completion + int((usage_data or {}).get("completion_tokens") or 0),
-                                "total_tokens": step_total + int((usage_data or {}).get("total_tokens") or 0),
-                                "total_time": round(step_time + float((usage_data or {}).get("total_time") or 0), 2),
+                                "prompt_tokens": int((usage_data or {}).get("prompt_tokens") or 0),
+                                "completion_tokens": int((usage_data or {}).get("completion_tokens") or 0),
+                                "total_tokens": int((usage_data or {}).get("total_tokens") or 0),
+                                "total_time": round(float((usage_data or {}).get("total_time") or 0), 2),
                                 "time_to_first_token": (usage_data or {}).get("time_to_first_token"),
                             }
                             if collected_content:
@@ -1633,19 +1618,9 @@ class AgentLoop:
                             # Emitted before the back-off so it is visible while waiting.
                             yield f"data: {json.dumps({'type': 'retry', 'content': retry_msg}, ensure_ascii=False)}\n\n"
                             await asyncio.sleep(delay)
-                            # Fold the failed attempt into the step accumulators
-                            # exactly once (mirrors the spend record for this
-                            # attempt) before retrying.
-                            try:
-                                step_prompt += int((usage_data or {}).get("prompt_tokens") or 0)
-                                step_completion += int((usage_data or {}).get("completion_tokens") or 0)
-                                step_total += int((usage_data or {}).get("total_tokens") or 0)
-                                step_time += float((usage_data or {}).get("total_time") or 0)
-                            except (TypeError, ValueError):
-                                pass
                             # The failed attempt never reached the agent's
                             # spend record: count it here so every retry is
-                            # tracked in spend (SUM(spend) == SUM(messages)).
+                            # tracked in spend.
                             try:
                                 agent._record_spend(effective_provider, model, usage_data)
                             except Exception:
@@ -1661,16 +1636,16 @@ class AgentLoop:
                         log_error(str(e), source="loop.py:run(llm_retry)")
                         # The final failed attempt never reached the agent's
                         # spend record: count it here (zero tokens when no
-                        # usage was captured) so SUM(spend) == SUM(messages).
+                        # usage was captured).
                         try:
                             agent._record_spend(effective_provider, model, usage_data)
                         except Exception:
                             pass
                         _eff_usage = {
-                            "prompt_tokens": step_prompt + int((usage_data or {}).get("prompt_tokens") or 0),
-                            "completion_tokens": step_completion + int((usage_data or {}).get("completion_tokens") or 0),
-                            "total_tokens": step_total + int((usage_data or {}).get("total_tokens") or 0),
-                            "total_time": round(step_time + float((usage_data or {}).get("total_time") or 0), 2),
+                            "prompt_tokens": int((usage_data or {}).get("prompt_tokens") or 0),
+                            "completion_tokens": int((usage_data or {}).get("completion_tokens") or 0),
+                            "total_tokens": int((usage_data or {}).get("total_tokens") or 0),
+                            "total_time": round(float((usage_data or {}).get("total_time") or 0), 2),
                             "time_to_first_token": (usage_data or {}).get("time_to_first_token"),
                         }
                         if collected_content:
@@ -1707,8 +1682,8 @@ class AgentLoop:
                     except Exception:
                         pass
                     audio_pcm_parts = []
-                # The step accumulators hold only failed attempts: every row
-                # saved below adds this successful attempt (usage_data) once.
+                # Rows saved below carry only this successful attempt's usage
+                # (usage_data): failed attempts count toward spend only.
 
                 # Emit token counter after each LLM call (prompt_tokens is cumulative)
                 if usage_data:
@@ -1801,10 +1776,10 @@ class AgentLoop:
                         status="success",
                         message="",
                     usage={
-                        "prompt_tokens": step_prompt + int((usage_data or {}).get("prompt_tokens") or 0),
-                        "completion_tokens": step_completion + int((usage_data or {}).get("completion_tokens") or 0),
-                        "total_tokens": step_total + int((usage_data or {}).get("total_tokens") or 0),
-                        "total_time": round(step_time + float((usage_data or {}).get("total_time") or 0), 2),
+                        "prompt_tokens": int((usage_data or {}).get("prompt_tokens") or 0),
+                        "completion_tokens": int((usage_data or {}).get("completion_tokens") or 0),
+                        "total_tokens": int((usage_data or {}).get("total_tokens") or 0),
+                        "total_time": round(float((usage_data or {}).get("total_time") or 0), 2),
                         "time_to_first_token": (usage_data or {}).get("time_to_first_token"),
                     },
                     )
@@ -2392,16 +2367,62 @@ class AgentLoop:
                     and not delegated_media_for_turn
                     and not generated_media_for_turn
                 ):
+                    # Provider-agnostic empty-response handling (local and
+                    # cloud alike): the attempt's tokens already counted
+                    # toward spend inside the streaming layer; they never
+                    # enter the context-window gauge (no row is saved for
+                    # the empty attempt). Detect output-token exhaustion
+                    # from the finish reason or the completion count so
+                    # the error log and the user message can say so.
+                    try:
+                        _empty_completion = int(
+                            (usage_data or {}).get("completion_tokens") or 0
+                        )
+                    except (TypeError, ValueError):
+                        _empty_completion = 0
+                    _empty_finish = str(
+                        (usage_data or {}).get("finish_reason") or ""
+                    )
+                    _empty_finish_low = _empty_finish.lower()
+                    try:
+                        _max_tokens_value = (
+                            int(max_tokens) if max_tokens is not None else None
+                        )
+                    except (TypeError, ValueError):
+                        _max_tokens_value = None
+                    _max_tokens_exhausted = (
+                        _empty_finish_low
+                        in ("length", "max_tokens", "max_output_tokens")
+                        or "max_tokens" in _empty_finish_low
+                        or "max_output_tokens" in _empty_finish_low
+                        or (
+                            _max_tokens_value is not None
+                            and _max_tokens_value > 0
+                            and _empty_completion >= _max_tokens_value
+                        )
+                    )
                     if empty_response_retries < MAX_EMPTY_RESPONSE_RETRIES:
                         empty_response_retries += 1
                         logger.warning(
                             "Empty LLM response (no content, no tool_calls) — retry %d/%d",
                             empty_response_retries, MAX_EMPTY_RESPONSE_RETRIES,
                         )
-                        log_error(
-                            "Empty LLM response, retrying",
-                            source="loop.py:empty_response_guard",
-                        )
+                        if _max_tokens_exhausted:
+                            log_error(
+                                "Empty LLM response (max_tokens exhausted): "
+                                f"completion_tokens={_empty_completion} "
+                                f"max_tokens={max_tokens} "
+                                f"finish_reason={_empty_finish or 'unknown'}, retrying",
+                                source="loop.py:empty_response_guard",
+                            )
+                        else:
+                            log_error(
+                                "Empty LLM response, retrying "
+                                f"(completion_tokens={_empty_completion} "
+                                f"max_tokens={max_tokens} "
+                                f"finish_reason={_empty_finish or 'unknown'})",
+                                source="loop.py:empty_response_guard",
+                            )
                         # Ephemeral system message guiding the model to produce
                         # real content; removed once the iteration succeeds.
                         # Remove any previous hint first so consecutive empty
@@ -2420,23 +2441,32 @@ class AgentLoop:
                             ),
                         }
                         messages.append(empty_response_hint)
-                        carried_usage = {
-                            "prompt": step_prompt + int((usage_data or {}).get("prompt_tokens") or 0),
-                            "completion": step_completion + int((usage_data or {}).get("completion_tokens") or 0),
-                            "total": step_total + int((usage_data or {}).get("total_tokens") or 0),
-                            "time": step_time + float((usage_data or {}).get("total_time") or 0),
-                        }
                         continue
 
-                    final_msg = "*El modelo devolvió una respuesta vacía después de varios intentos. Probá reformular tu mensaje.*"
+                    if _max_tokens_exhausted:
+                        final_msg = "*El modelo se quedó sin tokens de salida (max_tokens) y no generó respuesta. Subí el límite en Parámetros avanzados o reformulá tu mensaje.*"
+                    else:
+                        final_msg = "*El modelo devolvió una respuesta vacía después de varios intentos. Probá reformular tu mensaje.*"
                     logger.warning(
                         "Empty LLM response persisted after exhausting %d retries",
                         MAX_EMPTY_RESPONSE_RETRIES,
                     )
-                    log_error(
-                        "Empty LLM response after exhausting retries",
-                        source="loop.py:empty_response_guard",
-                    )
+                    if _max_tokens_exhausted:
+                        log_error(
+                            "Empty LLM response (max_tokens exhausted) after "
+                            f"exhausting retries: completion_tokens={_empty_completion} "
+                            f"max_tokens={max_tokens} "
+                            f"finish_reason={_empty_finish or 'unknown'}",
+                            source="loop.py:empty_response_guard",
+                        )
+                    else:
+                        log_error(
+                            "Empty LLM response after exhausting retries "
+                            f"(completion_tokens={_empty_completion} "
+                            f"max_tokens={max_tokens} "
+                            f"finish_reason={_empty_finish or 'unknown'})",
+                            source="loop.py:empty_response_guard",
+                        )
                     session_manager.save_message(
                         session_id, "assistant", content=final_msg,
                         model=model,
@@ -2444,10 +2474,10 @@ class AgentLoop:
                         turn_number=turn_number, step=step,
                         status="error", message="empty_response",
                         usage={
-                            "prompt_tokens": step_prompt + int((usage_data or {}).get("prompt_tokens") or 0),
-                            "completion_tokens": step_completion + int((usage_data or {}).get("completion_tokens") or 0),
-                            "total_tokens": step_total + int((usage_data or {}).get("total_tokens") or 0),
-                            "total_time": round(step_time + float((usage_data or {}).get("total_time") or 0), 2),
+                            "prompt_tokens": int((usage_data or {}).get("prompt_tokens") or 0),
+                            "completion_tokens": int((usage_data or {}).get("completion_tokens") or 0),
+                            "total_tokens": int((usage_data or {}).get("total_tokens") or 0),
+                            "total_time": round(float((usage_data or {}).get("total_time") or 0), 2),
                             "time_to_first_token": (usage_data or {}).get("time_to_first_token"),
                         },
                     )
@@ -2484,10 +2514,10 @@ class AgentLoop:
                     status="success",
                     message="",
                         usage={
-                            "prompt_tokens": step_prompt + int((usage_data or {}).get("prompt_tokens") or 0),
-                            "completion_tokens": step_completion + int((usage_data or {}).get("completion_tokens") or 0),
-                            "total_tokens": step_total + int((usage_data or {}).get("total_tokens") or 0),
-                            "total_time": round(step_time + float((usage_data or {}).get("total_time") or 0), 2),
+                            "prompt_tokens": int((usage_data or {}).get("prompt_tokens") or 0),
+                            "completion_tokens": int((usage_data or {}).get("completion_tokens") or 0),
+                            "total_tokens": int((usage_data or {}).get("total_tokens") or 0),
+                            "total_time": round(float((usage_data or {}).get("total_time") or 0), 2),
                             "time_to_first_token": (usage_data or {}).get("time_to_first_token"),
                         },
                 )
@@ -2607,19 +2637,13 @@ class AgentLoop:
                 clear_session(session_id)
             max_iter_msg = "*El agente alcanzó el límite de iteraciones.*"
             # Persisted like any other closing message so the history shows
-            # why the turn ended (and carries a pending empty-response usage).
+            # why the turn ended.
             session_manager.save_message(
                 session_id, "assistant", content=max_iter_msg,
                 model=model,
                 provider=effective_provider,
                 turn_number=turn_number, step=step + 1,
                 status="error", message="max_iterations",
-                usage={
-                    "prompt_tokens": int(carried_usage["prompt"]),
-                    "completion_tokens": int(carried_usage["completion"]),
-                    "total_tokens": int(carried_usage["total"]),
-                    "total_time": round(float(carried_usage["time"]), 2),
-                },
             )
             yield f"data: {json.dumps({'type': 'chunk', 'content': '\n\n' + max_iter_msg})}\n\n"
             yield "data: [DONE]\n\n"

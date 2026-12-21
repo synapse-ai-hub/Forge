@@ -47,6 +47,7 @@ class SessionModelParameters(BaseModel):
     top_p: float | None = None
     reasoning: str | None = None
     budget_tokens: int | None = None
+    max_tokens: int | None = None
     response_format: str | None = None
     output: str | None = None
     voice: str | None = None

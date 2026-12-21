@@ -11,7 +11,7 @@ from unittest.mock import Mock
 
 import pytest
 from backend.agent.session_config import default_chat_config
-from backend.agent.utils import model_resolver
+from backend.agent.utils import model_resolver, sessions_helpers
 from backend.routes import chat, sessions
 from starlette.requests import Request
 
@@ -82,9 +82,9 @@ def test_history_attachment_metadata_contains_persisted_audio_mime(
         ``None``.
     """
     connection = _attachment_database()
-    monkeypatch.setattr(sessions, "get_connection", lambda: connection)
+    monkeypatch.setattr(sessions_helpers, "get_connection", lambda: connection)
 
-    assert sessions._fetch_attachments("session-1") == {
+    assert sessions.fetch_attachments("session-1") == {
         1: [{"id": 1, "name": "voice.mp4", "size": 5, "mime_type": "audio/mp4"}]
     }
     connection.close()
@@ -188,7 +188,7 @@ def test_loading_local_model_session_resolves_its_ollama_context_window(
     )
     ollama_lookup = Mock(return_value=8192)
     monkeypatch.setattr(sessions, "session_manager", fake_session_manager)
-    monkeypatch.setattr(sessions, "_fetch_attachments", lambda _session_id: {})
+    monkeypatch.setattr(sessions, "fetch_attachments", lambda _session_id: {})
     monkeypatch.setattr(model_resolver, "get_ollama_context_window", ollama_lookup)
 
     result = asyncio.run(sessions.get_session("local-session"))
@@ -203,7 +203,7 @@ def test_session_history_converts_generated_media_html_to_media_blocks() -> None
     Returns:
         ``None``.
     """
-    blocks = sessions._build_blocks([{
+    blocks = sessions.build_blocks([{
         "role": "assistant",
         "content": (
             'Generated: <img src="data:image/png;base64,YQ==" alt="chart" />'
