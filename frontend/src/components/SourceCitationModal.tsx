@@ -113,31 +113,29 @@ export function SourceCitationModal({ source, index, onClose }: SourceCitationMo
             {referenceLabel}
           </DialogDescription>
         </DialogHeader>
+        {hasSafeUrl && source?.url && (
+          <div className="flex shrink-0 flex-wrap items-center gap-2 pb-2">
+            <a
+              href={source.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              referrerPolicy="no-referrer"
+              title={`Abrir ${source.url}`}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium
+                         bg-app-primary/10 border border-app-primary/20 text-app-primary
+                         hover:bg-app-primary/20 hover:underline transition-colors"
+            >
+              <ExternalLink size={14} className="shrink-0" aria-hidden="true" />
+              <span className="truncate max-w-[420px]">Abrir enlace</span>
+            </a>
+          </div>
+        )}
         <div className="min-h-0 flex-1 overflow-y-auto pt-1">
-        <div className="space-y-2">
-          {hasSafeUrl && source?.url && (
-            <div className="flex flex-wrap items-center gap-2">
-              <a
-                href={source.url}
-                target="_blank"
-                rel="noopener noreferrer"
-                referrerPolicy="no-referrer"
-                title={`Abrir ${source.url}`}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium
-                           bg-app-primary/10 border border-app-primary/20 text-app-primary
-                           hover:bg-app-primary/20 hover:underline transition-colors"
-              >
-                <ExternalLink size={14} className="shrink-0" aria-hidden="true" />
-                <span className="truncate max-w-[420px]">Abrir enlace</span>
-              </a>
-            </div>
-          )}
           <div className="bg-app-bg-tertiary p-3 rounded-lg overflow-x-auto whitespace-pre-wrap break-words text-sm text-app-text border border-app-border">
             {loadingChunk
               ? "Cargando contenido de la fuente…"
               : chunkText || "Sin contenido disponible para esta fuente."}
           </div>
-        </div>
         </div>
       </DialogContent>
     </Dialog>
