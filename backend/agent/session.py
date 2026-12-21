@@ -1054,10 +1054,11 @@ class SessionManager:
     def delete_session(self, session_id: str) -> dict:
         """Delete a session, its messages and its conversation memory.
 
-        Removes SQLite rows (messages, attachments, session) and all
+        Removes SQLite rows (messages, attachments, session), all
         ``agent_conversations`` vector chunks whose metadata holds this
-        ``session_id``. The vector cleanup is best-effort: failures are
-        logged but do not fail the deletion.
+        ``session_id`` and their ``vector_references`` rows. The vector
+        cleanup is best-effort: failures are logged but do not fail the
+        deletion.
 
         Args:
             session_id: The session identifier to remove.
@@ -1108,6 +1109,19 @@ class SessionManager:
                     chroma_exc,
                 )
 
+            try:
+                self._delete_vector_references(session_id)
+            except Exception as refs_exc:
+                log_error(
+                    str(refs_exc),
+                    source="backend/agent/session.py:delete_session:vector_references",
+                )
+                logger.warning(
+                    "Could not delete vector references for session '%s': %s",
+                    session_id,
+                    refs_exc,
+                )
+
             return make_success_response(
                 message=f"Session '{session_id}' deleted.",
                 usage=zero_usage(),
@@ -1121,6 +1135,32 @@ class SessionManager:
                 message=f"Failed to delete session '{session_id}'.",
                 usage=zero_usage(),
             )
+        finally:
+            conn.close()
+
+    def _delete_vector_references(self, session_id: str) -> None:
+        """Delete the ``vector_references`` rows of a session's indexed chunks.
+
+        ``agent_conversations`` chunk ids are ``"{session_id}__turn_{turn}"``
+        and ``"{session_id}__turn_{turn}_c{chunk}"``, so a LIKE prefix on the
+        escaped session id matches exactly this session's references. Only
+        root sessions are indexed, so no descendant cleanup is needed.
+
+        Args:
+            session_id: Session whose reference rows must be removed.
+        """
+        escaped = (
+            session_id.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        )
+        pattern = f"{escaped}\\_\\_turn\\_%"
+        conn = self._get_connection()
+        try:
+            with self._lock:
+                conn.execute(
+                    load_query("vector_references/delete_by_session.sql"),
+                    ("agent_conversations", pattern),
+                )
+                conn.commit()
         finally:
             conn.close()
 
