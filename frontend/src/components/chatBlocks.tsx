@@ -13,6 +13,7 @@ import {
   Copy,
   ThumbsUp,
   ThumbsDown,
+  Trash2,
   ChevronDown,
   Loader2,
   Paperclip,
@@ -960,6 +961,8 @@ function MessageRow({
   autoCloseBlocks = false,
   downloadForFile,
   summarizing = false,
+  onDeleteTurn,
+  deletingTurn = false,
 }: {
   message: Message;
   verboseMode: boolean;
@@ -976,7 +979,12 @@ function MessageRow({
   onFeedback?: (turn: number, type: FeedbackType) => void;
   /** Build a download URL for an attached file, when the backend stores it. */
   downloadForFile?: (file: any, message: Message) => string | undefined;
+  /** Delete the whole turn of this answer; without it the button is not shown. */
+  onDeleteTurn?: (turn: number) => Promise<void>;
+  /** True while a turn deletion is running: delete buttons are disabled. */
+  deletingTurn?: boolean;
 }) {
+  const [confirmDeleteTurn, setConfirmDeleteTurn] = useState(false);
   const isAssistant = message.type === "assistant";
   const attachedFiles = message.files ?? [];
   const audioBlocks = (message.blocks ?? []).filter((block) => block.type === "audio");
@@ -1225,6 +1233,7 @@ function MessageRow({
                         <button
                           key={type}
                           type="button"
+                          disabled={deletingTurn}
                           onClick={() => onFeedback(message.turn as number, type)}
                           aria-label={label}
                           aria-pressed={selected}
@@ -1240,6 +1249,47 @@ function MessageRow({
                       );
                     })}
                   </>
+                )}
+                {onDeleteTurn && message.turn != null && (
+                  confirmDeleteTurn ? (
+                    <>
+                      <span className="text-[11px] text-red-600">¿Eliminar turno?</span>
+                      <button
+                        type="button"
+                        disabled={deletingTurn}
+                        onClick={async () => {
+                          try {
+                            await onDeleteTurn(message.turn as number);
+                          } finally {
+                            setConfirmDeleteTurn(false);
+                          }
+                        }}
+                        className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/10 px-2 py-1 text-[11px] text-red-600 transition-colors hover:bg-red-500/15 disabled:opacity-50"
+                      >
+                        Sí
+                      </button>
+                      <button
+                        type="button"
+                        disabled={deletingTurn}
+                        onClick={() => setConfirmDeleteTurn(false)}
+                        className="inline-flex items-center gap-1 rounded-full border border-app-primary/20 bg-app-primary/10 px-2 py-1 text-[11px] text-app-primary transition-colors hover:bg-app-primary/15 disabled:opacity-50"
+                      >
+                        No
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={deletingTurn}
+                      onClick={() => setConfirmDeleteTurn(true)}
+                      aria-label="Eliminar turno"
+                      title="Eliminar turno"
+                      className="inline-flex items-center gap-1 rounded-full border border-red-500/30 bg-red-500/10 px-2 py-1 text-[11px] text-red-600 transition-colors hover:bg-red-500/15 disabled:opacity-50"
+                    >
+                      <Trash2 size={12} />
+                      Eliminar
+                    </button>
+                  )
                 )}
               </div>
               );

@@ -140,16 +140,15 @@ async def get_session(session_id: str) -> dict:
             ]
         # "Tokens used" = the current prompt size (the last assistant message's
         # prompt_tokens), which is what fills the context window. Summing would
-        # double-count the conversation history across turns, and taking the
-        # max would resurrect older, larger prompts (e.g. rows saved before
-        # failed attempts stopped being folded into prompt_tokens).
-        prompt_tokens = 0
-        total_tokens = 0
-        for m in reversed(gauge_messages):
-            if m.get("prompt_tokens") is not None:
-                prompt_tokens = int(m.get("prompt_tokens") or 0)
-                total_tokens = int(m.get("total_tokens") or 0)
-                break
+        # double-count the conversation history across turns.
+        prompt_tokens = max(
+            (int(m.get("prompt_tokens") or 0) for m in gauge_messages),
+            default=0,
+        )
+        total_tokens = max(
+            (int(m.get("total_tokens") or 0) for m in gauge_messages),
+            default=0,
+        )
         if summary_turn is not None and not gauge_messages:
             prompt_tokens = int(summary_row.get("completion_tokens") or 0)
             total_tokens = int(summary_row.get("total_tokens") or 0)
@@ -625,6 +624,33 @@ async def delete_session(session_id: str) -> dict:
         log_error(str(exc), source="sessions.py:delete_session")
         logger.exception("Error deleting session %s: %s", session_id, exc)
         return make_error_response(message="Error al eliminar la sesión")
+
+
+@router.delete("/sessions/{session_id}/turns/{turn_number}")
+async def delete_turn(session_id: str, turn_number: int) -> dict:
+    """Delete one conversation turn and renumber later turns.
+
+    Args:
+        session_id: The session the turn belongs to.
+        turn_number: Turn to delete.
+
+    Returns:
+        A contract response confirming the deletion, or an error when
+        the turn does not exist.
+    """
+    if session_manager is None:
+        return validate_response(
+            make_error_response(message="Session manager no disponible")
+        )
+    try:
+        result = session_manager.delete_turn(session_id, turn_number)
+        return validate_response(result)
+    except Exception as exc:
+        log_error(str(exc), source="sessions.py:delete_turn")
+        logger.exception(
+            "Error deleting turn %s of %s: %s", turn_number, session_id, exc
+        )
+        return make_error_response(message="Error al eliminar el turno")
 
 
 @router.get("/sessions/{session_id}/attachments/by-name/{file_name}")

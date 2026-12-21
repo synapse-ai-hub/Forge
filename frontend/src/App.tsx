@@ -502,6 +502,32 @@ const handleTelegramToggle = useCallback((val: boolean) => {
     }
   }, []);
 
+  // After a turn deletion the server renumbers later turns: reload the
+  // messages, the summary and the gauge from the session payload.
+  const handleTurnDeleted = useCallback(async (): Promise<void> => {
+    const id = currentSessionIdRef.current;
+    if (!id) return;
+    setRefreshTrigger((t) => t + 1);
+    try {
+      const data = await sessionService.getSession(id);
+      if (currentSessionIdRef.current !== id) return;
+      setMessages([WELCOME_MESSAGE, ...mapSessionMessages(data.messages, id)]);
+      setSessionSummary(data.summary ?? null);
+      const ctx = data.context;
+      if (ctx) {
+        chatRef.current?.setContextInfo({
+          contextWindow: ctx.context_window ?? null,
+          tokensUsed: ctx.prompt_tokens ?? null,
+          percent: ctx.percent ?? null,
+          totalTurns: ctx.total_turns ?? null,
+          loadedTurns: ctx.loaded_turns ?? null,
+        });
+      }
+    } catch (err) {
+      console.error("Error recargando la sesión tras eliminar el turno:", err);
+    }
+  }, []);
+
   const persistSessionConfig = useCallback((sessionId: string, next: SessionChatConfig) => {
     configSaveChainRef.current = configSaveChainRef.current.then(async () => {
       try {
@@ -857,6 +883,7 @@ const handleTelegramToggle = useCallback((val: boolean) => {
           onSelectNotification={handleSelectNotification}
           onSummarize={handleSummarize}
           onSummaryAvailable={handleSummaryAvailable}
+          onTurnDeleted={handleTurnDeleted}
           summary={sessionSummary}
         />
       </div>

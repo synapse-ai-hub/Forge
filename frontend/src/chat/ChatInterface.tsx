@@ -242,6 +242,8 @@ interface ChatInterfaceProps {
   onSummarize?: () => Promise<string | null>;
   /** Called when the server reports a fresh auto-summary mid-turn. */
   onSummaryAvailable?: () => Promise<void>;
+  /** Called after a turn deletion: reloads messages, summary and gauge. */
+  onTurnDeleted?: () => Promise<void>;
   /** Latest session summary, rendered as a collapsible above the turns it covers. */
   summary?: SessionSummary | null;
 }
@@ -337,6 +339,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       onSelectNotification,
       onSummarize,
       onSummaryAvailable,
+      onTurnDeleted,
       summary,
     }: ChatInterfaceProps,
     ref: ForwardedRef<ChatInterfaceHandle>,
@@ -350,6 +353,9 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   // True while a summary is being generated (manual /resumen or the
   // server-side auto-summary): drives the "Resumiendo..." typing.
   const [summarizing, setSummarizing] = useState(false);
+  // True while a turn deletion (with renumbering) runs: blocks the textarea.
+  const [deletingTurn, setDeletingTurn] = useState(false);
+  const [turnDeleteError, setTurnDeleteError] = useState<string | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
   // In-place summary editing: the summary text itself becomes editable
   // (no textarea); only the content changes, never the spend.
@@ -360,6 +366,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   // A summary error belongs to the session that produced it.
   useEffect(() => {
     setSummaryError(null);
+    setTurnDeleteError(null);
     setSummaryOpen(false);
     setSummaryEditing(false);
     setSummaryConfirmDelete(false);
@@ -427,7 +434,36 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   };
 
   /* ---- refs ---- */
-  const { feedback, vote } = useSessionFeedback(sessionId);
+  const { feedback, vote, reload: reloadFeedback } = useSessionFeedback(sessionId);
+
+  // Delete a whole turn (user message included); the server renumbers
+  // later turns, so messages, feedback and the gauge are reloaded.
+  const handleDeleteTurn = useCallback(
+    async (turn: number): Promise<void> => {
+      // Never delete while a turn is streaming, a summary is being
+      // generated or audio is being transcribed: the in-flight turn
+      // would be renumbered mid-write.
+      if (!sessionId || deletingTurn || isStreaming || summarizing || isProcessingAudio) return;
+      setDeletingTurn(true);
+      setTurnDeleteError(null);
+      try {
+        const data = await sessionService.deleteTurn(sessionId, turn);
+        await reloadFeedback();
+        await onTurnDeleted?.();
+        if (data?.chroma_warning) {
+          setTurnDeleteError(`Aviso: ${data.chroma_warning}`);
+        }
+      } catch (err) {
+        console.error("Error eliminando el turno:", err);
+        setTurnDeleteError(
+          err instanceof Error ? err.message : "No se pudo eliminar el turno.",
+        );
+      } finally {
+        setDeletingTurn(false);
+      }
+    },
+    [sessionId, deletingTurn, isStreaming, summarizing, isProcessingAudio, onTurnDeleted, reloadFeedback],
+  );
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -1881,7 +1917,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
 
   /* ---- send button / Enter ---- */
   const handleSend = useCallback(() => {
-    if (chatBlocked || isStreaming || summarizing || isRecordingAudio || isProcessingAudio) return;
+    if (chatBlocked || isStreaming || summarizing || deletingTurn || isRecordingAudio || isProcessingAudio) return;
     // Slash commands are not chat messages: they configure the session.
     // "/resumen" typed in full runs the summary instead of sending.
     if (input.trim().startsWith("/")) {
@@ -1965,6 +2001,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     runSummarize,
     sendMessage,
     summarizing,
+    deletingTurn,
   ]);
 
   const stopAudioRecording = useCallback(() => {
@@ -2322,6 +2359,8 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
         onFeedback={vote}
         downloadForFile={downloadForFile}
         summarizing={summarizing}
+        onDeleteTurn={isStreaming || summarizing || isProcessingAudio ? undefined : handleDeleteTurn}
+        deletingTurn={deletingTurn}
       />
     ));
     if (!summary?.content) return rows;
@@ -2481,7 +2520,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     return rows.length > 0
       ? [rows[0], summaryBlock, ...rows.slice(1)]
       : [summaryBlock];
-  }, [messages, verboseMode, feedback, vote, downloadForFile, summary, summaryOpen, summarizing, summaryEditing, summaryConfirmDelete, summaryBusy, sessionId, onSummaryAvailable]);
+  }, [messages, verboseMode, feedback, vote, downloadForFile, summary, summaryOpen, summarizing, summaryEditing, summaryConfirmDelete, summaryBusy, sessionId, onSummaryAvailable, handleDeleteTurn, deletingTurn]);
 
   /* ---- render ---- */
   return (
@@ -2998,17 +3037,22 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
                 </p>
               </div>
             )}
+            {turnDeleteError && (
+              <div className="px-3 pb-1 text-[11px] text-red-600">{turnDeleteError}</div>
+            )}
             <textarea
               ref={textareaRef}
               value={input}
               onChange={(e) => handleAgentInputChange(e.target.value)}
               onPaste={handlePaste}
               onKeyDown={handleKeyDown}
-              disabled={chatBlocked || summarizing || isRecordingAudio || isProcessingAudio}
+              disabled={chatBlocked || summarizing || deletingTurn || isRecordingAudio || isProcessingAudio}
               placeholder={
                 chatBlocked
                   ? "Configurá un proveedor y un modelo para empezar..."
-                  : summarizing
+                  : deletingTurn
+                    ? "Eliminando turno..."
+                    : summarizing
                     ? "Resumiendo..."
                     : isRecordingAudio
                     ? "Grabando audio..."
@@ -3034,7 +3078,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  disabled={chatBlocked || isRecordingAudio || isProcessingAudio}
+                  disabled={chatBlocked || deletingTurn || isRecordingAudio || isProcessingAudio}
                   className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full
                              bg-app-primary/10 text-app-primary transition-all duration-150
                              hover:bg-app-primary/20 disabled:cursor-not-allowed disabled:opacity-40
@@ -3086,7 +3130,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
                   disabled={
                     !isRecordingAudio &&
                     (isProcessingAudio ||
-                      (!recordedAudioFile && (chatBlocked || isStreaming || summarizing)))
+                      (!recordedAudioFile && (chatBlocked || isStreaming || summarizing || deletingTurn)))
                   }
                   className={`flex h-7 w-7 items-center justify-center rounded-full transition-all duration-150
                               disabled:cursor-not-allowed disabled:opacity-40 sm:h-8 sm:w-8
@@ -3144,6 +3188,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
                       input.trim().startsWith("/") ||
                       chatBlocked ||
                       summarizing ||
+                      deletingTurn ||
                       isRecordingAudio ||
                       isProcessingAudio
                     }

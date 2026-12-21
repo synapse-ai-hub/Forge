@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import feedbackService, {
   type FeedbackType,
   type SessionFeedback,
@@ -78,5 +78,23 @@ export function useSessionFeedback(sessionId: string | null) {
     [sessionId, feedback],
   );
 
-  return { feedback, vote };
+  const sessionIdRef = useRef(sessionId);
+  useEffect(() => {
+    sessionIdRef.current = sessionId;
+  }, [sessionId]);
+
+  /** Refetch the session feedback (e.g. after a turn deletion renumbers turns). */
+  const reload = useCallback(async (): Promise<void> => {
+    if (!sessionId) return;
+    const requested = sessionId;
+    try {
+      const data = await feedbackService.getSessionFeedback(requested);
+      // A session switch during the fetch must not be overwritten.
+      if (sessionIdRef.current === requested) setFeedback(data);
+    } catch (err) {
+      console.error("Error recargando feedback:", err);
+    }
+  }, [sessionId]);
+
+  return { feedback, vote, reload };
 }

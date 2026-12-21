@@ -289,6 +289,24 @@ export const sessionService = {
     }
   },
 
+  /** Delete one conversation turn; later turns are renumbered server-side. */
+  async deleteTurn(
+    sessionId: string,
+    turnNumber: number,
+  ): Promise<{ chroma_warning?: string } | null> {
+    const response = await fetch(
+      `${API_BASE_URL}/api/sessions/${encodeURIComponent(sessionId)}/turns/${turnNumber}`,
+      { method: "DELETE" },
+    );
+    const result = await response.json().catch(() => null);
+    if (!response.ok || (result && result.status === "error")) {
+      throw new Error(
+        (result && result.message) || `HTTP ${response.status}: ${response.statusText}`,
+      );
+    }
+    return (result && result.data) || null;
+  },
+
   /** Delete a session and all its messages. */
   async deleteSession(sessionId: string): Promise<void> {
     const response = await fetch(

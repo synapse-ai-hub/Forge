@@ -29,7 +29,7 @@ from backend.agent.utils.db import DB_PATH
 from backend.agent.utils.error_logger import log_error
 from backend.agent.utils.queries import load_query
 from backend.agent.utils.spend_handler import calculate_cost
-from backend.agent.session import query_audio_attachments, query_audio_transcriptions
+from backend.agent.utils.session_queries import query_audio_attachments, query_audio_transcriptions
 
 logger = logging.getLogger(__name__)
 
@@ -335,7 +335,7 @@ class CreatorSessionManager:
         Raises:
             sqlite3.Error: If the database query fails.
         """
-        from backend.agent.session import query_image_attachments
+        from backend.agent.utils.session_queries import query_image_attachments
 
         conn = self._get_connection()
         try:
@@ -368,7 +368,7 @@ class CreatorSessionManager:
         Raises:
             sqlite3.Error: If the database query fails.
         """
-        from backend.agent.session import query_text_attachments
+        from backend.agent.utils.session_queries import query_text_attachments
 
         conn = self._get_connection()
         try:
@@ -401,7 +401,7 @@ class CreatorSessionManager:
         Raises:
             sqlite3.Error: If the database query fails.
         """
-        from backend.agent.session import query_video_attachments
+        from backend.agent.utils.session_queries import query_video_attachments
 
         conn = self._get_connection()
         try:

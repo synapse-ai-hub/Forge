@@ -27,229 +27,21 @@ from backend.agent.utils.error_logger import log_error
 from backend.agent.ddl_setup import setup_database
 from backend.agent.utils.db import DB_PATH
 from backend.agent.utils.queries import load_query
+from backend.agent.utils.session_helpers import (
+    delete_vector_references,
+    shift_turn_chunk_id,
+    turn_from_chunk_id,
+)
+from backend.agent.utils.session_queries import (
+    query_audio_attachments,
+    query_audio_transcriptions,
+    query_image_attachments,
+    query_text_attachments,
+    query_video_attachments,
+)
 from backend.agent.utils.spend_handler import calculate_cost
 
 logger = logging.getLogger(__name__)
-
-
-def query_audio_transcriptions(
-    conn: sqlite3.Connection,
-    session_id: str,
-) -> dict[int, list[tuple[str, str]]]:
-    """Query stored audio transcriptions for a conversation.
-
-    Args:
-        conn: Open database connection.
-        session_id: The session identifier.
-
-    Returns:
-        Audio filename and transcription pairs grouped by turn number.
-
-    Raises:
-        sqlite3.Error: If the database query fails.
-    """
-    rows = conn.execute(
-        """
-        SELECT turn_number, file_name, transcription
-        FROM attachments
-        WHERE session_id = ?
-          AND LOWER(COALESCE(mime_type, '')) LIKE 'audio/%'
-          AND transcription IS NOT NULL
-          AND TRIM(transcription) <> ''
-        ORDER BY turn_number, id
-        """,
-        (session_id,),
-    ).fetchall()
-    transcriptions: dict[int, list[tuple[str, str]]] = {}
-    for row in rows:
-        transcriptions.setdefault(int(row["turn_number"]), []).append(
-            (str(row["file_name"]), str(row["transcription"]).strip())
-        )
-    return transcriptions
-
-
-def query_audio_attachments(
-    conn: sqlite3.Connection,
-    session_id: str,
-    turn_numbers: set[int],
-) -> dict[int, list[tuple[str, bytes, str | None, str]]]:
-    """Query audio attachment bytes and transcriptions for selected turns.
-
-    Args:
-        conn: Open database connection.
-        session_id: The session identifier.
-        turn_numbers: User-message turns whose audio attachments are needed.
-
-    Returns:
-        Audio filename, bytes, optional transcription, and MIME type grouped
-        by turn number.
-
-    Raises:
-        sqlite3.Error: If the database query fails.
-    """
-    if not turn_numbers:
-        return {}
-
-    ordered_turns = sorted(turn_numbers)
-    attachments: dict[int, list[tuple[str, bytes, str | None, str]]] = {}
-    for offset in range(0, len(ordered_turns), 500):
-        turn_batch = ordered_turns[offset:offset + 500]
-        placeholders = ",".join("?" for _ in turn_batch)
-        query = load_query("attachments/list_audio_for_turns.sql").format(
-            turn_placeholders=placeholders,
-        )
-        rows = conn.execute(query, (session_id, *turn_batch)).fetchall()
-        for row in rows:
-            turn_number = int(row["turn_number"])
-            transcription = row["transcription"]
-            attachments.setdefault(turn_number, []).append(
-                (
-                    str(row["file_name"]),
-                    bytes(row["content"] or b""),
-                    str(transcription).strip() if transcription else None,
-                    str(row["mime_type"]),
-                )
-            )
-    return attachments
-
-
-def query_image_attachments(
-    conn: sqlite3.Connection,
-    session_id: str,
-    turn_numbers: set[int],
-) -> dict[int, list[tuple[str, bytes, str | None, str]]]:
-    """Query image attachment bytes and descriptions for selected turns.
-
-    Args:
-        conn: Open database connection.
-        session_id: The session identifier.
-        turn_numbers: User-message turns whose image attachments are needed.
-
-    Returns:
-        Image filename, bytes, optional description/OCR, and MIME type grouped
-        by turn number.
-
-    Raises:
-        sqlite3.Error: If the database query fails.
-    """
-    if not turn_numbers:
-        return {}
-
-    ordered_turns = sorted(turn_numbers)
-    attachments: dict[int, list[tuple[str, bytes, str | None, str]]] = {}
-    for offset in range(0, len(ordered_turns), 500):
-        turn_batch = ordered_turns[offset:offset + 500]
-        placeholders = ",".join("?" for _ in turn_batch)
-        query = load_query("attachments/list_image_for_turns.sql").format(
-            turn_placeholders=placeholders,
-        )
-        rows = conn.execute(query, (session_id, *turn_batch)).fetchall()
-        for row in rows:
-            turn_number = int(row["turn_number"])
-            transcription = row["transcription"]
-            attachments.setdefault(turn_number, []).append(
-                (
-                    str(row["file_name"]),
-                    bytes(row["content"] or b""),
-                    str(transcription).strip() if transcription else None,
-                    str(row["mime_type"]),
-                )
-            )
-    return attachments
-
-
-def query_text_attachments(
-    conn: sqlite3.Connection,
-    session_id: str,
-    turn_numbers: set[int],
-) -> dict[int, list[tuple[str, bytes, str | None, str]]]:
-    """Query text-like attachment content and transcription for turns.
-
-    Covers PDF, TXT, MD, DOCX and any attachment with NULL or text-like
-    MIME type. Always returns both the binary and the transcription so the
-    caller can pass the file natively when supported or fall back to text.
-
-    Args:
-        conn: Open database connection.
-        session_id: The session identifier.
-        turn_numbers: User-message turns whose text attachments are needed.
-
-    Returns:
-        Text filename, bytes, optional transcription, and MIME type grouped
-        by turn number.
-
-    Raises:
-        sqlite3.Error: If the database query fails.
-    """
-    if not turn_numbers:
-        return {}
-
-    ordered_turns = sorted(turn_numbers)
-    attachments: dict[int, list[tuple[str, bytes, str | None, str]]] = {}
-    for offset in range(0, len(ordered_turns), 500):
-        turn_batch = ordered_turns[offset:offset + 500]
-        placeholders = ",".join("?" for _ in turn_batch)
-        query = load_query("attachments/list_text_for_turns.sql").format(
-            turn_placeholders=placeholders,
-        )
-        rows = conn.execute(query, (session_id, *turn_batch)).fetchall()
-        for row in rows:
-            turn_number = int(row["turn_number"])
-            transcription = row["transcription"]
-            attachments.setdefault(turn_number, []).append(
-                (
-                    str(row["file_name"]),
-                    bytes(row["content"] or b""),
-                    str(transcription).strip() if transcription else None,
-                    str(row["mime_type"]) if row["mime_type"] else "",
-                )
-            )
-    return attachments
-
-
-def query_video_attachments(
-    conn: sqlite3.Connection,
-    session_id: str,
-    turn_numbers: set[int],
-) -> dict[int, list[tuple[str, bytes, str | None, str]]]:
-    """Query video attachment bytes and placeholders for selected turns.
-
-    Args:
-        conn: Open database connection.
-        session_id: The session identifier.
-        turn_numbers: User-message turns whose video attachments are needed.
-
-    Returns:
-        Video filename, bytes, optional transcription, and MIME type grouped
-        by turn number.
-
-    Raises:
-        sqlite3.Error: If the database query fails.
-    """
-    if not turn_numbers:
-        return {}
-
-    ordered_turns = sorted(turn_numbers)
-    attachments: dict[int, list[tuple[str, bytes, str | None, str]]] = {}
-    for offset in range(0, len(ordered_turns), 500):
-        turn_batch = ordered_turns[offset:offset + 500]
-        placeholders = ",".join("?" for _ in turn_batch)
-        query = load_query("attachments/list_video_for_turns.sql").format(
-            turn_placeholders=placeholders,
-        )
-        rows = conn.execute(query, (session_id, *turn_batch)).fetchall()
-        for row in rows:
-            turn_number = int(row["turn_number"])
-            transcription = row["transcription"]
-            attachments.setdefault(turn_number, []).append(
-                (
-                    str(row["file_name"]),
-                    bytes(row["content"] or b""),
-                    str(transcription).strip() if transcription else None,
-                    str(row["mime_type"]) if row["mime_type"] else "",
-                )
-            )
-    return attachments
 
 
 class SessionManager:
@@ -1110,7 +902,13 @@ class SessionManager:
                 )
 
             try:
-                self._delete_vector_references(session_id)
+                refs_conn = self._get_connection()
+                try:
+                    with self._lock:
+                        delete_vector_references(refs_conn, session_id)
+                        refs_conn.commit()
+                finally:
+                    refs_conn.close()
             except Exception as refs_exc:
                 log_error(
                     str(refs_exc),
@@ -1138,31 +936,281 @@ class SessionManager:
         finally:
             conn.close()
 
-    def _delete_vector_references(self, session_id: str) -> None:
-        """Delete the ``vector_references`` rows of a session's indexed chunks.
+    def delete_turn(self, session_id: str, turn_number: int) -> dict:
+        """Delete one conversation turn and renumber every later turn.
 
-        ``agent_conversations`` chunk ids are ``"{session_id}__turn_{turn}"``
-        and ``"{session_id}__turn_{turn}_c{chunk}"``, so a LIKE prefix on the
-        escaped session id matches exactly this session's references. Only
-        root sessions are indexed, so no descendant cleanup is needed.
+        Removes the turn's rows from ``messages``, ``message_feedback``,
+        ``attachments``, ``error_log``, ``turn_latency`` and
+        ``step_frontier``, shifts later turns down by one in those
+        tables, deletes the turn's ``agent_conversations`` Chroma
+        documents and moves later turns' documents to their new ids
+        (embeddings preserved, no re-embedding), and updates the
+        matching ``vector_references`` rows. Spend and external-usage
+        rows are historical records and stay untouched. Chroma failures
+        are logged and
+        reported in the response data, but do not fail the deletion
+        (SQLite already committed).
 
         Args:
-            session_id: Session whose reference rows must be removed.
+            session_id: The session identifier.
+            turn_number: Turn to delete.
+
+        Returns:
+            A contract response dict indicating success or failure.
         """
-        escaped = (
-            session_id.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
-        )
-        pattern = f"{escaped}\\_\\_turn\\_%"
         conn = self._get_connection()
         try:
             with self._lock:
+                exists = conn.execute(
+                    "SELECT 1 FROM messages WHERE session_id = ? AND turn_number = ? AND role = 'user' LIMIT 1",
+                    (session_id, turn_number),
+                ).fetchone()
+                if exists is None:
+                    return make_error_response(
+                        message=f"Turn {turn_number} not found in session '{session_id}'.",
+                        usage=zero_usage(),
+                    )
+                for table in (
+                    "messages",
+                    "message_feedback",
+                    "attachments",
+                    "error_log",
+                    "turn_latency",
+                    "step_frontier",
+                ):
+                    conn.execute(
+                        f"DELETE FROM {table} WHERE session_id = ? AND turn_number = ?",
+                        (session_id, turn_number),
+                    )
+                # message_feedback is UNIQUE(session_id, turn_number): shift
+                # via negation so intermediate values never collide.
                 conn.execute(
-                    load_query("vector_references/delete_by_session.sql"),
-                    ("agent_conversations", pattern),
+                    "UPDATE message_feedback SET turn_number = -turn_number WHERE session_id = ? AND turn_number > ?",
+                    (session_id, turn_number),
                 )
+                conn.execute(
+                    "UPDATE message_feedback SET turn_number = -turn_number - 1 WHERE session_id = ? AND turn_number < 0",
+                    (session_id,),
+                )
+                for table in (
+                    "messages",
+                    "error_log",
+                    "attachments",
+                    "turn_latency",
+                    "step_frontier",
+                ):
+                    conn.execute(
+                        f"UPDATE {table} SET turn_number = turn_number - 1 WHERE session_id = ? AND turn_number > ?",
+                        (session_id, turn_number),
+                    )
+
+                # vector_references rows point at Chroma chunk ids that
+                # embed the turn number: delete the turn's rows and
+                # rewrite later turns' ids (and the id inside `value`).
+                escaped = (
+                    session_id.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+                )
+                pattern = f"{escaped}\\_\\_turn\\_%"
+                ref_rows = conn.execute(
+                    "SELECT id, chunk_id, value FROM vector_references WHERE collection = 'agent_conversations' AND chunk_id LIKE ? ESCAPE '\\'",
+                    (pattern,),
+                ).fetchall()
+                parsed_refs: list[tuple[int, int, str, str | None]] = []
+                for ref in ref_rows:
+                    chunk_id = ref["chunk_id"] or ""
+                    ref_turn = turn_from_chunk_id(chunk_id)
+                    if ref_turn is None:
+                        continue
+                    parsed_refs.append(
+                        (ref_turn, ref["id"], chunk_id, ref["value"])
+                    )
+                # Delete the turn's rows first, then rewrite later turns
+                # in ascending order: UNIQUE(collection, chunk_id) would
+                # collide if __turn_10 became __turn_9 while __turn_9
+                # still existed (rows may be indexed out of order).
+                for ref_turn, row_id, _chunk_id, _value in parsed_refs:
+                    if ref_turn == turn_number:
+                        conn.execute(
+                            "DELETE FROM vector_references WHERE id = ?",
+                            (row_id,),
+                        )
+                for ref_turn, row_id, chunk_id, value in sorted(
+                    (p for p in parsed_refs if p[0] > turn_number),
+                    key=lambda p: p[0],
+                ):
+                    new_chunk_id = shift_turn_chunk_id(
+                        chunk_id, ref_turn - 1
+                    )
+                    new_value = value
+                    if new_value:
+                        try:
+                            parsed = json.loads(new_value)
+                            if (
+                                isinstance(parsed, dict)
+                                and parsed.get("chunk_id") == chunk_id
+                            ):
+                                parsed["chunk_id"] = new_chunk_id
+                                new_value = json.dumps(
+                                    parsed, ensure_ascii=False
+                                )
+                            else:
+                                new_value = new_value.replace(
+                                    chunk_id, new_chunk_id
+                                )
+                        except (TypeError, ValueError):
+                            new_value = new_value.replace(
+                                chunk_id, new_chunk_id
+                            )
+                    conn.execute(
+                        "UPDATE vector_references SET chunk_id = ?, value = ? WHERE id = ?",
+                        (new_chunk_id, new_value, row_id),
+                    )
                 conn.commit()
+        except Exception as e:
+            log_error(str(e), source="backend/agent/session.py:delete_turn")
+            logger.exception(
+                "Failed to delete turn %s of '%s'", turn_number, session_id
+            )
+            return make_error_response(
+                message=f"Failed to delete turn {turn_number}.",
+                usage=zero_usage(),
+            )
         finally:
             conn.close()
+
+        # Chroma cleanup: drop the deleted turn's documents, then move
+        # later turns to their new ids in ascending order (each delete
+        # frees the next target id), preserving embeddings. Failures
+        # are logged and reported in the response data instead of
+        # silently losing memory: SQLite already committed, so the
+        # deletion itself still succeeds.
+        chroma_warning: str | None = None
+        try:
+            from backend.agent.utils.vector_db import get_vector_db
+
+            db = get_vector_db()
+            collection = db.get_collection("agent_conversations")
+            stored = collection.get(
+                where={"session_id": session_id},
+                include=["documents", "metadatas", "embeddings"],
+            )
+            all_ids = stored.get("ids") or []
+            all_documents = stored.get("documents") or []
+            all_metadatas = stored.get("metadatas") or []
+            # Embeddings come back as a numpy array: `or []` would raise
+            # on its ambiguous truth value, so check for None explicitly.
+            all_embeddings = stored.get("embeddings")
+            if all_embeddings is None:
+                all_embeddings = []
+
+            def _doc_turn(metadata: dict | None, doc_id: str) -> int | None:
+                try:
+                    return int((metadata or {}).get("turn_number"))
+                except (TypeError, ValueError):
+                    return turn_from_chunk_id(doc_id)
+
+            deleted_ids: list[str] = []
+            moves: list[tuple[int, str, str, dict, object]] = []
+            for i, doc_id in enumerate(all_ids):
+                metadata = all_metadatas[i] if i < len(all_metadatas) else {}
+                doc_turn = _doc_turn(metadata, doc_id)
+                if doc_turn is None:
+                    continue
+                if doc_turn == turn_number:
+                    deleted_ids.append(doc_id)
+                elif doc_turn > turn_number:
+                    moves.append(
+                        (
+                            doc_turn,
+                            doc_id,
+                            all_documents[i] if i < len(all_documents) else "",
+                            dict(metadata or {}, turn_number=doc_turn - 1),
+                            all_embeddings[i] if i < len(all_embeddings) else None,
+                        )
+                    )
+            failed_moves = 0
+            if deleted_ids:
+                try:
+                    collection.delete(ids=deleted_ids)
+                except Exception as delete_exc:
+                    failed_moves += 1
+                    log_error(
+                        str(delete_exc),
+                        source="backend/agent/session.py:delete_turn:chroma_delete",
+                    )
+                    logger.warning(
+                        "Could not delete vector docs of turn %s: %s",
+                        turn_number,
+                        delete_exc,
+                    )
+            for doc_turn, old_id, document, metadata, embedding in sorted(
+                moves, key=lambda m: m[0]
+            ):
+                new_id = shift_turn_chunk_id(old_id, doc_turn - 1)
+
+                def _move_once() -> None:
+                    collection.delete(ids=[old_id])
+                    if embedding is not None:
+                        collection.add(
+                            ids=[new_id],
+                            documents=[document],
+                            metadatas=[metadata],
+                            embeddings=[embedding],
+                        )
+                    else:
+                        db.add_documents(
+                            "agent_conversations",
+                            ids=[new_id],
+                            documents=[document],
+                            metadatas=[metadata],
+                        )
+
+                try:
+                    _move_once()
+                except Exception as move_exc:
+                    # One retry of the whole move: a transient
+                    # embedding/Chroma failure must not silently drop
+                    # the document, and one bad doc must not abort the
+                    # remaining moves.
+                    try:
+                        _move_once()
+                    except Exception:
+                        failed_moves += 1
+                        log_error(
+                            str(move_exc),
+                            source="backend/agent/session.py:delete_turn:chroma_move",
+                        )
+                        logger.warning(
+                            "Could not move vector doc '%s' to '%s': %s",
+                            old_id,
+                            new_id,
+                            move_exc,
+                        )
+            if failed_moves:
+                chroma_warning = (
+                    f"{failed_moves} documento(s) de memoria no se pudieron renumerar."
+                )
+        except Exception as chroma_exc:
+            chroma_warning = str(chroma_exc)
+            log_error(
+                str(chroma_exc),
+                source="backend/agent/session.py:delete_turn:chroma",
+            )
+            logger.warning(
+                "Could not renumber vector memory for session '%s' turn %s: %s",
+                session_id,
+                turn_number,
+                chroma_exc,
+            )
+
+        data: dict[str, Any] = {"deleted_turn": turn_number}
+        if chroma_warning:
+            data["chroma_warning"] = chroma_warning
+        return make_success_response(
+            message=f"Turn {turn_number} deleted.",
+            data=data,
+            usage=zero_usage(),
+        )
 
     def get_config(self, key: str) -> str | None:
         """Read a value from the key-value config store.
