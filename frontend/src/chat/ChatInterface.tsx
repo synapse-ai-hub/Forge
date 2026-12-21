@@ -2360,22 +2360,57 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       }
     };
     const summaryBlock = (
-      <div
-        key="session-summary"
-        className="rounded-xl border border-app-border bg-app-bg-tertiary"
-      >
-        <div className="flex items-center gap-2 px-4 py-3">
-          <button
-            type="button"
-            onClick={() => setSummaryOpen((v) => !v)}
-            className="flex flex-1 items-center gap-2 text-left text-sm font-medium text-app-text"
-            aria-expanded={summaryOpen}
-          >
-            <ChevronDown
-              className={`h-4 w-4 shrink-0 transition-transform ${summaryOpen ? "rotate-180" : ""}`}
-            />
-            Resumen
-          </button>
+      <div key="session-summary">
+        <div className="rounded-xl border border-app-border bg-app-bg-tertiary">
+          <div className="flex items-center gap-2 px-4 py-3">
+            <button
+              type="button"
+              onClick={() => setSummaryOpen((v) => !v)}
+              className="flex flex-1 items-center gap-2 text-left text-sm font-medium text-app-text"
+              aria-expanded={summaryOpen}
+            >
+              <ChevronDown
+                className={`h-4 w-4 shrink-0 transition-transform ${summaryOpen ? "rotate-180" : ""}`}
+              />
+              Resumen
+            </button>
+          </div>
+          {summaryOpen && (
+            <div className="px-4 pb-4 text-sm text-app-text-secondary">
+              {summaryEditing ? (
+                <div>
+                  <div
+                    ref={summaryEditRef}
+                    contentEditable
+                    suppressContentEditableWarning
+                    className="whitespace-pre-wrap outline-none"
+                  />
+                  <div className="mt-3 flex gap-2">
+                    <button
+                      type="button"
+                      disabled={summaryBusy}
+                      onClick={handleSaveSummaryEdit}
+                      className="inline-flex items-center gap-1 rounded-full border border-app-primary/20 bg-app-primary/10 px-2 py-1 text-[11px] text-app-primary transition-colors hover:bg-app-primary/15 disabled:opacity-50"
+                    >
+                      Guardar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={summaryBusy}
+                      onClick={() => setSummaryEditing(false)}
+                      className="inline-flex items-center gap-1 rounded-full border border-app-primary/20 bg-app-primary/10 px-2 py-1 text-[11px] text-app-primary transition-colors hover:bg-app-primary/15 disabled:opacity-50"
+                    >
+                      Cancelar
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <MarkdownRenderer content={summary.content} />
+              )}
+            </div>
+          )}
+        </div>
+        <div className="mt-2 flex items-stretch gap-2">
           {summaryConfirmDelete ? (
             <>
               <span className="text-[11px] text-app-text-secondary">
@@ -2434,40 +2469,6 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
             </>
           )}
         </div>
-        {summaryOpen && (
-          <div className="px-4 pb-4 text-sm text-app-text-secondary">
-            {summaryEditing ? (
-              <div>
-                <div
-                  ref={summaryEditRef}
-                  contentEditable
-                  suppressContentEditableWarning
-                  className="whitespace-pre-wrap outline-none"
-                />
-                <div className="mt-3 flex gap-2">
-                  <button
-                    type="button"
-                    disabled={summaryBusy}
-                    onClick={handleSaveSummaryEdit}
-                    className="inline-flex items-center gap-1 rounded-full border border-app-primary/20 bg-app-primary/10 px-2 py-1 text-[11px] text-app-primary transition-colors hover:bg-app-primary/15 disabled:opacity-50"
-                  >
-                    Guardar
-                  </button>
-                  <button
-                    type="button"
-                    disabled={summaryBusy}
-                    onClick={() => setSummaryEditing(false)}
-                    className="inline-flex items-center gap-1 rounded-full border border-app-primary/20 bg-app-primary/10 px-2 py-1 text-[11px] text-app-primary transition-colors hover:bg-app-primary/15 disabled:opacity-50"
-                  >
-                    Cancelar
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <MarkdownRenderer content={summary.content} />
-            )}
-          </div>
-        )}
       </div>
     );
     // The summary block goes below the fixed welcome message (rows[0]).
