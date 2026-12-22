@@ -955,3 +955,109 @@ def classify_llm_error(exc: Exception) -> str:
         return "transient"
 
     return "fatal"
+
+
+def _delete_turn_rows(
+    session_manager: SessionManager,
+    session_id: str,
+    turn_number: int,
+    tables: tuple[str, ...],
+) -> None:
+    """Delete one turn's rows from the given tables (best effort).
+
+    Args:
+        session_manager: Session manager owning the session DB.
+        session_id: Session the turn belongs to.
+        turn_number: Turn whose rows are removed.
+        tables: Tables to delete from (each must have session/turn columns).
+    """
+    conn = None
+    try:
+        conn = session_manager._get_connection()
+        with session_manager._lock:
+            for table in tables:
+                conn.execute(
+                    f"DELETE FROM {table} WHERE session_id = ? AND turn_number = ?",
+                    (session_id, turn_number),
+                )
+            conn.commit()
+    except Exception as exc:
+        logger.warning(
+            "No se pudieron borrar filas del turno %s en %s: %s",
+            turn_number, tables, exc,
+        )
+        log_error(str(exc), source="loop_helpers.py:_delete_turn_rows")
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def rollback_cancelled_turn(
+    session_manager: SessionManager,
+    session_id: str,
+    turn_number: int,
+) -> None:
+    """Delete every persisted row of a user-cancelled turn.
+
+    A cancelled turn must leave no trace: the user message, the partial
+    assistant/tool rows, attachments, frontier rows and Chroma documents
+    of the turn are removed (via ``SessionManager.delete_turn``) so a
+    reload never shows it. The cancelled turn is the last one, so the
+    renumbering inside ``delete_turn`` is a no-op. Spend rows are
+    aggregated billing records and stay untouched.
+
+    ``delete_turn`` requires the user row; a cancel during pre-flight
+    (before it was saved) still leaves attachments/decisor/frontier
+    rows behind, so those are removed directly on that path. Summary
+    rows stored under the cancelled turn number are removed too (a
+    pre-flight summary saved under the previous turn contains no
+    cancelled content and stays), and a title generated from a
+    cancelled first message is cleared.
+
+    Args:
+        session_manager: Session manager owning the session DB.
+        session_id: Session the cancelled turn belongs to.
+        turn_number: Turn to remove.
+    """
+    try:
+        result = session_manager.delete_turn(session_id, turn_number)
+        if isinstance(result, dict) and result.get("status") == "error":
+            logger.warning(
+                "delete_turn no borró el turno %s (%s); limpieza directa.",
+                turn_number, result.get("message"),
+            )
+            _delete_turn_rows(
+                session_manager, session_id, turn_number,
+                (
+                    "messages", "message_feedback", "attachments",
+                    "error_log", "turn_latency", "step_frontier",
+                ),
+            )
+        _delete_turn_rows(
+            session_manager, session_id, turn_number, ("session_summaries",)
+        )
+        if turn_number == 1:
+            conn = None
+            try:
+                conn = session_manager._get_connection()
+                with session_manager._lock:
+                    conn.execute(
+                        "UPDATE sessions SET title = NULL WHERE session_id = ?",
+                        (session_id,),
+                    )
+                    conn.commit()
+            except Exception as exc:
+                logger.warning("No se pudo revertir el título de la sesión: %s", exc)
+                log_error(str(exc), source="loop_helpers.py:rollback_cancelled_turn(title)")
+            finally:
+                if conn is not None:
+                    try:
+                        conn.close()
+                    except Exception:
+                        pass
+    except Exception as exc:
+        logger.warning("No se pudo revertir el turno cancelado: %s", exc)
+        log_error(str(exc), source="loop_helpers.py:rollback_cancelled_turn")

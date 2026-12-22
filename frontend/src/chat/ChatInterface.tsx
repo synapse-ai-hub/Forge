@@ -447,12 +447,9 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       setDeletingTurn(true);
       setTurnDeleteError(null);
       try {
-        const data = await sessionService.deleteTurn(sessionId, turn);
+        await sessionService.deleteTurn(sessionId, turn);
         await reloadFeedback();
         await onTurnDeleted?.();
-        if (data?.chroma_warning) {
-          setTurnDeleteError(`Aviso: ${data.chroma_warning}`);
-        }
       } catch (err) {
         console.error("Error eliminando el turno:", err);
         setTurnDeleteError(
@@ -572,6 +569,22 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   const contextLoadSequenceRef = useRef(0);
   const modelChangeSequenceRef = useRef(0);
   const tokensUsedRef = useRef<number | null>(null);
+  /** Turn in flight, kept so a user cancellation can roll it back. */
+  const cancelledTurnRef = useRef<{ userId: string; assistantId: string; text: string } | null>(null);
+
+  /** Roll back a cancelled turn in the UI: drop its user + assistant
+   *  messages, show the runtime-only cancelled notice and restore the
+   *  user text into the textarea. The backend deletes the turn rows. */
+  const rollbackCancelledTurn = useCallback((): void => {
+    const pending = cancelledTurnRef.current;
+    if (!pending) return;
+    cancelledTurnRef.current = null;
+    setMessages((prev) => [
+      ...prev.filter((m) => m.id !== pending.userId && m.id !== pending.assistantId),
+      { id: generateId(), type: "system", content: "Conversación cancelada" },
+    ]);
+    setInput(pending.text);
+  }, []);
 
   const scrollToBraintom = useCallback((behavior: ScrollBehavior = "smooth") => {
     if (messagesContainerRef.current) {
@@ -1244,6 +1257,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     };
     // console.log(`[DEBUG_TIEMPO_SSE] assistantMessage id: ${assistantMessage.id} — t=${performance.now()}`);
     setMessages((prev) => [...prev, assistantMessage]);
+    cancelledTurnRef.current = { userId: userMessage.id, assistantId, text: trimmed };
     wheelUpRef.current = false;
     setAutoScrollEnabled(true);
     setIsStreaming(true);
@@ -1628,6 +1642,12 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
           }
 
           case "chunk":
+            // Abort marker from chatService (e.g. Telegram /detener):
+            // roll the turn back instead of appending it as content.
+            if (event.content === "*Transmisión cancelada.*") {
+              rollbackCancelledTurn();
+              break;
+            }
             accumulatedContent += event.content;
             {
               const chunk = event.content || "";
@@ -1650,6 +1670,10 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
                   : m,
               );
             });
+            break;
+
+          case "cancelled":
+            rollbackCancelledTurn();
             break;
 
           case "token_counter":
@@ -1819,6 +1843,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       );
     } finally {
       // console.log(`[DEBUG_TIEMPO_SSE] finally — assistantId=${assistantId}, setIsStreaming(false), t=${performance.now()}, elapsed=${performance.now() - _t0}`);
+      cancelledTurnRef.current = null;
       setIsStreaming(false);
       setMessages((prev) => {
         const matched = prev.some((m) => m.id === assistantId);
@@ -1848,6 +1873,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     chatConfig,
     onChatConfigChange,
     onSummaryAvailable,
+    rollbackCancelledTurn,
   ]);
 
   const sendMessageRef = useRef(sendMessage);
@@ -2215,6 +2241,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   /* ---- stop streaming ---- */
   const handleCancel = useCallback(() => {
     // console.log(`[DEBUG_TIEMPO_SSE] handleCancel called — t=${performance.now()}`);
+    rollbackCancelledTurn();
     chatService.cancelStream();
     // Deny server-side so the loop wakes up immediately instead of
     // waiting for the approval timeout. The loop's wait_approval also
@@ -2223,7 +2250,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       void approvalService.resolve(pendingMemoryApproval.approval_id, false).catch(() => {});
     }
     setPendingMemoryApproval(null);
-  }, [pendingMemoryApproval]);
+  }, [pendingMemoryApproval, rollbackCancelledTurn]);
 
   /* ---- keyboard ---- */
   const handleKeyDown = useCallback(

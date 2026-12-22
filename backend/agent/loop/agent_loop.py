@@ -77,6 +77,7 @@ from backend.agent.utils.loop_helpers import (
 
     get_temp_dir,
     load_context_text,
+    rollback_cancelled_turn,
 )
 from backend.agent.utils.media_content import (
     extract_assistant_media,
@@ -297,6 +298,9 @@ class AgentLoop:
         # How many accumulated sources were already streamed to the
         # frontend (incremental sources events during the turn).
         _sources_emitted_count = 0
+        # Bound before the try so the outer handlers can roll back a
+        # turn cancelled before the real turn number is resolved.
+        turn_number = 0
 
         try:
             # Use the injected instances (creators pass CreatorSessionManager).
@@ -904,6 +908,17 @@ class AgentLoop:
                     **user_row_kwargs,
                 )
             if blocked:
+                # Cancelled during the guardrail (main chat): the turn
+                # leaves no trace.
+                if (
+                    not is_creator
+                    and stream_cancel_event is not None
+                    and stream_cancel_event.is_set()
+                ):
+                    rollback_cancelled_turn(session_manager, session_id, turn_number)
+                    yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
                 session_manager.save_message(
                     session_id, "assistant", content=_BLOCKED_REPLY,
                     model=model, provider=effective_provider,
@@ -1025,6 +1040,11 @@ class AgentLoop:
                                 provider=effective_provider,
                                 voice_settings=voice_settings,
                             )
+                            # Cancelled while generating: persist nothing
+                            # (llm_process swallows CancelledError and
+                            # returns an error dict, so check explicitly).
+                            if stream_cancel_event is not None and stream_cancel_event.is_set():
+                                return
                             raw_title = title_result.get("data", "") if isinstance(title_result, dict) else ""
                             title = (raw_title or "").strip().replace('"', "").replace("'", "")
                             if not title or "<audio" in title or "<img" in title or "<video" in title:
@@ -1055,6 +1075,8 @@ class AgentLoop:
                                     pass
                                 await title_queue.put(title)
                         except Exception as exc:
+                            if stream_cancel_event is not None and stream_cancel_event.is_set():
+                                return
                             logger.warning("No se pudo generar el título: %s", exc)
                             log_error(str(exc), source="loop.py:run")
                             # Registro del error en la tabla messages
@@ -1152,6 +1174,15 @@ class AgentLoop:
                                 "para este proveedor/modelo. No se pueden hacer más "
                                 "solicitudes hasta que se incremente el límite.*"
                             )
+                            if (
+                                not is_creator
+                                and stream_cancel_event is not None
+                                and stream_cancel_event.is_set()
+                            ):
+                                rollback_cancelled_turn(session_manager, session_id, turn_number)
+                                yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
+                                yield "data: [DONE]\n\n"
+                                return
                             session_manager.save_message(
                                 session_id, "assistant", content=budget_msg,
                                 model=model, provider=effective_provider,
@@ -1173,6 +1204,15 @@ class AgentLoop:
 
                             image_prompt = user_message if isinstance(user_message, str) else ""
                             result = await generate_image(agent, effective_provider, model, image_prompt)
+                            if (
+                                not is_creator
+                                and stream_cancel_event is not None
+                                and stream_cancel_event.is_set()
+                            ):
+                                rollback_cancelled_turn(session_manager, session_id, turn_number)
+                                yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
+                                yield "data: [DONE]\n\n"
+                                return
                             if result.get("status") == "success":
                                 content_md = ""
                                 if result.get("b64"):
@@ -1221,6 +1261,15 @@ class AgentLoop:
                             yield "data: [DONE]\n\n"
                             return
                         except Exception as exc:
+                            if (
+                                not is_creator
+                                and stream_cancel_event is not None
+                                and stream_cancel_event.is_set()
+                            ):
+                                rollback_cancelled_turn(session_manager, session_id, turn_number)
+                                yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
+                                yield "data: [DONE]\n\n"
+                                return
                             log_error(str(exc), source="loop.py:run(image)")
                             yield f"data: {json.dumps({'type': 'error', 'content': str(exc)}, ensure_ascii=False)}\n\n"
                             yield "data: [DONE]\n\n"
@@ -1274,6 +1323,15 @@ class AgentLoop:
                                 agent, effective_provider, model, speech_text,
                                 voice=_voice_arg, response_format=_format_arg,
                             )
+                            if (
+                                not is_creator
+                                and stream_cancel_event is not None
+                                and stream_cancel_event.is_set()
+                            ):
+                                rollback_cancelled_turn(session_manager, session_id, turn_number)
+                                yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
+                                yield "data: [DONE]\n\n"
+                                return
                             if speech_result.get("status") == "success":
                                 audio_b64 = speech_result.get("b64")
                                 if speech_result.get("audio") and not audio_b64:
@@ -1319,6 +1377,15 @@ class AgentLoop:
                             yield "data: [DONE]\n\n"
                             return
                         except Exception as exc:
+                            if (
+                                not is_creator
+                                and stream_cancel_event is not None
+                                and stream_cancel_event.is_set()
+                            ):
+                                rollback_cancelled_turn(session_manager, session_id, turn_number)
+                                yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
+                                yield "data: [DONE]\n\n"
+                                return
                             log_error(str(exc), source="loop.py:run(audio)")
                             yield f"data: {json.dumps({'type': 'error', 'content': str(exc)}, ensure_ascii=False)}\n\n"
                             yield "data: [DONE]\n\n"
@@ -1332,6 +1399,15 @@ class AgentLoop:
 
                             video_prompt = user_message if isinstance(user_message, str) else ""
                             video_result = await generate_video(agent, effective_provider, model, video_prompt)
+                            if (
+                                not is_creator
+                                and stream_cancel_event is not None
+                                and stream_cancel_event.is_set()
+                            ):
+                                rollback_cancelled_turn(session_manager, session_id, turn_number)
+                                yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
+                                yield "data: [DONE]\n\n"
+                                return
                             if video_result.get("status") == "success":
                                 video_url = str(video_result.get("url") or "")
                                 video_md = build_video_html(video_url) if video_url else "[video]"
@@ -1370,6 +1446,15 @@ class AgentLoop:
                             yield "data: [DONE]\n\n"
                             return
                         except Exception as exc:
+                            if (
+                                not is_creator
+                                and stream_cancel_event is not None
+                                and stream_cancel_event.is_set()
+                            ):
+                                rollback_cancelled_turn(session_manager, session_id, turn_number)
+                                yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
+                                yield "data: [DONE]\n\n"
+                                return
                             log_error(str(exc), source="loop.py:run(video)")
                             yield f"data: {json.dumps({'type': 'error', 'content': str(exc)}, ensure_ascii=False)}\n\n"
                             yield "data: [DONE]\n\n"
@@ -1453,6 +1538,17 @@ class AgentLoop:
                                     event.get("content", {}).get("total_time"),
                                 )
                             elif event["type"] == "aborted":
+                                # User cancellation (main chat): the turn
+                                # leaves no trace — delete its rows and tell
+                                # the UI to roll back (message + partial
+                                # output removed, user text restored).
+                                if not is_creator:
+                                    rollback_cancelled_turn(
+                                        session_manager, session_id, turn_number
+                                    )
+                                    yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
+                                    yield "data: [DONE]\n\n"
+                                    return
                                 # Guardar respuesta parcial antes de terminar (patrón ProspectingAgent/opencode)
                                 # NOTE: se guarda siempre (aunque esté vacía) con
                                 # status "aborted", también en cancelaciones.
@@ -1497,6 +1593,16 @@ class AgentLoop:
                                 agent._record_spend(effective_provider, model, usage_data)
                             except Exception:
                                 pass
+                            # User cancellation (main chat): delete the
+                            # whole turn so nothing persists, then notify
+                            # the UI to roll back.
+                            if not is_creator:
+                                rollback_cancelled_turn(
+                                    session_manager, session_id, turn_number
+                                )
+                                yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
+                                yield "data: [DONE]\n\n"
+                                return
                             # The row carries only the current attempt's usage:
                             # failed attempts count toward spend, never toward
                             # the context-window gauge.
@@ -2343,6 +2449,13 @@ class AgentLoop:
                     # tool row, so the history stays valid. Stop here instead
                     # of calling the LLM again.
                     if stream_cancel_event is not None and stream_cancel_event.is_set():
+                        # User cancellation (main chat): delete the whole
+                        # turn so nothing persists, then notify the UI.
+                        if not is_creator:
+                            rollback_cancelled_turn(
+                                session_manager, session_id, turn_number
+                            )
+                            yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
                         yield "data: [DONE]\n\n"
                         return
 
@@ -2467,6 +2580,15 @@ class AgentLoop:
                             f"finish_reason={_empty_finish or 'unknown'})",
                             source="loop.py:empty_response_guard",
                         )
+                    if (
+                        not is_creator
+                        and stream_cancel_event is not None
+                        and stream_cancel_event.is_set()
+                    ):
+                        rollback_cancelled_turn(session_manager, session_id, turn_number)
+                        yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
+                        yield "data: [DONE]\n\n"
+                        return
                     session_manager.save_message(
                         session_id, "assistant", content=final_msg,
                         model=model,
@@ -2505,6 +2627,17 @@ class AgentLoop:
                         render_media_block(media_block)
                         for media_block in final_media_for_turn
                     )
+                # Cancelled after the last chunk (main chat): the turn
+                # leaves no trace — roll back instead of persisting.
+                if (
+                    not is_creator
+                    and stream_cancel_event is not None
+                    and stream_cancel_event.is_set()
+                ):
+                    rollback_cancelled_turn(session_manager, session_id, turn_number)
+                    yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
                 session_manager.save_message(
                     session_id, "assistant", content=persisted_content,
                     reasoning=collected_reasoning or None,
@@ -2597,6 +2730,17 @@ class AgentLoop:
                 # sub-agent child sessions duplicate the parent's content and
                 # would pollute the memory index. Creator runs are never
                 # indexed either: they are work sessions, not conversations.
+                # Cancelled during the title drain (main chat): do not
+                # index a turn that is being rolled back.
+                if (
+                    not is_creator
+                    and stream_cancel_event is not None
+                    and stream_cancel_event.is_set()
+                ):
+                    rollback_cancelled_turn(session_manager, session_id, turn_number)
+                    yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
+                    yield "data: [DONE]\n\n"
+                    return
                 if depth == 0 and not is_creator:
                     try:
                         from backend.agent.utils.rag_helpers import index_turn_fire_and_forget
@@ -2659,8 +2803,35 @@ class AgentLoop:
                 )
 
         except asyncio.CancelledError:
+            # User cancellation (main chat): the turn leaves no trace.
+            if not is_creator:
+                try:
+                    rollback_cancelled_turn(
+                        session_manager, session_id, turn_number
+                    )
+                except Exception:
+                    pass
             raise
         except Exception as exc:
+            # User cancellation (main chat) wins over the generic error:
+            # the turn leaves no trace.
+            if (
+                not is_creator
+                and stream_cancel_event is not None
+                and stream_cancel_event.is_set()
+            ):
+                try:
+                    rollback_cancelled_turn(
+                        session_manager, session_id, turn_number
+                    )
+                except Exception:
+                    pass
+                try:
+                    yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
+                    yield "data: [DONE]\n\n"
+                except Exception:
+                    pass
+                return
             try:
                 logger.exception("Unhandled error in agent loop: %s", exc)
                 log_error(f"{type(exc).__name__}: {exc}", source="loop.py:run(unhandled)")
@@ -2680,10 +2851,30 @@ class AgentLoop:
             # Ensure the background title task completes (or is cancelled) so
             # it doesn't linger after the loop ends.
             if title_task is not None and not title_task.done():
-                try:
-                    await asyncio.wait_for(title_task, timeout=5)
-                except (asyncio.TimeoutError, asyncio.CancelledError):
-                    pass
+                if (
+                    not is_creator
+                    and stream_cancel_event is not None
+                    and stream_cancel_event.is_set()
+                ):
+                    # Cancelled turn: do not let the title task persist
+                    # rows for the deleted turn.
+                    title_task.cancel()
+                    try:
+                        await asyncio.gather(title_task, return_exceptions=True)
+                    except asyncio.CancelledError:
+                        pass
+                    # The title task may have persisted before noticing
+                    # the cancellation: roll the turn back again so
+                    # nothing of it survives.
+                    try:
+                        rollback_cancelled_turn(session_manager, session_id, turn_number)
+                    except Exception:
+                        pass
+                else:
+                    try:
+                        await asyncio.wait_for(title_task, timeout=5)
+                    except (asyncio.TimeoutError, asyncio.CancelledError):
+                        pass
             _t_finally = _time.time()
 
             # # logger.info("[DEBUG_TIEMPO_SSE] run() finally — t=%.3f", _t_finally)

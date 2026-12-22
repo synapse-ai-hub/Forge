@@ -65,7 +65,7 @@ export interface SubagentEvent {
 
 export interface Message {
   id: string;
-  type: "user" | "assistant";
+  type: "user" | "assistant" | "system";
   content: string;
   isStreaming?: boolean;
   reasoning?: string;

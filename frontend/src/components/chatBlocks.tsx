@@ -1075,6 +1075,14 @@ function MessageRow({
     setSelectedCitation(null);
   }, []);
 
+  if (message.type === "system") {
+    return (
+      <div className="flex justify-center py-2">
+        <span className="text-sm italic text-gray-500">{message.content}</span>
+      </div>
+    );
+  }
+
   if (isAssistant) {
     return (
       <div className="flex gap-3 sm:gap-4 items-start">

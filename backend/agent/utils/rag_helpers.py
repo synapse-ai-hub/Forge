@@ -771,6 +771,15 @@ def index_media_turn(
         from backend.instances import session_manager
         from backend.agent.utils.vector_db import get_vector_db
 
+        # A cancelled turn is deleted from SQLite while this runs in a
+        # thread: never index a turn that no longer exists.
+        if not session_manager.user_turn_exists(session_id, turn_number):
+            return make_success_response(
+                message="Turno eliminado: nada que indexar.",
+                data=None,
+                usage=zero_usage(),
+            )
+
         stripped = strip_media_data_urls(assistant_message)
         if not (user_message or "").strip() and not stripped.strip():
             return make_success_response(
@@ -836,6 +845,15 @@ def index_media_turn(
                     )
             if contents:
                 document = content_document(document, "\n".join(contents))
+
+        # Re-check right before writing: the turn may have been rolled
+        # back while the media description/embedding was running.
+        if not session_manager.user_turn_exists(session_id, turn_number):
+            return make_success_response(
+                message="Turno eliminado: nada que indexar.",
+                data=None,
+                usage=zero_usage(),
+            )
 
         _mem_t0 = time.time()
         vector = db.embed_func.embed_multimodal(document, media)
@@ -907,6 +925,15 @@ def _index_turn_sync(
         from backend.instances import session_manager
         from backend.agent.utils.vector_db import get_vector_db
 
+        # A cancelled turn is deleted from SQLite while this runs in a
+        # thread: never index a turn that no longer exists.
+        if not session_manager.user_turn_exists(session_id, turn_number):
+            return make_success_response(
+                message="Turno eliminado: nada que indexar.",
+                data=None,
+                usage=zero_usage(),
+            )
+
         session_title = session_manager.get_session_title(session_id)
         document = build_turn_document(user_message, assistant_message)
         metadata = _turn_metadata(
@@ -919,6 +946,15 @@ def _index_turn_sync(
 
         db = get_vector_db()
         db.get_or_create_collection(MEMORY_COLLECTION)
+
+        # Re-check right before writing: the turn may have been rolled
+        # back while the embedding was running in this thread.
+        if not session_manager.user_turn_exists(session_id, turn_number):
+            return make_success_response(
+                message="Turno eliminado: nada que indexar.",
+                data=None,
+                usage=zero_usage(),
+            )
 
         if len(document) <= MAX_TURN_DOC_CHARS:
             _mem_t0 = time.time()

@@ -244,9 +244,13 @@ export function conversationToMarkdown(
   let md = `# ${title}\n\n`;
   md += `> Exportado el: ${now}\n\n`;
 
-  messages.forEach((msg, i) => {
-    md += renderMessage(msg, i);
-  });
+  // Runtime-only system notices (e.g. "Conversación cancelada") are
+  // not part of the persisted conversation.
+  messages
+    .filter((msg) => msg.type !== "system")
+    .forEach((msg, i) => {
+      md += renderMessage(msg, i);
+    });
 
   return md;
 }

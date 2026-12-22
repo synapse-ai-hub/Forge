@@ -17,6 +17,8 @@ import re
 import time
 from typing import Any, AsyncGenerator
 
+from backend.agent.utils.loop_helpers import rollback_cancelled_turn
+
 logger = logging.getLogger(__name__)
 
 _AUDIO_TAG_RE = re.compile(
@@ -185,7 +187,9 @@ async def run_media_oneshot(
         logger.warning("No se pudo guardar el mensaje del usuario: %s", exc)
 
     if stream_cancel_event is not None and stream_cancel_event.is_set():
-        yield _sse({"type": "chunk", "content": "*Transmisión cancelada.*"})
+        # User cancellation: the turn leaves no trace.
+        rollback_cancelled_turn(session_manager, session_id, turn_number)
+        yield _sse({"type": "cancelled", "content": {}})
         yield "data: [DONE]\n\n"
         return
 
@@ -237,7 +241,15 @@ async def run_media_oneshot(
             ),
             timeout=300,
         )
+    except asyncio.CancelledError:
+        rollback_cancelled_turn(session_manager, session_id, turn_number)
+        raise
     except asyncio.TimeoutError:
+        if stream_cancel_event is not None and stream_cancel_event.is_set():
+            rollback_cancelled_turn(session_manager, session_id, turn_number)
+            yield _sse({"type": "cancelled", "content": {}})
+            yield "data: [DONE]\n\n"
+            return
         log_error(
             f"One-shot de medios agotó el timeout (300s): {model} "
             f"sesión {session_id} turno {turn_number}",
@@ -261,6 +273,11 @@ async def run_media_oneshot(
         yield "data: [DONE]\n\n"
         return
     except Exception as exc:
+        if stream_cancel_event is not None and stream_cancel_event.is_set():
+            rollback_cancelled_turn(session_manager, session_id, turn_number)
+            yield _sse({"type": "cancelled", "content": {}})
+            yield "data: [DONE]\n\n"
+            return
         log_error(str(exc), source="media_oneshot.py:llm_process")
         logger.exception("Error en one-shot de medios: %s", exc)
         friendly = _friendly_message(str(exc), exc)
@@ -275,6 +292,14 @@ async def run_media_oneshot(
         except Exception:
             pass
         yield _sse({"type": "chunk", "content": friendly})
+        yield "data: [DONE]\n\n"
+        return
+
+    # Cancelled while the provider call was in flight: the turn leaves
+    # no trace instead of persisting the late result.
+    if stream_cancel_event is not None and stream_cancel_event.is_set():
+        rollback_cancelled_turn(session_manager, session_id, turn_number)
+        yield _sse({"type": "cancelled", "content": {}})
         yield "data: [DONE]\n\n"
         return
 
@@ -376,8 +401,18 @@ async def run_media_oneshot(
             session_id, turn_number, user_message, output,
             [(bytes(raw), mime)],
         )
+    except asyncio.CancelledError:
+        rollback_cancelled_turn(session_manager, session_id, turn_number)
+        raise
     except Exception as exc:
         logger.warning("No se pudo indexar el turno de medios: %s", exc)
+
+    # Cancelled while indexing: the turn (rows + Chroma) leaves no trace.
+    if stream_cancel_event is not None and stream_cancel_event.is_set():
+        rollback_cancelled_turn(session_manager, session_id, turn_number)
+        yield _sse({"type": "cancelled", "content": {}})
+        yield "data: [DONE]\n\n"
+        return
 
     # --- Multimodal spend (same as the loop's media steps) ---
     try:

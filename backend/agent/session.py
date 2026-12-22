@@ -789,6 +789,18 @@ class SessionManager:
         conn = self._get_connection()
         try:
             with self._lock:
+                # A cancelled turn is deleted before its latency thread
+                # wakes up: never resurrect a latency row for it.
+                exists = conn.execute(
+                    "SELECT 1 FROM messages WHERE session_id = ? AND turn_number = ? AND role = 'user' LIMIT 1",
+                    (session_id, turn_number),
+                ).fetchone()
+                if exists is None:
+                    return make_success_response(
+                        message="Turn latency skipped: turn not found.",
+                        data={"session_id": session_id, "turn_number": turn_number, "latency": None},
+                        usage=zero_usage(),
+                    )
                 row = conn.execute(
                     load_query("turn_latency/compute.sql"),
                     (
@@ -1090,10 +1102,50 @@ class SessionManager:
 
             db = get_vector_db()
             collection = db.get_collection("agent_conversations")
-            stored = collection.get(
-                where={"session_id": session_id},
-                include=["documents", "metadatas", "embeddings"],
-            )
+            try:
+                stored = collection.get(
+                    where={"session_id": session_id},
+                    include=["documents", "metadatas", "embeddings"],
+                )
+            except Exception as get_exc:
+                # Transient Chroma plan errors (e.g. "Error finding id"
+                # after concurrent access to the persist dir) must not
+                # abort the renumbering: retry once, then fall back to
+                # an unfiltered read filtered by metadata in Python.
+                logger.warning(
+                    "Filtered vector get failed for session '%s' (%s); retrying unfiltered.",
+                    session_id,
+                    get_exc,
+                )
+                try:
+                    stored = collection.get(
+                        where={"session_id": session_id},
+                        include=["documents", "metadatas", "embeddings"],
+                    )
+                except Exception:
+                    stored = collection.get(
+                        include=["documents", "metadatas", "embeddings"]
+                    )
+                    keep = [
+                        i
+                        for i, meta in enumerate(stored.get("metadatas") or [])
+                        if isinstance(meta, dict)
+                        and meta.get("session_id") == session_id
+                    ]
+                    stored = {
+                        "ids": [stored["ids"][i] for i in keep],
+                        "documents": [
+                            (stored.get("documents") or [])[i] for i in keep
+                        ],
+                        "metadatas": [
+                            (stored.get("metadatas") or [])[i] for i in keep
+                        ],
+                        "embeddings": (
+                            [stored["embeddings"][i] for i in keep]
+                            if stored.get("embeddings") is not None
+                            else None
+                        ),
+                    }
             all_ids = stored.get("ids") or []
             all_documents = stored.get("documents") or []
             all_metadatas = stored.get("metadatas") or []
@@ -1191,7 +1243,9 @@ class SessionManager:
                     f"{failed_moves} documento(s) de memoria no se pudieron renumerar."
                 )
         except Exception as chroma_exc:
-            chroma_warning = str(chroma_exc)
+            # Never leak raw internal errors to the client: the full
+            # exception goes to the server log only.
+            chroma_warning = "No se pudo renumerar la memoria vectorial de la sesión."
             log_error(
                 str(chroma_exc),
                 source="backend/agent/session.py:delete_turn:chroma",

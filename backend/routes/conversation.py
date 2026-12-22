@@ -331,7 +331,10 @@ def conversation_to_markdown(messages: list[Message], title: str = "Conversació
     now = datetime.now().isoformat()
     md = f"# {title}\n\n"
     md += f"> Exportado el: {now}\n\n"
-    for i, msg in enumerate(messages):
+    # Runtime-only system notices (e.g. "Conversación cancelada") are
+    # not part of the persisted conversation.
+    visible = [msg for msg in messages if msg.type != "system"]
+    for i, msg in enumerate(visible):
         md += _render_message(msg, i)
     return md
 
