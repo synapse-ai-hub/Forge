@@ -908,12 +908,15 @@ class StreamingMixin:
                     # Stream text content
                     text = getattr(part, "text", None)
                     if text:
-                        if _ttft is None:
-                            _ttft = round(time.time() - _stream_t0, 3)
-                        if cleaned_output:
-                            text = self.clean(text)
-                        yield {'type': 'chunk', 'content': text}
-                        await asyncio.sleep(0.01)
+                        if getattr(part, "thought", None):
+                            yield {'type': 'reasoning', 'content': text}
+                        else:
+                            if _ttft is None:
+                                _ttft = round(time.time() - _stream_t0, 3)
+                            if cleaned_output:
+                                text = self.clean(text)
+                            yield {'type': 'chunk', 'content': text}
+                            await asyncio.sleep(0.01)
                     # Free mode: inline image/audio alongside text in the same turn.
                     # Audio is buffered (batch): ONE event at stream end.
                     inline = getattr(part, "inline_data", None)

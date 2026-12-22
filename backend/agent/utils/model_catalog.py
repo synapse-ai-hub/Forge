@@ -986,7 +986,7 @@ def translate_reasoning(
             budget = None
         if budget is not None and budget > 0:
             if api_type == "google":
-                return {"thinking_config": {"thinking_budget": budget}}
+                return {"thinking_config": {"thinking_budget": budget, "include_thoughts": True}}
             if is_openrouter:
                 if (
                     shapes is not None
@@ -999,6 +999,14 @@ def translate_reasoning(
 
         # --- Default → don't pass reasoning param ---
         if v == "default":
+            if api_type == "google" and shapes is not None:
+                # Request thought parts back so the UI can show reasoning;
+                # the thinking level/budget stays at the model default.
+                # NOTE: never add thinking_budget here — toggle models like
+                # Gemma 4 reject it with 400 ("Thinking budget is not
+                # supported for this model") but do return thought parts
+                # when only include_thoughts is sent (verified live).
+                return {"thinking_config": {"include_thoughts": True}}
             return {}
 
         # --- Effort level in gateway shape ---
@@ -1007,7 +1015,11 @@ def translate_reasoning(
         # validation error that aborts the turn.
         if api_type == "google":
             if shapes is not None and v in shapes["effort_values"]:
-                return {"thinking_config": {"thinking_level": v}}
+                return {"thinking_config": {"thinking_level": v, "include_thoughts": True}}
+            if shapes is not None and not shapes["effort_values"]:
+                # No level control: thinking stays at its default, but
+                # thought parts are requested back (see "default" path).
+                return {"thinking_config": {"include_thoughts": True}}
             return {}
         if is_openrouter:
             if shapes is None:

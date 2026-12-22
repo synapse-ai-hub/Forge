@@ -59,6 +59,10 @@ _SEED_ROWS = [
     ("google", "gemini-3.1-pro-preview", 1,
      [{"type": "effort", "values": ["low", "medium", "high"]}],
      "@ai-sdk/google"),
+    ("google", "gemma-4-31b-it", 1,
+     [{"type": "toggle"}],
+     "@ai-sdk/google"),
+    ("google", "gemma-3-27b-it", 0, [], "@ai-sdk/google"),
     ("deepseek", "deepseek-flash", 1,
      [{"type": "toggle"}, {"type": "effort", "values": ["low", "high", "max"]}],
      "@ai-sdk/deepseek"),
@@ -397,7 +401,7 @@ def test_google_effort_uses_thinking_level(catalog_db: str) -> None:
         catalog_db: Path of the isolated catalog database.
     """
     assert tr("google", "high", "gemini-3.1-pro-preview") == {
-        "thinking_config": {"thinking_level": "high"}
+        "thinking_config": {"thinking_level": "high", "include_thoughts": True}
     }
 
 
@@ -417,7 +421,7 @@ def test_google_budget_uses_thinking_budget(catalog_db: str) -> None:
         catalog_db: Path of the isolated catalog database.
     """
     assert tr("google", True, "gemini-2.5-flash", budget=1000) == {
-        "thinking_config": {"thinking_budget": 1000}
+        "thinking_config": {"thinking_budget": 1000, "include_thoughts": True}
     }
 
 
@@ -428,18 +432,21 @@ def test_google_budget_on_level_model_uses_thinking_budget(catalog_db: str) -> N
         catalog_db: Path of the isolated catalog database.
     """
     assert tr("google", True, "gemini-3.1-pro-preview", budget=1000) == {
-        "thinking_config": {"thinking_budget": 1000}
+        "thinking_config": {"thinking_budget": 1000, "include_thoughts": True}
     }
 
 
-def test_google_effort_on_budget_model_sends_nothing(catalog_db: str) -> None:
-    # Gemini 2.5 has no thinking_level control.
-    """Google effort on budget model sends nothing.
+def test_google_effort_on_budget_model_requests_thoughts(catalog_db: str) -> None:
+    # Gemini 2.5 has no thinking_level control: the level is dropped but
+    # thought parts are still requested back.
+    """Google effort on budget model requests thoughts.
 
     Args:
         catalog_db: Path of the isolated catalog database.
     """
-    assert tr("google", "high", "gemini-2.5-flash") == {}
+    assert tr("google", "high", "gemini-2.5-flash") == {
+        "thinking_config": {"include_thoughts": True}
+    }
 
 
 def test_google_off_disables_thinking(catalog_db: str) -> None:
@@ -462,27 +469,27 @@ def test_google_off_on_level_model_sends_nothing(catalog_db: str) -> None:
     assert tr("google", "off", "gemini-3.1-pro-preview") == {}
 
 
-def test_google_default_sends_nothing(catalog_db: str) -> None:
-    """Google default sends nothing.
+def test_google_default_requests_thoughts(catalog_db: str) -> None:
+    """Google default requests thoughts at the model default level.
 
     Args:
         catalog_db: Path of the isolated catalog database.
     """
-    assert tr("google", "default", "gemini-3.1-pro-preview") == {}
+    assert tr("google", "default", "gemini-3.1-pro-preview") == {
+        "thinking_config": {"include_thoughts": True}
+    }
     assert tr("google", None, "gemini-3.1-pro-preview") == {}
 
 
-def test_google_unknown_model_uses_gateway_shape(catalog_db: str) -> None:
-    """Google unknown model uses gateway shape.
+def test_google_unknown_model_shapes(catalog_db: str) -> None:
+    """Google unknown model: effort dropped, budget/off use gateway shape.
 
     Args:
         catalog_db: Path of the isolated catalog database.
     """
-    assert tr("google", "high", "some-future-model") == {
-        "thinking_config": {"thinking_level": "high"}
-    }
+    assert tr("google", "high", "some-future-model") == {}
     assert tr("google", True, "some-future-model", budget=1000) == {
-        "thinking_config": {"thinking_budget": 1000}
+        "thinking_config": {"thinking_budget": 1000, "include_thoughts": True}
     }
     assert tr("google", "off", "some-future-model") == {
         "thinking_config": {"thinking_budget": 0}
@@ -495,11 +502,62 @@ def test_google_invalid_budget_falls_back_to_effort(catalog_db: str) -> None:
     Args:
         catalog_db: Path of the isolated catalog database.
     """
-    assert tr("google", "high", "gemini-2.5-flash", budget=0) == {}
-    assert tr("google", "high", "gemini-2.5-flash", budget="junk") == {}
-    assert tr("google", "high", "gemini-3.1-pro-preview", budget=-5) == {
-        "thinking_config": {"thinking_level": "high"}
+    assert tr("google", "high", "gemini-2.5-flash", budget=0) == {
+        "thinking_config": {"include_thoughts": True}
     }
+    assert tr("google", "high", "gemini-2.5-flash", budget="junk") == {
+        "thinking_config": {"include_thoughts": True}
+    }
+    assert tr("google", "high", "gemini-3.1-pro-preview", budget=-5) == {
+        "thinking_config": {"thinking_level": "high", "include_thoughts": True}
+    }
+
+
+def test_google_toggle_model_default_requests_thoughts(catalog_db: str) -> None:
+    """Google toggle-only model default requests thoughts.
+
+    Args:
+        catalog_db: Path of the isolated catalog database.
+    """
+    assert tr("google", True, "gemma-4-31b-it") == {
+        "thinking_config": {"include_thoughts": True}
+    }
+    assert tr("google", "default", "gemma-4-31b-it") == {
+        "thinking_config": {"include_thoughts": True}
+    }
+
+
+def test_google_toggle_model_effort_requests_thoughts(catalog_db: str) -> None:
+    """Google toggle-only model effort requests thoughts without a level.
+
+    Args:
+        catalog_db: Path of the isolated catalog database.
+    """
+    assert tr("google", "low", "gemma-4-31b-it") == {
+        "thinking_config": {"include_thoughts": True}
+    }
+
+
+def test_google_toggle_model_budget_uses_thinking_budget(catalog_db: str) -> None:
+    """Google toggle-only model budget uses thinking budget.
+
+    Args:
+        catalog_db: Path of the isolated catalog database.
+    """
+    assert tr("google", True, "gemma-4-31b-it", budget=1024) == {
+        "thinking_config": {"thinking_budget": 1024, "include_thoughts": True}
+    }
+
+
+def test_google_no_reasoning_model_sends_nothing(catalog_db: str) -> None:
+    """Google model without reasoning support sends nothing.
+
+    Args:
+        catalog_db: Path of the isolated catalog database.
+    """
+    assert tr("google", True, "gemma-3-27b-it") == {}
+    assert tr("google", "high", "gemma-3-27b-it") == {}
+    assert tr("google", True, "gemma-3-27b-it", budget=1024) == {}
 
 
 # --- Other plain OpenAI-compatible gateways ---
@@ -630,7 +688,7 @@ def test_provider_name_normalization(catalog_db: str) -> None:
         "reasoning": {"effort": "medium"}
     }
     assert tr("google", "high", "gemini-3.1-pro-preview") == {
-        "thinking_config": {"thinking_level": "high"}
+        "thinking_config": {"thinking_level": "high", "include_thoughts": True}
     }
 
 
