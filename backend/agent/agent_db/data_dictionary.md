@@ -412,7 +412,7 @@ Indexes: `idx_creators_caller` (caller), `idx_creators_kind_created_at` (kind, c
 
 ## step_frontier
 
-Frontier of unsettled work units for the current step. One row per dispatched tool call, written at dispatch time (state 'open') and flipped to 'done' when its result commits. Rows are only deleted when the step closes with a validated done signal; a cut flow leaves them behind so the next turn can resume from them.
+Frontier of unsettled work units for the current step. One row per dispatched tool call, written at dispatch time (state 'open') and flipped to 'done' when its result commits. Rows are only deleted when the step closes with a validated done signal; a cut flow leaves them behind so the next turn can resume from them. Rows are also deleted when their turn is deleted or cancelled (delete_turn removes them and renumbers later turns).
 
 | Column | Type | Null | Default | Key | Description |
 | --- | --- | --- | --- | --- | --- |

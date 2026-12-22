@@ -366,7 +366,7 @@ Table step_frontier {
     (session_id, turn_number) [name: 'idx_step_frontier_session_turn']
   }
 
-  Note: 'Frontier of unsettled work units for the current step. One row per dispatched tool call, written at dispatch time (state \'open\') and flipped to \'done\' when its result commits. Rows are only deleted when the step closes with a validated done signal; a cut flow leaves them behind so the next turn can resume from them.'
+  Note: 'Frontier of unsettled work units for the current step. One row per dispatched tool call, written at dispatch time (state \'open\') and flipped to \'done\' when its result commits. Rows are only deleted when the step closes with a validated done signal; a cut flow leaves them behind so the next turn can resume from them. Rows are also deleted when their turn is deleted or cancelled (delete_turn removes them and renumbers later turns).'
 }
 
 Table message_feedback {
