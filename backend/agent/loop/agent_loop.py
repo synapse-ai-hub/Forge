@@ -2556,10 +2556,7 @@ class AgentLoop:
                         messages.append(empty_response_hint)
                         continue
 
-                    if _max_tokens_exhausted:
-                        final_msg = "*El modelo se quedó sin tokens de salida (max_tokens) y no generó respuesta. Subí el límite en Parámetros avanzados o reformulá tu mensaje.*"
-                    else:
-                        final_msg = "*El modelo devolvió una respuesta vacía después de varios intentos. Probá reformular tu mensaje.*"
+                    final_msg = "*El modelo devolvió una respuesta vacía después de varios intentos. Probá reformular tu mensaje.*"
                     logger.warning(
                         "Empty LLM response persisted after exhausting %d retries",
                         MAX_EMPTY_RESPONSE_RETRIES,
