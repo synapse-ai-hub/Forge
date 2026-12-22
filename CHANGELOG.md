@@ -14,7 +14,6 @@
 
 - Comando `/agent` en el textarea del chat para seleccionar el agente activo (Router o un agente) sin salir de la conversación
 - Descarga de conversaciones como Markdown desde la pestaña de sesiones
-- Agente nativo `documento` para crear y editar documentos PDF/DOCX con templates Jinja o desde cero ([#64](https://github.com/synapse-ai-hub/synapseForge/pull/64))
 - Creador de templates de documentos con interfaz propia y templates como recurso seleccionable por agente y sesión ([#64](https://github.com/synapse-ai-hub/synapseForge/pull/64))
 
 ### Corregido

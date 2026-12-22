@@ -44,16 +44,7 @@
 {% if tools is defined and tools and "skill" in tools %}
 Para usar una skill, cargala primero con la tool `skill` pasando su nombre; recién después aplicá su contenido. No asumas el contenido de una skill sin haberla cargado.
 {% endif %}
-{% endif %}{% if templates_section is defined and templates_section %}
-
----
-
-## Templates
-{{ templates_section }}
-{% if tools is defined and tools and "template" in tools %}
-Para usar un template, cargalo primero con la tool `template` pasando su nombre; recién después aplicá su contenido. No asumas el contenido de un template sin haberlo cargado.
-{% endif %}
-{% endif %}{% if agents_section is defined and agents_section %}
+{% endif %}{% if templates_section is defined and templates_section %}{% include "templates.jinja" %}{% endif %}{% if agents_section is defined and agents_section %}
 
 ---
 

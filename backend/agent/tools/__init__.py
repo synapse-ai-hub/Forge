@@ -82,6 +82,7 @@ from backend.agent.tools.generate_audio import GenerateAudioMixin
 from backend.agent.tools.glob import GlobMixin
 from backend.agent.tools.grep import GrepMixin
 from backend.agent.tools.list_dir import ListDirMixin
+from backend.agent.tools.pdf_create import PdfCreateMixin
 from backend.agent.tools.query_model_capabilities import QueryModelCapabilitiesMixin
 from backend.agent.tools.rag import RagMixin
 from backend.agent.tools.read import ReadMixin
@@ -730,8 +731,9 @@ class Tools(
     GenerateAudioMixin,
     GlobMixin,
     GrepMixin,
-    ListDirMixin,
-    QueryModelCapabilitiesMixin,
+ListDirMixin,
+PdfCreateMixin,
+QueryModelCapabilitiesMixin,
     RagMixin,
     ReadMixin,
     ReferenceMixin,
