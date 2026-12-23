@@ -11,7 +11,7 @@ logger = logging.getLogger(__name__)
 class SearchMemoryMixin:
     """Native tool ``search_memory``: search the past conversations of the user (long-term memory)."""
 
-    async def search_memory(self, query: str, limit: int = 10) -> dict:
+    async def search_memory(self, query: str, limit: int = 10, prompt: str | None = None) -> dict:
             """Search the user's past conversations (long-term memory).
 
             Use it when the user asks about previous conversations or mentions
@@ -30,6 +30,9 @@ class SearchMemoryMixin:
                 query: Natural language query describing what to look for in past
                     conversations.
                 limit: Maximum number of fragments to consider (default 10).
+                prompt: Optional user message or extra context from the
+                    calling agent, always relative to the search; it helps
+                    the isolated call prioritize.
 
             Returns:
                 dict with ``{status, message, data, usage}``. ``data`` holds
@@ -60,6 +63,7 @@ class SearchMemoryMixin:
                     query,
                     rerank=False,
                     n_results=max(1, int(limit)),
+                    prompt=prompt,
                     where=self._memory_where_filter(),
                 )
             except Exception as e:
