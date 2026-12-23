@@ -2039,21 +2039,23 @@ export function ConfigTab({
           if (!open) handleClosePreferenceModal();
         }}
       >
-        <DialogContent className="sm:max-w-lg">
-          <DialogHeader>
+        <DialogContent className="max-w-2xl w-[min(640px,calc(100vw-2rem))] max-h-[80vh] flex flex-col overflow-hidden">
+          <DialogHeader className="shrink-0 pb-4">
             <DialogTitle>
               {editingPreferenceId ? "Editar preferencia" : "Agregar preferencia"}
             </DialogTitle>
           </DialogHeader>
-          <Textarea
-            value={preferenceText}
-            onChange={(e) => setPreferenceText(e.target.value)}
-            placeholder="Ej: Prefiero respuestas cortas"
-            className="min-h-[160px] text-sm"
-            maxLength={500}
-            autoFocus
-          />
-          <DialogFooter>
+          <div className="min-h-0 flex-1 overflow-y-auto pt-1">
+            <Textarea
+              value={preferenceText}
+              onChange={(e) => setPreferenceText(e.target.value)}
+              placeholder="Ej: Prefiero respuestas cortas"
+              className="h-56 text-sm"
+              maxLength={500}
+              autoFocus
+            />
+          </div>
+          <DialogFooter className="shrink-0 pt-4">
             <Button
               variant="outline"
               onClick={handleClosePreferenceModal}
