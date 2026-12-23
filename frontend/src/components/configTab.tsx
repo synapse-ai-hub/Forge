@@ -613,10 +613,10 @@ export function ConfigTab({
       setReasoningOptions(fetchedOptions);
       const modelDefault = response.reasoning_default ?? null;
       setReasoningDefault(modelDefault);
-      // The model's exposed default is always the selected value: it
-      // replaces any stale pending value (from a previous model or a
-      // saved session param) and is sent to the backend on Apply.
-      setPendingParams((prev) => ({ ...prev, reasoning: modelDefault }));
+      // Never overwrite the pending reasoning here: it holds the saved
+      // session value, and the select falls back to the model's default
+      // only for display while pending stays null. What the UI shows is
+      // what Apply sends (see handleApplyModel).
       setReasoningSupported(response.reasoning_supported ?? true);
       setResponseFormatSupported(response.response_format_supported ?? null);
       setReasoningParam(response.reasoning_param ?? null);
@@ -748,11 +748,19 @@ export function ConfigTab({
       onSessionModelChange({
         provider: selectedProvider,
         model: pendingModel,
-        parameters: pendingParams,
+        parameters: {
+          ...pendingParams,
+          // Send exactly what the UI shows: when no explicit value is
+          // pending, the select displays the model's default level.
+          reasoning: pendingParams.reasoning ?? reasoningDefault,
+        },
       });
       setCurrentModel(pendingModel);
       setCurrentProvider(selectedProvider);
-      setSavedParams(pendingParams);
+      setSavedParams({
+        ...pendingParams,
+        reasoning: pendingParams.reasoning ?? reasoningDefault,
+      });
       window.dispatchEvent(new CustomEvent(MODEL_CHANGED_EVENT, {
         detail: { model: pendingModel, provider: selectedProvider, source: "config-tab" },
       }));
