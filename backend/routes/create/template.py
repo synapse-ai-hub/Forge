@@ -53,6 +53,12 @@ async def post_create_template_stream(
     header_height: str | None = Form(None),
     font: str | None = Form(None),
     font_size: str | None = Form(None),
+    title_color_h1: str | None = Form(None),
+    title_color_h2: str | None = Form(None),
+    title_color_h3: str | None = Form(None),
+    text_color: str | None = Form(None),
+    highlight_color: str | None = Form(None),
+    file_type: str | None = Form(None),
     sections: str | None = Form(None),
     model: str | None = Form(None),
     provider: str | None = Form(None),
@@ -69,6 +75,13 @@ async def post_create_template_stream(
         header_height: Optional header height in mm.
         font: Optional CSS ``font-family`` value chosen by the user.
         font_size: Optional body font size (e.g. ``11pt``).
+        title_color_h1: Optional CSS color for ``h1`` headings.
+        title_color_h2: Optional CSS color for ``h2`` headings.
+        title_color_h3: Optional CSS color for ``h3`` headings.
+        text_color: Optional CSS color for body text.
+        highlight_color: Optional CSS color for highlighted (``strong``) text.
+        file_type: Optional target kind: ``documento`` (PDF/DOCX), ``excel``
+            (XLSX) or ``pptx`` (PPTX). Defaults to ``documento``.
         sections: Optional JSON list of ``{tipo, titulo, descripcion}``.
         model: Optional model override chosen by the user.
         provider: Optional provider override chosen by the user.
@@ -96,6 +109,14 @@ async def post_create_template_stream(
     header_height_value = (header_height or "").strip() or None
     font_value = (font or "").strip() or None
     font_size_value = (font_size or "").strip() or None
+    title_color_h1_value = (title_color_h1 or "").strip() or None
+    title_color_h2_value = (title_color_h2 or "").strip() or None
+    title_color_h3_value = (title_color_h3 or "").strip() or None
+    text_color_value = (text_color or "").strip() or None
+    highlight_color_value = (highlight_color or "").strip() or None
+    file_type_value = (file_type or "").strip().lower() or None
+    if file_type_value not in ("documento", "excel", "pptx"):
+        file_type_value = None
     secciones_list = [
         {
             "tipo": str(s.get("tipo") or "h2").strip() or "h2",
@@ -143,6 +164,12 @@ async def post_create_template_stream(
             "header_height": header_height_value,
             "font": font_value,
             "font_size": font_size_value,
+            "title_color_h1": title_color_h1_value,
+            "title_color_h2": title_color_h2_value,
+            "title_color_h3": title_color_h3_value,
+            "text_color": text_color_value,
+            "highlight_color": highlight_color_value,
+            "file_type": file_type_value,
             "sections": secciones_list,
             "files": [{"name": n, "size": len(b)} for n, b, _ in raw_files],
         }
@@ -156,6 +183,7 @@ async def post_create_template_stream(
             "create_template",
             archivo=str(_TEMPLATES_DIR / f"{nombre or 'template'}.jinja"),
             carpeta_templates=_TEMPLATES_DIR.as_posix(),
+            file_type=file_type_value,
             email_accounts=load_email_accounts_text(),
         )
         user_message = (
@@ -168,6 +196,12 @@ async def post_create_template_stream(
                 header_height=header_height_value,
                 font=font_value,
                 font_size=font_size_value,
+                title_color_h1=title_color_h1_value,
+                title_color_h2=title_color_h2_value,
+                title_color_h3=title_color_h3_value,
+                text_color=text_color_value,
+                highlight_color=highlight_color_value,
+                file_type=file_type_value,
                 secciones=secciones_list,
                 archivos=[n for n, _ in file_contents],
                 imagenes_base64=imagenes_base64,

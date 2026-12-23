@@ -5,6 +5,9 @@
 Datos del formulario:
 - Nombre: {{ nombre or "(sin nombre, elegilo vos)" }}
 - Descripción: {{ descripcion }}
+{% if file_type %}
+- Tipo de archivo: {{ file_type }}
+{% endif %}
 {% if header %}
 - Header: {{ header }}
 {% endif %}
@@ -19,6 +22,21 @@ Datos del formulario:
 {% endif %}
 {% if font_size %}
 - Tamaño de fuente: {{ font_size }}
+{% endif %}
+{% if title_color_h1 %}
+- Color título h1: {{ title_color_h1 }}
+{% endif %}
+{% if title_color_h2 %}
+- Color subtítulos h2: {{ title_color_h2 }}
+{% endif %}
+{% if title_color_h3 %}
+- Color subtítulos h3: {{ title_color_h3 }}
+{% endif %}
+{% if text_color %}
+- Color del texto: {{ text_color }}
+{% endif %}
+{% if highlight_color %}
+- Color de resaltado: {{ highlight_color }}
 {% endif %}
 {% if secciones %}
 - Secciones:

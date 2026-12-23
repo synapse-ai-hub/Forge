@@ -69,6 +69,12 @@ export function TemplateInterface() {
   const [headerHeight, setHeaderHeight] = useState("");
   const [font, setFont] = useState("");
   const [fontSize, setFontSize] = useState("");
+  const [colorH1, setColorH1] = useState("");
+  const [colorH2, setColorH2] = useState("");
+  const [colorH3, setColorH3] = useState("");
+  const [colorTexto, setColorTexto] = useState("");
+  const [colorResaltado, setColorResaltado] = useState("");
+  const [fileType, setFileType] = useState("documento");
   const [secciones, setSecciones] = useState<Array<{ tipo: string; titulo: string; descripcion: string }>>([]);
   const [nameError, setNameError] = useState<string | null>(null);
   const [setupError, setSetupError] = useState<string | null>(null);
@@ -376,6 +382,12 @@ export function TemplateInterface() {
         if (headerHeight.trim()) formData.append("header_height", headerHeight.trim());
 if (font) formData.append("font", font);
 if (fontSize) formData.append("font_size", fontSize);
+        if (colorH1.trim()) formData.append("title_color_h1", colorH1.trim());
+        if (colorH2.trim()) formData.append("title_color_h2", colorH2.trim());
+        if (colorH3.trim()) formData.append("title_color_h3", colorH3.trim());
+        if (colorTexto.trim()) formData.append("text_color", colorTexto.trim());
+        if (colorResaltado.trim()) formData.append("highlight_color", colorResaltado.trim());
+        formData.append("file_type", fileType);
         const seccionesValidas = secciones.filter((s) => s.titulo.trim() || s.descripcion.trim());
         if (seccionesValidas.length > 0) formData.append("sections", JSON.stringify(seccionesValidas));
         formData.append("creator_id", creatorIdRef.current);
@@ -650,6 +662,12 @@ if (fontSize) formData.append("font_size", fontSize);
       headerHeight,
       font,
       fontSize,
+      colorH1,
+      colorH2,
+      colorH3,
+      colorTexto,
+      colorResaltado,
+      fileType,
       secciones,
       createModel,
       createProvider,
@@ -758,6 +776,12 @@ if (fontSize) formData.append("font_size", fontSize);
     setHeaderHeight("");
     setFont("");
     setFontSize("");
+    setColorH1("");
+    setColorH2("");
+    setColorH3("");
+    setColorTexto("");
+    setColorResaltado("");
+    setFileType("documento");
     setSecciones([]);
     setInput("");
     setChatError(null);
@@ -785,6 +809,12 @@ if (fontSize) formData.append("font_size", fontSize);
     setHeaderHeight(typeof setup.header_height === "string" ? setup.header_height : "");
     setFont(typeof setup.font === "string" ? setup.font : "");
     setFontSize(typeof setup.font_size === "string" ? setup.font_size : "");
+    setColorH1(typeof setup.title_color_h1 === "string" ? setup.title_color_h1 : "");
+    setColorH2(typeof setup.title_color_h2 === "string" ? setup.title_color_h2 : "");
+    setColorH3(typeof setup.title_color_h3 === "string" ? setup.title_color_h3 : "");
+    setColorTexto(typeof setup.text_color === "string" ? setup.text_color : "");
+    setColorResaltado(typeof setup.highlight_color === "string" ? setup.highlight_color : "");
+    setFileType(typeof setup.file_type === "string" && setup.file_type ? setup.file_type : "documento");
     setSecciones(Array.isArray(setup.sections) ? setup.sections : []);
     setFiles([]);
     setRecordedAudioFile(null);
@@ -905,6 +935,21 @@ if (fontSize) formData.append("font_size", fontSize);
                 />
               </div>
               <div>
+                <label htmlFor="fileType" className="block text-sm font-medium text-gray-700 mb-1">
+                  Tipo de archivo
+                </label>
+                <select
+                  id="fileType"
+                  value={fileType}
+                  onChange={(e) => setFileType(e.target.value)}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent"
+                >
+                  <option value="documento">Documento (PDF/DOCX)</option>
+                  <option value="excel">Excel (XLSX)</option>
+                  <option value="pptx">Presentación (PPTX)</option>
+                </select>
+              </div>
+              <div>
                 <label htmlFor="header" className="block text-sm font-medium text-gray-700 mb-1">
                   Header <span className="text-xs text-gray-500">(opcional)</span>
                 </label>
@@ -978,6 +1023,71 @@ if (fontSize) formData.append("font_size", fontSize);
                     </option>
                   ))}
                 </select>
+              </div>
+              <div>
+                <label htmlFor="colorH1" className="block text-sm font-medium text-gray-700 mb-1">
+                  Color del título h1 <span className="text-xs text-gray-500">(opcional)</span>
+                </label>
+                <input
+                  id="colorH1"
+                  type="text"
+                  value={colorH1}
+                  onChange={(e) => setColorH1(e.target.value)}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent"
+                  placeholder="Ej: #1a2b3c"
+                />
+              </div>
+              <div>
+                <label htmlFor="colorH2" className="block text-sm font-medium text-gray-700 mb-1">
+                  Color de subtítulos h2 <span className="text-xs text-gray-500">(opcional)</span>
+                </label>
+                <input
+                  id="colorH2"
+                  type="text"
+                  value={colorH2}
+                  onChange={(e) => setColorH2(e.target.value)}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent"
+                  placeholder="Ej: #1a2b3c"
+                />
+              </div>
+              <div>
+                <label htmlFor="colorH3" className="block text-sm font-medium text-gray-700 mb-1">
+                  Color de subtítulos h3 <span className="text-xs text-gray-500">(opcional)</span>
+                </label>
+                <input
+                  id="colorH3"
+                  type="text"
+                  value={colorH3}
+                  onChange={(e) => setColorH3(e.target.value)}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent"
+                  placeholder="Ej: #1a2b3c"
+                />
+              </div>
+              <div>
+                <label htmlFor="colorTexto" className="block text-sm font-medium text-gray-700 mb-1">
+                  Color del texto <span className="text-xs text-gray-500">(opcional)</span>
+                </label>
+                <input
+                  id="colorTexto"
+                  type="text"
+                  value={colorTexto}
+                  onChange={(e) => setColorTexto(e.target.value)}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent"
+                  placeholder="Ej: #333333"
+                />
+              </div>
+              <div>
+                <label htmlFor="colorResaltado" className="block text-sm font-medium text-gray-700 mb-1">
+                  Color de resaltado <span className="text-xs text-gray-500">(opcional)</span>
+                </label>
+                <input
+                  id="colorResaltado"
+                  type="text"
+                  value={colorResaltado}
+                  onChange={(e) => setColorResaltado(e.target.value)}
+                  className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-400 focus:border-transparent"
+                  placeholder="Ej: #b91c1c"
+                />
               </div>
               <p className="text-xs text-gray-400">
                 El logo va dentro del header (pegalo como HTML o adjuntá una imagen, que se embebe en base64).
