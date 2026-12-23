@@ -15,6 +15,7 @@ if _project_root not in sys.path:
     sys.path.insert(0, _project_root)
 
 from backend.agent.permissions import (
+    augment_skill_perms_with_tool_skills,
     get_agent_parameters,
     get_skill_permissions,
     get_template_permissions,
@@ -143,12 +144,18 @@ def resolve_direct_agent_config(
         tool_permissions["rag"] = {
             name: "allow" for name in resources["rag"] if isinstance(name, str)
         }
-    if resources.get("skills"):
-        tool_permissions["skill"] = "allow"
-        tool_permissions["reference"] = "allow"
     skill_permissions = {
         name: "allow" for name in resources.get("skills", []) if isinstance(name, str)
     }
+    # Auto-activation: an allowed docs_create tool also enables the
+    # bundled docs skills. Any active skill (selected or auto-enabled)
+    # activates the loader tools (skill + reference).
+    skill_permissions = augment_skill_perms_with_tool_skills(
+        skill_permissions, tool_permissions
+    )
+    if skill_permissions:
+        tool_permissions["skill"] = "allow"
+        tool_permissions["reference"] = "allow"
     if resources.get("templates"):
         tool_permissions["template"] = "allow"
     template_permissions = {

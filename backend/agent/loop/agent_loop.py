@@ -591,6 +591,13 @@ class AgentLoop:
                 _selected_skills = router_perms.get("skills")
                 if isinstance(_selected_skills, dict):
                     router_skills = _selected_skills
+                # Auto-activation: an allowed docs_create tool also enables
+                # the bundled docs skills. Resolved here so the prompt
+                # section AND the skill tool permission check (which reads
+                # caller_skill_permissions below) see the same effective set.
+                router_skills = augment_skill_perms_with_tool_skills(
+                    router_skills, router_perms.get("tools", {}) or {}
+                )
 
             # --- 2. Resolve tools (before the prompt: the router prompt depends on them) ---
             if agent_name is None:
