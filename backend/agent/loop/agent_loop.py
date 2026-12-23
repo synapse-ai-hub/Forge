@@ -2329,6 +2329,21 @@ class AgentLoop:
 
                         messages.append(tool_msg)
 
+                        # Persist the tool's own token usage (e.g. RAG
+                        # embedding + isolated LLM call) on this row so
+                        # the trace shows real numbers instead of zeros.
+                        try:
+                            _raw_usage = result_data.get("usage") if isinstance(result_data, dict) else None
+                            _raw_usage = _raw_usage if isinstance(_raw_usage, dict) else {}
+                            tool_usage = {
+                                "prompt_tokens": int(_raw_usage.get("prompt_tokens") or 0),
+                                "completion_tokens": int(_raw_usage.get("completion_tokens") or 0),
+                                "total_tokens": int(_raw_usage.get("total_tokens") or 0),
+                                "total_time": block_durations.get(idx, 0.0),
+                            }
+                        except (TypeError, ValueError):
+                            tool_usage = {"total_time": block_durations.get(idx, 0.0)}
+
                         session_manager.save_message(
                             session_id, "tool",
                             content=tool_msg.get("content", ""),
@@ -2349,7 +2364,7 @@ class AgentLoop:
                             # status so error metrics can count them.
                             status="error" if isinstance(result_data, dict) and result_data.get("status") == "error" else "success",
                             message=str(result_data.get("message", "Tool failed"))[:500] if isinstance(result_data, dict) and result_data.get("status") == "error" else "",
-                            usage={"total_time": block_durations.get(idx, 0.0)},
+                            usage=tool_usage,
                         )
 
                         # The result committed: flip its frontier row to done.
