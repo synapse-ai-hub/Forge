@@ -1,4 +1,4 @@
-"""Tests for the ``pdf_create`` native tool.
+"""Tests for the ``docs_create`` native tool.
 
 Covers the pure helpers (CSS length conversion, template layout parsing,
 content block parsing, required variables) and end-to-end generation of
@@ -13,8 +13,8 @@ from unittest.mock import patch
 
 import pytest
 
-from backend.agent.tools.pdf_create import (
-    PdfCreateMixin,
+from backend.agent.tools.docs_create import (
+    DocsCreateMixin,
     _css_length_to_pt,
     _parse_content_blocks,
     _parse_template_layout,
@@ -159,7 +159,7 @@ def test_required_variables() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_pdf_create_with_template(tmp_path: Path) -> None:
+def test_docs_create_with_template(tmp_path: Path) -> None:
     """PDF with template: success, file created, title in extracted text."""
     logo = _make_logo(tmp_path / "logo.png")
     template_file = tmp_path / "test-tpl.jinja"
@@ -167,11 +167,11 @@ def test_pdf_create_with_template(tmp_path: Path) -> None:
     out = tmp_path / "doc.pdf"
 
     with patch(
-        "backend.agent.tools.pdf_create.find_template_folder",
+        "backend.agent.tools.docs_create.find_template_folder",
         return_value=str(template_file),
     ):
         result = _run(
-            PdfCreateMixin().pdf_create(
+            DocsCreateMixin().docs_create(
                 content="Primer párrafo del documento.\n\n- uno\n- dos\n",
                 output_path=str(out),
                 title="Documento de prueba",
@@ -196,11 +196,11 @@ def test_docx_create_with_template(tmp_path: Path) -> None:
     out = tmp_path / "doc.docx"
 
     with patch(
-        "backend.agent.tools.pdf_create.find_template_folder",
+        "backend.agent.tools.docs_create.find_template_folder",
         return_value=str(template_file),
     ):
         result = _run(
-            PdfCreateMixin().pdf_create(
+            DocsCreateMixin().docs_create(
                 content="Contenido del documento.\n",
                 output_path=str(out),
                 title="Título DOCX",
@@ -216,11 +216,11 @@ def test_docx_create_with_template(tmp_path: Path) -> None:
     assert any("Contenido del documento." in text for text in texts)
 
 
-def test_pdf_create_without_template(tmp_path: Path) -> None:
+def test_docs_create_without_template(tmp_path: Path) -> None:
     """PDF without template uses defaults and succeeds."""
     out = tmp_path / "plain.pdf"
     result = _run(
-        PdfCreateMixin().pdf_create(
+        DocsCreateMixin().docs_create(
             content="Hola mundo.\n",
             output_path=str(out),
             title="Sin template",
@@ -236,10 +236,10 @@ def test_pdf_create_without_template(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_pdf_create_extension_mismatch(tmp_path: Path) -> None:
+def test_docs_create_extension_mismatch(tmp_path: Path) -> None:
     """Extension must match the requested format."""
     result = _run(
-        PdfCreateMixin().pdf_create(
+        DocsCreateMixin().docs_create(
             content="Hola.\n",
             output_path=str(tmp_path / "doc.docx"),
             format="pdf",
@@ -249,10 +249,10 @@ def test_pdf_create_extension_mismatch(tmp_path: Path) -> None:
     assert ".pdf" in result["message"]
 
 
-def test_pdf_create_missing_parent_dir(tmp_path: Path) -> None:
+def test_docs_create_missing_parent_dir(tmp_path: Path) -> None:
     """Output parent directory must exist."""
     result = _run(
-        PdfCreateMixin().pdf_create(
+        DocsCreateMixin().docs_create(
             content="Hola.\n",
             output_path=str(tmp_path / "nope" / "doc.pdf"),
         )
@@ -260,21 +260,21 @@ def test_pdf_create_missing_parent_dir(tmp_path: Path) -> None:
     assert result["status"] == "error"
 
 
-def test_pdf_create_empty_document(tmp_path: Path) -> None:
+def test_docs_create_empty_document(tmp_path: Path) -> None:
     """Empty content and title is an error."""
     result = _run(
-        PdfCreateMixin().pdf_create(content="", output_path=str(tmp_path / "doc.pdf"))
+        DocsCreateMixin().docs_create(content="", output_path=str(tmp_path / "doc.pdf"))
     )
     assert result["status"] == "error"
 
 
-def test_pdf_create_template_not_found(tmp_path: Path) -> None:
+def test_docs_create_template_not_found(tmp_path: Path) -> None:
     """Unknown template name is an error."""
     with patch(
-        "backend.agent.tools.pdf_create.find_template_folder", return_value=None
+        "backend.agent.tools.docs_create.find_template_folder", return_value=None
     ):
         result = _run(
-            PdfCreateMixin().pdf_create(
+            DocsCreateMixin().docs_create(
                 content="Hola.\n",
                 output_path=str(tmp_path / "doc.pdf"),
                 template="inexistente",
@@ -284,7 +284,7 @@ def test_pdf_create_template_not_found(tmp_path: Path) -> None:
     assert "no encontrado" in result["message"]
 
 
-def test_pdf_create_missing_template_variable(tmp_path: Path) -> None:
+def test_docs_create_missing_template_variable(tmp_path: Path) -> None:
     """A template variable not provided is reported by name."""
     template_file = tmp_path / "vars.jinja"
     template_file.write_text(
@@ -292,11 +292,11 @@ def test_pdf_create_missing_template_variable(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     with patch(
-        "backend.agent.tools.pdf_create.find_template_folder",
+        "backend.agent.tools.docs_create.find_template_folder",
         return_value=str(template_file),
     ):
         result = _run(
-            PdfCreateMixin().pdf_create(
+            DocsCreateMixin().docs_create(
                 content="Hola.\n",
                 output_path=str(tmp_path / "doc.pdf"),
                 title="T",
@@ -307,10 +307,10 @@ def test_pdf_create_missing_template_variable(tmp_path: Path) -> None:
     assert "empresa" in result["message"]
 
 
-def test_pdf_create_unsupported_format(tmp_path: Path) -> None:
+def test_docs_create_unsupported_format(tmp_path: Path) -> None:
     """Only pdf/docx formats are accepted."""
     result = _run(
-        PdfCreateMixin().pdf_create(
+        DocsCreateMixin().docs_create(
             content="Hola.\n",
             output_path=str(tmp_path / "doc.txt"),
             format="txt",
@@ -319,27 +319,27 @@ def test_pdf_create_unsupported_format(tmp_path: Path) -> None:
     assert result["status"] == "error"
 
 
-def test_pdf_create_relative_output_path_rejected(tmp_path: Path) -> None:
+def test_docs_create_relative_output_path_rejected(tmp_path: Path) -> None:
     """output_path must be absolute."""
     result = _run(
-        PdfCreateMixin().pdf_create(content="Hola.\n", output_path="doc.pdf")
+        DocsCreateMixin().docs_create(content="Hola.\n", output_path="doc.pdf")
     )
     assert result["status"] == "error"
     assert "absoluta" in result["message"]
 
 
-def test_pdf_create_template_permission_denied(tmp_path: Path) -> None:
+def test_docs_create_template_permission_denied(tmp_path: Path) -> None:
     """A template without explicit allow is denied."""
     template_file = tmp_path / "tpl.jinja"
     template_file.write_text("<html><body>{{ contenido }}</body></html>", encoding="utf-8")
-    mixin = PdfCreateMixin()
+    mixin = DocsCreateMixin()
     mixin._current_template_permissions = {"*": "deny"}
     with patch(
-        "backend.agent.tools.pdf_create.find_template_folder",
+        "backend.agent.tools.docs_create.find_template_folder",
         return_value=str(template_file),
     ):
         result = _run(
-            mixin.pdf_create(
+            mixin.docs_create(
                 content="Hola.\n",
                 output_path=str(tmp_path / "doc.pdf"),
                 template="tpl",
@@ -349,7 +349,7 @@ def test_pdf_create_template_permission_denied(tmp_path: Path) -> None:
     assert "Permiso denegado" in result["message"]
 
 
-def test_pdf_create_variables_applied_to_footer(tmp_path: Path) -> None:
+def test_docs_create_variables_applied_to_footer(tmp_path: Path) -> None:
     """Template variables are rendered into the layout (footer text)."""
     from pdfminer.high_level import extract_text
 
@@ -367,11 +367,11 @@ def test_pdf_create_variables_applied_to_footer(tmp_path: Path) -> None:
     )
     out = tmp_path / "doc.pdf"
     with patch(
-        "backend.agent.tools.pdf_create.find_template_folder",
+        "backend.agent.tools.docs_create.find_template_folder",
         return_value=str(template_file),
     ):
         result = _run(
-            PdfCreateMixin().pdf_create(
+            DocsCreateMixin().docs_create(
                 content="Cuerpo.\n",
                 output_path=str(out),
                 title="T",
@@ -383,7 +383,7 @@ def test_pdf_create_variables_applied_to_footer(tmp_path: Path) -> None:
     assert "ACME SA" in (extract_text(str(out)) or "")
 
 
-def test_pdf_create_counter_page_footer(tmp_path: Path) -> None:
+def test_docs_create_counter_page_footer(tmp_path: Path) -> None:
     """Literal counter(page) margin-box content becomes a page-number footer."""
     from pdfminer.high_level import extract_text
 
@@ -399,11 +399,11 @@ def test_pdf_create_counter_page_footer(tmp_path: Path) -> None:
     )
     out = tmp_path / "doc.pdf"
     with patch(
-        "backend.agent.tools.pdf_create.find_template_folder",
+        "backend.agent.tools.docs_create.find_template_folder",
         return_value=str(template_file),
     ):
         result = _run(
-            PdfCreateMixin().pdf_create(
+            DocsCreateMixin().docs_create(
                 content="Cuerpo.\n",
                 output_path=str(out),
                 title="T",
@@ -413,3 +413,86 @@ def test_pdf_create_counter_page_footer(tmp_path: Path) -> None:
     assert result["status"] == "success"
     normalized = " ".join((extract_text(str(out)) or "").split())
     assert "Página 1" in normalized
+
+
+def _header_table_template(png_path: Path) -> str:
+    """Template with a table header (logo cell + title cell) and gray footer."""
+    return (
+        "{% raw %}{# description: Presupuesto de prueba #}{% endraw %}\n"
+        "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><style>\n"
+        "@page { size: A4; margin: 45mm 15mm 15mm 15mm;\n"
+        "  @top-center { content: element(header); }\n"
+        "  @bottom-center { content: element(footer); } }\n"
+        "#header { position: running(header); height: 150px; }\n"
+        "#header img { height: 50px; }\n"
+        "#footer { position: running(footer); height: 15px; color: #808080; text-align: center; }\n"
+        "body { font-family: sans-serif; }\n"
+        "table { width: 100%; border-collapse: collapse; }\n"
+        "td { border: 1px solid #000000; }\n"
+        ".logo-cell { width: 100px; text-align: center; }\n"
+        ".title-cell { text-align: center; }\n"
+        "</style></head><body>\n"
+        "<div id=\"header\"><table>\n"
+        "<tr><td rowspan=\"2\" class=\"logo-cell\"><img src=\"__PNG__\"></td>"
+        "<td class=\"title-cell\">Presupuesto</td></tr>\n"
+        "<tr><td></td></tr>\n"
+        "</table></div>\n"
+        "<h1>{{ titulo }}</h1>\n"
+        "{{ contenido }}\n"
+        "<div id=\"footer\">ACME SA</div>\n"
+        "</body></html>\n"
+    ).replace("__PNG__", png_path.as_posix())
+
+
+def test_header_table_pdf(templates_dir: Path, tmp_path: Path) -> None:
+    png = tmp_path / "logo.png"
+    png.write_bytes(_tiny_png_bytes())
+    (templates_dir / "presupuesto.jinja").write_text(
+        _header_table_template(png), encoding="utf-8"
+    )
+    out = tmp_path / "presupuesto.pdf"
+    result = _run(
+        DocsCreateMixin().docs_create(
+            content="Detalle del presupuesto.\n",
+            output_path=str(out),
+            title="Presupuesto 2026",
+            template="presupuesto",
+            format="pdf",
+        )
+    )
+    assert result["status"] == "success", result["message"]
+    text = extract_text(str(out)) or ""
+    assert "Presupuesto" in text
+    assert "ACME SA" in text
+
+
+def test_header_table_docx(templates_dir: Path, tmp_path: Path) -> None:
+    from docx import Document
+    from docx.enum.text import WD_ALIGN_PARAGRAPH
+
+    png = tmp_path / "logo.png"
+    png.write_bytes(_tiny_png_bytes())
+    (templates_dir / "presupuesto.jinja").write_text(
+        _header_table_template(png), encoding="utf-8"
+    )
+    out = tmp_path / "presupuesto.docx"
+    result = _run(
+        DocsCreateMixin().docs_create(
+            content="Detalle del presupuesto.\n",
+            output_path=str(out),
+            title="Presupuesto 2026",
+            template="presupuesto",
+            format="docx",
+        )
+    )
+    assert result["status"] == "success", result["message"]
+    document = Document(str(out))
+    header = document.sections[0].header
+    assert header.tables, "expected a table in the DOCX header"
+    cell_texts = [
+        cell.text for row in header.tables[0].rows for cell in row.cells
+    ]
+    assert any("Presupuesto" in text for text in cell_texts)
+    footer_paragraph = document.sections[0].footer.paragraphs[0]
+    assert footer_paragraph.text.strip() == "ACME SA"
+    assert footer_paragraph.alignment == WD_ALIGN_PARAGRAPH.CENTER

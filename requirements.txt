@@ -46,6 +46,7 @@ cryptography>=42.0.0
 
 # --- Document Templates / PDF ---
 reportlab>=4.0
+python-pptx>=1.0.0
 
 # --- Testing ---
 pytest>=9.0.0
