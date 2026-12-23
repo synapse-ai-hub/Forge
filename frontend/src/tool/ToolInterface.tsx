@@ -111,6 +111,7 @@ export function ToolInterface() {
   const createAudioPreviewBlocks = useAudioPreviewBlocks(messages);
   /* Conversation of the creator: the history sidebar reopens it later. */
   const creatorIdRef = useRef<string>(newCreatorId());
+  const editorDragStartRef = useRef<{ x: number; y: number } | null>(null);
   const [historyKey, setHistoryKey] = useState(0);
   const [input, setInput] = useState("");
   const [files, setFiles] = useState<File[]>([]);
@@ -844,14 +845,25 @@ export function ToolInterface() {
   ): ReactElement => (
     <div
       className="border border-app-border rounded-lg"
+      onMouseDown={(e) => {
+        editorDragStartRef.current = { x: e.clientX, y: e.clientY };
+      }}
       onClick={(e) => {
         if ((e.target as HTMLElement).closest("a, button, input, select, textarea, label, audio, video, [contenteditable]")) return;
+        // A drag that ends in a click (e.g. selecting text) must not
+        // toggle: only a real click without movement closes/opens.
+        const start = editorDragStartRef.current;
+        if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 5) return;
+        if (window.getSelection && window.getSelection()?.toString()) return;
         setAbierto(!abierto);
       }}
     >
       <button
         type="button"
-        onClick={() => setAbierto(!abierto)}
+        onClick={() => {
+          if (window.getSelection && window.getSelection()?.toString()) return;
+          setAbierto(!abierto);
+        }}
         className="w-full flex items-center justify-between px-3 py-2 text-left"
         aria-expanded={abierto}
       >

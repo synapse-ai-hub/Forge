@@ -357,6 +357,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   const [deletingTurn, setDeletingTurn] = useState(false);
   const [turnDeleteError, setTurnDeleteError] = useState<string | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
+  const summaryDragStartRef = useRef<{ x: number; y: number } | null>(null);
   // In-place summary editing: the summary text itself becomes editable
   // (no textarea); only the content changes, never the spend.
   const [summaryEditing, setSummaryEditing] = useState(false);
@@ -2429,15 +2430,26 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       <div key="session-summary">
         <div
           className="rounded-xl border border-app-border bg-app-bg-tertiary"
+          onMouseDown={(e) => {
+            summaryDragStartRef.current = { x: e.clientX, y: e.clientY };
+          }}
           onClick={(e) => {
             if ((e.target as HTMLElement).closest("a, button, input, select, textarea, label, audio, video, [contenteditable]")) return;
+            // A drag that ends in a click (e.g. selecting text) must not
+            // toggle: only a real click without movement closes/opens.
+            const start = summaryDragStartRef.current;
+            if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 5) return;
+            if (window.getSelection && window.getSelection()?.toString()) return;
             setSummaryOpen((v) => !v);
           }}
         >
           <div className="flex items-center gap-2 px-4 py-3">
             <button
               type="button"
-              onClick={() => setSummaryOpen((v) => !v)}
+              onClick={() => {
+                if (window.getSelection && window.getSelection()?.toString()) return;
+                setSummaryOpen((v) => !v);
+              }}
               className="flex flex-1 items-center gap-2 text-left text-sm font-medium text-app-text"
               aria-expanded={summaryOpen}
             >

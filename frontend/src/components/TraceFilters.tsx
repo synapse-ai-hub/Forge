@@ -37,14 +37,26 @@ const FilterableDropdown: React.FC<ComboBoxProps> = ({ id, placeholder, options,
   }, [value, options.length]);
 
   useEffect(() => {
-    const onDocClick = (e: MouseEvent) => {
-      if (boxRef.current && !boxRef.current.contains(e.target as Node)) {
+    // Close only on a complete click outside (press AND release
+    // outside). A press held/dragged from inside (e.g. selecting
+    // text) must never close the dropdown.
+    let downOutside = false;
+    const onDocMouseDown = (e: MouseEvent) => {
+      downOutside = !!boxRef.current && !boxRef.current.contains(e.target as Node);
+    };
+    const onDocMouseUp = (e: MouseEvent) => {
+      if (downOutside && boxRef.current && !boxRef.current.contains(e.target as Node)) {
         setOpen(false);
         setText(selected ? selected.label : '');
       }
+      downOutside = false;
     };
-    document.addEventListener('mousedown', onDocClick);
-    return () => document.removeEventListener('mousedown', onDocClick);
+    document.addEventListener('mousedown', onDocMouseDown);
+    document.addEventListener('mouseup', onDocMouseUp);
+    return () => {
+      document.removeEventListener('mousedown', onDocMouseDown);
+      document.removeEventListener('mouseup', onDocMouseUp);
+    };
   }, [selected]);
 
   const q = text.trim().toLowerCase();

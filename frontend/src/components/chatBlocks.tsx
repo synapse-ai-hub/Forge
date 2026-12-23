@@ -64,6 +64,7 @@ function TypingIndicator({ label = "Trabajando..." }: { label?: string }) {
 /** Collapsible reasoning block — cada bloque de razonamiento del LLM, con el mismo estilo de tarjeta que las tools. */
 function ReasoningBlock({ content, defaultOpen, isStreaming = false }: { content: string; defaultOpen?: boolean; isStreaming?: boolean }) {
   const [open, setOpen] = useState(defaultOpen ?? false);
+  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const panelId = `reasoning-${useId()}`;
   const text = content?.trim() || "";
 
@@ -79,15 +80,26 @@ function ReasoningBlock({ content, defaultOpen, isStreaming = false }: { content
   return (
     <div
       className="rounded-lg border border-app-border bg-app-bg-tertiary p-2.5"
+      onMouseDown={(e) => {
+        dragStartRef.current = { x: e.clientX, y: e.clientY };
+      }}
       onClick={(e) => {
         if ((e.target as HTMLElement).closest("a, button, input, select, textarea, label, audio, video, [contenteditable]")) return;
+        // A drag that ends in a click (e.g. selecting text) must not
+        // toggle: only a real click without movement closes/opens.
+        const start = dragStartRef.current;
+        if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 5) return;
+        if (window.getSelection && window.getSelection()?.toString()) return;
         e.stopPropagation();
         setOpen(!open);
       }}
     >
       <button
         type="button"
-        onClick={() => setOpen(!open)}
+        onClick={() => {
+          if (window.getSelection && window.getSelection()?.toString()) return;
+          setOpen(!open);
+        }}
         aria-expanded={open}
         aria-controls={panelId}
         className="flex w-full items-center justify-between gap-2 text-left text-xs hover:text-app-primary"
@@ -467,6 +479,7 @@ function ToolCallBlock({
 }) {
   // Abierto por defecto durante streaming (runtime), cerrado por defecto al recargar
   const [open, setOpen] = useState(isStreaming ?? false);
+  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const [childTools, setChildTools] = useState<Array<{ tool: string; parameters?: Record<string, any>; result?: any }>>([]);
   const [childContentFallback, setChildContentFallback] = useState<string>("");
   const [childStepsFallback, setChildStepsFallback] = useState<SubagentStep[]>([]);
@@ -700,15 +713,27 @@ function ToolCallBlock({
   return (
     <div
       className="rounded-lg border border-app-border bg-app-bg-tertiary p-2.5"
+      onMouseDown={(e) => {
+        dragStartRef.current = { x: e.clientX, y: e.clientY };
+      }}
       onClick={(e) => {
         if (!hasExpandableContent) return;
         if ((e.target as HTMLElement).closest("a, button, input, select, textarea, label, audio, video, [contenteditable]")) return;
+        // A drag that ends in a click (e.g. selecting text) must not
+        // toggle: only a real click without movement closes/opens.
+        const start = dragStartRef.current;
+        if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 5) return;
+        if (window.getSelection && window.getSelection()?.toString()) return;
         handleToggle();
       }}
     >
       <button
         type="button"
-        onClick={hasExpandableContent ? handleToggle : undefined}
+        onClick={() => {
+          if (!hasExpandableContent) return;
+          if (window.getSelection && window.getSelection()?.toString()) return;
+          handleToggle();
+        }}
         className={`flex w-full items-center justify-between gap-2 text-left text-xs ${hasExpandableContent ? "hover:text-app-primary" : "cursor-default"}`}
       >
         <span className={`font-medium ${statusColors[status]}`}>
