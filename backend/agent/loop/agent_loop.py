@@ -671,14 +671,13 @@ class AgentLoop:
                         templates_section = ""
 
                 user_memory_text = ""
-                if agent_name is None:
-                    try:
-                        from backend.agent.utils.rag_helpers import load_user_memory_text
+                try:
+                    from backend.agent.utils.rag_helpers import load_user_memory_text
 
-                        user_memory_text = await asyncio.to_thread(load_user_memory_text)
-                    except Exception as exc:
-                        log_error(str(exc), source="loop.py:run(user_memory)")
-                        user_memory_text = ""
+                    user_memory_text = await asyncio.to_thread(load_user_memory_text)
+                except Exception as exc:
+                    log_error(str(exc), source="loop.py:run(user_memory)")
+                    user_memory_text = ""
 
                 # Instrucciones y documentos globales: van al system (router y
                 # subagentes). Seccion omitida cuando no hay archivos.

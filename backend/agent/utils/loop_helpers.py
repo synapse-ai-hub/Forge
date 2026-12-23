@@ -349,6 +349,7 @@ def build_system_prompt(
                 agents_section=agents_section,
                 templates_section=templates_section,
                 temp_dir=temp_dir,
+                user_memory=user_memory,
                 tools=tools,
                 email_accounts=email_accounts,
                 citas_obligatorias=mandatory_references,

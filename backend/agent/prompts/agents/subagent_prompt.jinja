@@ -59,6 +59,15 @@ Para usar una skill, cargala primero con la tool `skill` pasando su nombre; reci
 
 ## Directorio temporal
 {{ temp_dir }}
+{% endif %}{% if user_memory is defined and user_memory %}
+
+---
+
+## Preferencias del usuario
+{{ user_memory }}
+
+### OBLIGATORIO
+Tienes terminantemente prohibido usar la tool `save_user_memory` si lo que pone el usuario ya está cubierto parcial o totalmente en esta lista.
 {% endif %}{% if email_accounts is defined and email_accounts %}
 
 ---
