@@ -85,6 +85,31 @@ export function syncTaskTool(selection: ResourceSelection): ResourceSelection {
   return { ...selection, tools, toolArgs };
 }
 
+/** Skills that a tool locks in: shown blocked in the UI while the tool is picked. */
+export const TOOL_LOCKED_SKILLS: Record<string, string[]> = {
+  docs_create: ["docs-documentos", "docs-excel", "docs-ppt"],
+};
+
+/**
+ * Skills locked by the picked tools.
+ *
+ * Display-only: they are not added to the selection (the backend
+ * auto-allows them at runtime while the tool is permitted), so the saved
+ * selection does not change. Removing the tool unlocks them.
+ *
+ * @param tools - The picked tool names.
+ * @returns The locked skill names (empty when no picked tool locks skills).
+ */
+export function lockedSkillsForTools(tools: string[]): string[] {
+  const locked: string[] = [];
+  for (const tool of tools) {
+    for (const skill of TOOL_LOCKED_SKILLS[tool] ?? []) {
+      if (!locked.includes(skill)) locked.push(skill);
+    }
+  }
+  return locked;
+}
+
 /**
  * Build the fields of a creator request from a selection.
  *

@@ -852,7 +852,11 @@ class WorkflowRunner:
             system = self._agent.prompt(
                 "system_agent_node",
                 base=build_system_prompt(agent_name, context=context_text),
-                skills=format_skills_section(skill_permissions=skill_perms) if skill_perms else "",
+                skills=format_skills_section(
+                    skill_permissions=skill_perms, tool_permissions=tool_perms
+                )
+                if (skill_perms or tool_perms)
+                else "",
             )
             tools = list(self._agent.tools.tools_registry(tool_perms))
         except Exception as exc:

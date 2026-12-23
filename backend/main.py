@@ -327,6 +327,16 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         log_error(str(exc), source="main.py:lifespan(agents_seed)")
         logger.warning("Failed to seed bundled agents: %s", exc)
 
+    # Bundled skills (backend/agent/seeds/skills/): copied into the skills
+    # config directory when missing, never overwriting existing ones.
+    try:
+        from backend.agent.utils.seed_collections import seed_skills
+
+        await asyncio.to_thread(seed_skills)
+    except Exception as exc:
+        log_error(str(exc), source="main.py:lifespan(skills_seed)")
+        logger.warning("Failed to seed bundled skills: %s", exc)
+
     # Pre-create the RAG vector DB (Gemini Embedding 2) once at startup,
     # only if the Gemini key is configured. It is shared and never
     # killed, so the first use of RAG does not pay the init cost.

@@ -269,11 +269,55 @@ def get_skill_permissions(agent_name: str | None) -> dict[str, Any]:
     fm = _parse_frontmatter(content)
     permissions = fm.get("permissions", {}) or {}
     skills_perms = permissions.get("skills", {}) or {}
+    # Auto-activation: an allowed docs_create tool enables the bundled
+    # docs skills even when they are not listed under permissions.skills.
+    skills_perms = augment_skill_perms_with_tool_skills(
+        skills_perms, permissions.get("tools", {}) or {}
+    )
 
     return make_success_response(
         message=f"Skill permissions for agent '{agent_name}'.",
         data=json.dumps(skills_perms),
     )
+
+
+_TOOL_SKILL_MAP: dict[str, tuple[str, ...]] = {
+    "docs_create": ("docs-documentos", "docs-excel", "docs-ppt"),
+}
+
+
+def augment_skill_perms_with_tool_skills(
+    skill_perms: dict[str, Any] | None,
+    tool_perms: dict[str, Any] | None,
+) -> dict[str, Any]:
+    """Auto-allow bundled skills whose tool is allowed.
+
+    When the ``docs_create`` tool is allowed by ``tool_perms``, the bundled
+    docs skills (``docs-documentos``, ``docs-excel``, ``docs-ppt``) are
+    added as ``allow`` unless the caller already decided them (an explicit
+    deny is respected). This makes the skills appear automatically wherever
+    ``docs_create`` is granted: agent frontmatter, router/UI selection or
+    sub-agent permissions.
+
+    Args:
+        skill_perms: Current skill permissions (may be None/empty).
+        tool_perms: Effective tool permissions (may be None/empty).
+
+    Returns:
+        Merged skill permissions dict (never None).
+    """
+    merged: dict[str, Any] = dict(skill_perms or {})
+    if not isinstance(tool_perms, dict) or not tool_perms:
+        return merged
+    ruleset = dict_to_ruleset(tool_perms)
+    if not ruleset:
+        return merged
+    for tool_name, skill_names in _TOOL_SKILL_MAP.items():
+        if evaluate(tool_name, "*", ruleset) != "allow":
+            continue
+        for skill_name in skill_names:
+            merged.setdefault(skill_name, "allow")
+    return merged
 
 
 def get_template_permissions(agent_name: str | None) -> dict[str, Any]:

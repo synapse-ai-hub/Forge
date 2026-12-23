@@ -9,6 +9,10 @@ are upserted, so other documents in the collection are preserved.
 Bundled agents ship as plain ``.md`` files in ``backend/agent/seeds/agents/``
 and are copied into the agents config directory when missing (never
 overwritten), so a fresh install gets them without manual steps.
+
+Bundled skills ship as folders with ``SKILL.md`` in ``backend/agent/seeds/skills/``
+and are copied into the skills config directory when missing (never
+overwritten), so the skill loader discovers them without manual steps.
 """
 
 from __future__ import annotations
@@ -20,7 +24,7 @@ from pathlib import Path
 
 import chromadb
 
-from backend.agent.utils.config_dir import get_agents_dir, get_knowledge_dir
+from backend.agent.utils.config_dir import get_agents_dir, get_knowledge_dir, get_skills_dir
 from backend.agent.utils.error_logger import log_error
 from backend.agent.utils.rag_helpers import HELP_COLLECTION
 from backend.agent.utils.vector_db import (
@@ -33,6 +37,7 @@ logger = logging.getLogger(__name__)
 
 _HELP_SEED = Path(__file__).resolve().parents[1] / "seeds" / "help.json"
 _AGENTS_SEED_DIR = Path(__file__).resolve().parents[1] / "seeds" / "agents"
+_SKILLS_SEED_DIR = Path(__file__).resolve().parents[1] / "seeds" / "skills"
 
 
 def seed_help_collection() -> int:
@@ -136,4 +141,41 @@ def seed_agents() -> int:
     except Exception as exc:
         log_error(str(exc), source="seed_collections.py:seed_agents")
         logger.warning("No se pudieron sembrar los agentes bundled: %s", exc)
+        return 0
+
+
+def seed_skills() -> int:
+    """Copy bundled skills into the skills config directory when missing.
+
+    Bundled skills ship in ``backend/agent/seeds/skills/`` as folders with a
+    ``SKILL.md``. Each folder is copied to the skills config directory only
+    if no folder with that name exists there, so user-created or
+    user-modified skills are never overwritten. Runs at backend startup,
+    so fresh installs and existing ones both get new bundled skills
+    automatically and the skill loader discovers them with no gateway.
+
+    Returns:
+        Number of skills copied (0 when the seed dir is missing or every
+        bundled skill is already present). Never raises.
+    """
+    try:
+        if not _SKILLS_SEED_DIR.is_dir():
+            logger.warning("No se encontró el seed de skills: %s", _SKILLS_SEED_DIR)
+            return 0
+        skills_dir = get_skills_dir()
+        skills_dir.mkdir(parents=True, exist_ok=True)
+        copied = 0
+        for seed_folder in sorted(_SKILLS_SEED_DIR.iterdir()):
+            if not seed_folder.is_dir() or not (seed_folder / "SKILL.md").is_file():
+                continue
+            dest = skills_dir / seed_folder.name
+            if dest.exists():
+                continue
+            shutil.copytree(seed_folder, dest)
+            copied += 1
+            logger.info("Skill bundled sembrada: %s", dest)
+        return copied
+    except Exception as exc:
+        log_error(str(exc), source="seed_collections.py:seed_skills")
+        logger.warning("No se pudieron sembrar las skills bundled: %s", exc)
         return 0

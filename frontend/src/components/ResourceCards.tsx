@@ -1,8 +1,8 @@
-import { useEffect, useState, type ReactElement } from "react";
-import { ChevronDown, ChevronRight, X } from "lucide-react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
+import { ChevronDown, ChevronRight, Lock, X } from "lucide-react";
 import configService, { type McpServerStatus, type ToolInfo } from "../services/configService";
 import type { ResourceKind, ResourceSelection } from "../utils/resourceSelection";
-import { syncRagTool, syncTaskTool } from "../utils/resourceSelection";
+import { lockedSkillsForTools, syncRagTool, syncTaskTool } from "../utils/resourceSelection";
 
 interface Option {
   name: string;
@@ -103,6 +103,7 @@ interface ToolCardProps {
  */
 function ToolCard({ tool, name, args, onArgs, onRemove }: ToolCardProps): ReactElement {
   const [open, setOpen] = useState(false);
+  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const properties = (tool?.parameters?.properties ?? {}) as Record<string, ParamSchema>;
   const required = tool?.parameters?.required ?? [];
   const filled = Object.keys(args).length;
@@ -110,15 +111,26 @@ function ToolCard({ tool, name, args, onArgs, onRemove }: ToolCardProps): ReactE
   return (
     <div
       className="rounded-lg border border-app-primary/20 bg-app-primary/5"
+      onMouseDown={(e) => {
+        dragStartRef.current = { x: e.clientX, y: e.clientY };
+      }}
       onClick={(e) => {
         if ((e.target as HTMLElement).closest("a, button, input, select, textarea, label, audio, video, [contenteditable]")) return;
+        // A drag that ends in a click (e.g. selecting text) must not
+        // toggle: only a real click without movement closes/opens.
+        const start = dragStartRef.current;
+        if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 5) return;
+        if (window.getSelection && window.getSelection()?.toString()) return;
         setOpen(!open);
       }}
     >
       <div className="flex items-center gap-1.5 px-2 py-1">
         <button
           type="button"
-          onClick={() => setOpen(!open)}
+          onClick={() => {
+            if (window.getSelection && window.getSelection()?.toString()) return;
+            setOpen(!open);
+          }}
           className="flex flex-1 items-center gap-1.5 text-left text-xs font-medium text-app-text"
           aria-expanded={open}
         >
@@ -176,6 +188,8 @@ interface PickerProps {
   disabled: boolean;
   onChange: (names: string[]) => void;
   renderPicked?: (name: string) => ReactElement;
+  /** Names shown as locked chips (no remove button); not part of the selection. */
+  lockedPicked?: string[];
 }
 
 /**
@@ -184,8 +198,8 @@ interface PickerProps {
  * @param props - Label, options, what is picked and how to change it.
  * @returns The picker.
  */
-function Picker({ id, label, showOptionalLabel, hint, options, picked, loading, disabled, onChange, renderPicked }: PickerProps): ReactElement {
-  const available = options.filter((o) => !picked.includes(o.name));
+function Picker({ id, label, showOptionalLabel, hint, options, picked, loading, disabled, onChange, renderPicked, lockedPicked = [] }: PickerProps): ReactElement {
+  const available = options.filter((o) => !picked.includes(o.name) && !lockedPicked.includes(o.name));
   return (
     <div>
       <label htmlFor={id} className="block text-sm font-medium text-gray-700 mb-1">
@@ -216,7 +230,7 @@ function Picker({ id, label, showOptionalLabel, hint, options, picked, loading, 
           </option>
         ))}
       </select>
-      {picked.length > 0 && (
+      {(picked.length > 0 || lockedPicked.length > 0) && (
         <div className={renderPicked ? "mt-2 space-y-1.5" : "flex flex-wrap gap-1.5 mt-2"}>
           {picked.map((name) =>
             renderPicked ? (
@@ -238,6 +252,16 @@ function Picker({ id, label, showOptionalLabel, hint, options, picked, loading, 
               </span>
             ),
           )}
+          {lockedPicked.map((name) => (
+            <span
+              key={`locked-${name}`}
+              className="inline-flex items-center gap-1 rounded-full border border-app-border bg-app-bg px-2 py-0.5 text-xs text-app-text-secondary"
+              title="Bloqueada: se activa con la tool elegida"
+            >
+              <Lock size={11} />
+              {name}
+            </span>
+          ))}
         </div>
       )}
       <p className="text-xs text-app-text-secondary mt-1">{hint}</p>
@@ -391,12 +415,13 @@ export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled =
           id={`${idPrefix}-skills`}
           label="Skills"
           showOptionalLabel={showOptionalLabel}
-          hint="Skills existentes que tiene que usar."
+          hint="Skills existentes que tiene que usar. Al activar docs_create, sus skills se muestran bloqueadas."
           options={skills}
           picked={selection.skills}
           loading={loading}
           disabled={disabled}
           onChange={(names) => emit({ ...selection, skills: names })}
+          lockedPicked={lockedSkillsForTools(selection.tools).filter((n) => !selection.skills.includes(n))}
         />
       )}
       {kinds.includes("rag") && (

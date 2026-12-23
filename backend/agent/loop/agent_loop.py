@@ -60,6 +60,7 @@ from backend.agent.utils.template_loader import format_templates_section
 from backend.agent.utils.contract import zero_usage
 from backend.agent.utils.approvals import create_approval, wait_approval
 from backend.agent.permissions import (
+    augment_skill_perms_with_tool_skills,
     get_tool_permissions,
     get_skill_permissions,
     get_template_permissions,
@@ -648,7 +649,11 @@ class AgentLoop:
                     )
                 elif router_perms is not None:
                     # Router: no skills by default. If the stored selection lists
-                    # skills, they are injected like a sub-agent's.
+                    # skills, they are injected like a sub-agent's. An allowed
+                    # docs_create tool also auto-enables the bundled docs skills.
+                    router_skills = augment_skill_perms_with_tool_skills(
+                        router_skills, (router_perms or {}).get("tools", {}) or {}
+                    )
                     if router_skills:
                         skills_section = format_skills_section(skill_permissions=router_skills)
                     try:
@@ -2035,7 +2040,10 @@ class AgentLoop:
                             }
 
                             # Get actual skill names for the log (uses cached permissions, no extra .md read)
-                            skills_section_sub = format_skills_section(skill_permissions=skill_perms_sub)
+                            skills_section_sub = format_skills_section(
+                                skill_permissions=skill_perms_sub,
+                                tool_permissions=tool_perms_sub,
+                            )
                             skill_names = [
                                 line[4:].strip()
                                 for line in skills_section_sub.split("\n")

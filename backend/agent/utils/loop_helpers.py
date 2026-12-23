@@ -246,7 +246,10 @@ def build_subagent_sections(
     Returns:
         Tuple ``(skills_section, agents_section, templates_section)``; each is ``""`` when empty.
     """
-    skills_section = format_skills_section(skill_permissions=skill_permissions)
+    skills_section = format_skills_section(
+        skill_permissions=skill_permissions,
+        tool_permissions=tool_permissions,
+    )
     templates_section = format_templates_section(template_permissions=template_permissions)
     # Only the agents its ``task`` permission allows (none without it).
     task_perms = (tool_permissions or {}).get("task", {})

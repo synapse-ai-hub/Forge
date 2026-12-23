@@ -24,7 +24,11 @@ from backend.agent.utils.error_logger import log_error
 
 logger = logging.getLogger(__name__)
 
-from backend.agent.permissions import filter_skills, get_skill_permissions
+from backend.agent.permissions import (
+    augment_skill_perms_with_tool_skills,
+    filter_skills,
+    get_skill_permissions,
+)
 
 
 def _parse_frontmatter_line(line: str, key: str) -> str | None:
@@ -101,6 +105,7 @@ def format_skills_section(
     skills_dir: str | None = None,
     agent_name: str | None = None,
     skill_permissions: dict | None = None,
+    tool_permissions: dict | None = None,
 ) -> str:
     """Scan ``skills/`` subdirectories and return a formatted skills section.
 
@@ -123,6 +128,9 @@ def format_skills_section(
             filtering.
         skill_permissions: The ``skill`` sub-dict of the agent frontmatter. When given it is used
             as it is instead of resolving the permissions from ``agent_name``.
+        tool_permissions: Effective tool permissions. When given, bundled
+            skills tied to an allowed tool (e.g. the docs skills for
+            ``docs_create``) are auto-allowed.
 
     Returns:
         The formatted section string, or an empty string if the folder does
@@ -173,6 +181,9 @@ def format_skills_section(
         filtro = get_skill_permissions(agent_name)
         if filtro.get("status") == "success":
             skill_perms = json.loads(filtro["data"])
+
+    if tool_permissions:
+        skill_perms = augment_skill_perms_with_tool_skills(skill_perms, tool_permissions)
 
     return filter_skills("\n\n".join(entries), skill_perms)
 
