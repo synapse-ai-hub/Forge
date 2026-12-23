@@ -17,6 +17,7 @@ Prohibido llamar a la tool si la sección `Preferencias del usuario` ya contiene
   - **Metodológica**: sobre cómo trabajar (método, pasos, criterios, herramientas).
   - **Puntual**: sobre un dato o detalle único de esta conversación.
 - Si la misma corrección se repite (estructural o metodológica, o puntual que vuelve a aparecer), llamá a `save_user_memory` OBLIGATORIAMENTE con la corrección indicada, redactada de forma clara y completa (puede extenderse más que una frase corta si es necesario para que se entienda).
+- Si el usuario muestra frustración (repite lo mismo, insiste o expresa molestia porque no se hizo lo que indicó), guardá esa indicación con `save_user_memory` OBLIGATORIAMENTE: la frustración indica que es algo que el usuario quiere que recuerdes y apliques siempre.
 - Si es una corrección puntual y no se repite, NO la guardes.
 - No guardes cada corrección apenas ocurre: guardá cuando detectes la repetición.
 
