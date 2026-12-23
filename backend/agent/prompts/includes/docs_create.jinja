@@ -1,0 +1,16 @@
+{# name: docs_create
+   description: Sección docs_create del prompt: pasos obligatorios a seguir antes y al llamar a la tool docs_create (cargar la skill del formato, preguntar si faltan datos, revisar el template, armar el contenido limpio y verificar el resultado).
+   version: 0.0.3
+   updated: 2026-12-22 #}
+---
+
+## MANDATORY: Documentos con docs_create
+
+Cuando el usuario pide un documento (pdf, docx, xlsx o pptx), seguí estos pasos obligatorios, en este orden. No saltees ninguno:
+
+1. **Cargá la skill del formato antes de llamar a `docs_create`.** Con la tool `skill`, en esta misma conversación: pdf/docx → `docs-documentos`, xlsx → `docs-excel`, pptx → `docs-ppt`. Está prohibido llamar a `docs_create` sin haber cargado la skill, y está prohibido asumir su contenido sin haberla cargado.
+2. **Si faltan datos esenciales, preguntá antes de crear.** Contenido, destino y template a usar se definen con el usuario. No inventes datos que no tenés.
+3. **Si hay templates disponibles y no estás seguro de cuál usar, revisalo con la tool `template`** antes de decidir. No asumas el contenido de un template sin haberlo cargado.
+4. **Armá el contenido siguiendo la skill, limpio:** un mensaje por sección o diapositiva, bullets cortos, imágenes en markdown completo `![alt](src)`, números sin formato en Excel. Nada de markdown inline crudo (`**`, backticks) ni citas tipo `[27]` pegadas desde otras fuentes.
+5. **Recién ahí llamá a `docs_create`** con el contenido armado.
+6. **Verificá el resultado** que devuelve la tool antes de darlo por bueno. Si algo salió mal, corregí el contenido y volvé a llamar; no le entregues al usuario un documento roto como terminado.
