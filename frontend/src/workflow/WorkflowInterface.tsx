@@ -640,8 +640,9 @@ export function WorkflowInterface() {
 
                 case "error": {
                   const errorText = String(event.content || "Error desconocido");
-                  accumulatedContent += (accumulatedContent ? "\n\n" : "") + errorText;
-                  accumulatedBlocks.push({ type: "text", content: errorText });
+                  accumulatedContent = errorText;
+                  accumulatedReasoning = "";
+                  accumulatedBlocks = [{ type: "text", content: errorText }];
                   setMessages((prev) =>
                     prev.map((m) =>
                       m.id === assistantId

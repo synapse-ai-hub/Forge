@@ -1673,7 +1673,6 @@ class AgentLoop:
                                     if error_category == "too_large"
                                     else "Ocurrió un error al procesar la solicitud. Por favor, intentá de nuevo."
                                 )
-                            # Guardar respuesta parcial antes de terminar con error
                             # The failed attempt never reached the agent's
                             # spend record: count it here (zero tokens when
                             # no usage was captured).
@@ -1683,7 +1682,12 @@ class AgentLoop:
                                 pass
                             # The row carries only the current attempt's usage:
                             # failed attempts count toward spend, never toward
-                            # the context-window gauge.
+                            # the context-window gauge. Only the friendly
+                            # message is persisted - never the partial content
+                            # streamed before the failure - and the error event
+                            # below makes the UI replace whatever was rendered
+                            # with it. A failed save must not break the stream:
+                            # the friendly message still reaches the UI.
                             _eff_usage = {
                                 "prompt_tokens": int((usage_data or {}).get("prompt_tokens") or 0),
                                 "completion_tokens": int((usage_data or {}).get("completion_tokens") or 0),
@@ -1691,23 +1695,15 @@ class AgentLoop:
                                 "total_time": round(float((usage_data or {}).get("total_time") or 0), 2),
                                 "time_to_first_token": (usage_data or {}).get("time_to_first_token"),
                             }
-                            if collected_content:
-                                session_manager.save_message(
-                                    session_id, "assistant", content=collected_content,
-                                    reasoning=collected_reasoning or None,
-                                    model=model,
-                                    provider=effective_provider,
-                                    turn_number=turn_number, step=step,
-                                    status="error", message=str(e)[:500],
-                                    usage=_eff_usage,
-                                )
-                            else:
+                            try:
                                 session_manager.save_message(
                                     session_id, "assistant", content=error_msg, model=model, provider=effective_provider, turn_number=turn_number, step=step,
                                     status="error", message=str(e)[:500],
                                     usage=_eff_usage,
                                 )
-                            yield f"data: {json.dumps({'type': 'chunk', 'content': error_msg}, ensure_ascii=False)}\n\n"
+                            except Exception as save_exc:
+                                log_error(str(save_exc), source="loop.py:run(llm_stream_save)")
+                            yield f"data: {json.dumps({'type': 'error', 'content': error_msg}, ensure_ascii=False)}\n\n"
                             yield "data: [DONE]\n\n"
                             _schedule_latency()
                             return
@@ -1766,17 +1762,12 @@ class AgentLoop:
                             "total_time": round(float((usage_data or {}).get("total_time") or 0), 2),
                             "time_to_first_token": (usage_data or {}).get("time_to_first_token"),
                         }
-                        if collected_content:
-                            session_manager.save_message(
-                                session_id, "assistant", content=collected_content,
-                                reasoning=collected_reasoning or None,
-                                model=model,
-                                provider=effective_provider,
-                                turn_number=turn_number, step=step,
-                                status="error", message=str(e)[:500],
-                                usage=_eff_usage,
-                            )
-                        else:
+                        # Only the friendly message is persisted - never the
+                        # partial content streamed before the failure - and
+                        # the error event below makes the UI replace whatever
+                        # was rendered with it. A failed save must not break
+                        # the stream: the friendly message still reaches the UI.
+                        try:
                             session_manager.save_message(
                                 session_id, "assistant", content=final_msg, model=model,
                                 provider=effective_provider,
@@ -1784,7 +1775,9 @@ class AgentLoop:
                                 status="error", message=str(e)[:500],
                                 usage=_eff_usage,
                             )
-                        yield f"data: {json.dumps({'type': 'chunk', 'content': final_msg}, ensure_ascii=False)}\n\n"
+                        except Exception as save_exc:
+                            log_error(str(save_exc), source="loop.py:run(llm_stream_save)")
+                        yield f"data: {json.dumps({'type': 'error', 'content': final_msg}, ensure_ascii=False)}\n\n"
                         yield "data: [DONE]\n\n"
                         _schedule_latency()
                         return

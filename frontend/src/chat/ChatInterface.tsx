@@ -1677,6 +1677,23 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
             rollbackCancelledTurn();
             break;
 
+          case "error": {
+            // Terminal LLM failure: discard whatever partial content was
+            // rendered and show only the user-friendly message.
+            const errorText = String(event.content || "Error desconocido");
+            accumulatedContent = errorText;
+            accumulatedReasoning = "";
+            accumulatedBlocks = [{ type: "text", content: errorText }];
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === assistantId
+                  ? { ...m, content: accumulatedContent, blocks: [...accumulatedBlocks], retryNotice: null, isStreaming: false }
+                  : m,
+              ),
+            );
+            break;
+          }
+
           case "token_counter":
             const newContextWindow = event.content?.context_window ?? null;
             const newTokensUsed = event.content?.prompt_tokens ?? null;
