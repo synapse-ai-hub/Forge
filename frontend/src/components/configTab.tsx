@@ -1,7 +1,9 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { Settings, Server, Cpu, Database, Globe, Trash2, Upload, KeyRound, Pencil, Check, X, LoaderCircle } from "lucide-react";
+import { Settings, Server, Cpu, Database, Globe, Trash2, Upload, KeyRound, Pencil, LoaderCircle } from "lucide-react";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { Textarea } from "./ui/textarea";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "./ui/dialog";
 import { Collapsible } from "./ui/collapsible";
 import configService from "../services/configService";
 import type { ProviderKeyStatus, AdvancedParams, DecisionProvider, VoicesResponse, ModelSearchResult } from "../services/configService";
@@ -142,12 +144,11 @@ export function ConfigTab({
   const [contextFiles, setContextFiles] = useState<ContextFile[]>([]);
   const [uploadingContext, setUploadingContext] = useState(false);
   const [preferences, setPreferences] = useState<UserPreference[]>([]);
-  const [newPreference, setNewPreference] = useState("");
   const [savingPreference, setSavingPreference] = useState(false);
   const [expandedPreferenceId, setExpandedPreferenceId] = useState<string | null>(null);
+  const [preferenceModalOpen, setPreferenceModalOpen] = useState(false);
   const [editingPreferenceId, setEditingPreferenceId] = useState<string | null>(null);
-  const [editPreferenceText, setEditPreferenceText] = useState("");
-  const [savingEditPreference, setSavingEditPreference] = useState(false);
+  const [preferenceText, setPreferenceText] = useState("");
   const contextFileInputRef = useRef<HTMLInputElement>(null);
   const isFirstLoadRef = useRef(true);
   const modelInfoRequestRef = useRef(0);
@@ -898,20 +899,10 @@ export function ConfigTab({
     }
   };
 
-  const handleAddPreference = async () => {
-    const text = newPreference.trim();
-    if (!text) return;
-    try {
-      setSavingPreference(true);
-      await userMemoryService.add(text);
-      const prefs = await userMemoryService.list();
-      setPreferences(prefs || []);
-      setNewPreference("");
-    } catch (err) {
-      console.error("Error guardando preferencia:", err);
-    } finally {
-      setSavingPreference(false);
-    }
+  const handleOpenAddPreference = () => {
+    setEditingPreferenceId(null);
+    setPreferenceText("");
+    setPreferenceModalOpen(true);
   };
 
   const handleDeletePreference = async (id: string) => {
@@ -925,28 +916,37 @@ export function ConfigTab({
 
   const handleStartEditPreference = (id: string, text: string) => {
     setEditingPreferenceId(id);
-    setEditPreferenceText(text);
+    setPreferenceText(text);
     setExpandedPreferenceId(null);
+    setPreferenceModalOpen(true);
   };
 
-  const handleCancelEditPreference = () => {
+  const handleClosePreferenceModal = () => {
+    setPreferenceModalOpen(false);
     setEditingPreferenceId(null);
-    setEditPreferenceText("");
+    setPreferenceText("");
   };
 
-  const handleSaveEditPreference = async (id: string) => {
-    const text = editPreferenceText.trim();
+  const handleSavePreference = async () => {
+    const text = preferenceText.trim();
     if (!text) return;
     try {
-      setSavingEditPreference(true);
-      const updated = await userMemoryService.update(id, text);
-      setPreferences((prev) => prev.map((p) => (p.id === id ? { ...p, text: updated.text } : p)));
-      setEditingPreferenceId(null);
-      setEditPreferenceText("");
+      setSavingPreference(true);
+      if (editingPreferenceId) {
+        const updated = await userMemoryService.update(editingPreferenceId, text);
+        setPreferences((prev) =>
+          prev.map((p) => (p.id === editingPreferenceId ? { ...p, text: updated.text } : p)),
+        );
+      } else {
+        await userMemoryService.add(text);
+        const prefs = await userMemoryService.list();
+        setPreferences(prefs || []);
+      }
+      handleClosePreferenceModal();
     } catch (err) {
-      console.error("Error actualizando preferencia:", err);
+      console.error("Error guardando preferencia:", err);
     } finally {
-      setSavingEditPreference(false);
+      setSavingPreference(false);
     }
   };
 
@@ -1994,17 +1994,8 @@ export function ConfigTab({
         <p className="text-[11px] text-app-text-secondary mt-1">
           Cosas que el agente debe recordar (idioma, tono, formato, empresa, rol). Se inyectan en cada turno.
         </p>
-        <div className="mt-2 flex gap-2">
-          <Input
-            value={newPreference}
-            onChange={(e) => setNewPreference(e.target.value)}
-            placeholder="Ej: Prefiero respuestas cortas"
-            className="flex-1"
-            maxLength={500}
-          />
-          <Button onClick={handleAddPreference} disabled={savingPreference || !newPreference.trim()}>
-            {savingPreference ? "Guardando..." : "Agregar"}
-          </Button>
+        <div className="mt-2">
+          <Button onClick={handleOpenAddPreference}>Agregar</Button>
         </div>
         {preferences.length > 0 && (
           <div className="mt-3 space-y-1">
@@ -2013,66 +2004,72 @@ export function ConfigTab({
                 key={p.id}
                 className="flex items-center justify-between rounded-md bg-white px-2 py-1.5 text-xs"
               >
-                {editingPreferenceId === p.id ? (
-                  <div className="flex flex-1 items-center gap-1 min-w-0">
-                    <Input
-                      value={editPreferenceText}
-                      onChange={(e) => setEditPreferenceText(e.target.value)}
-                      className="flex-1 text-xs"
-                      maxLength={500}
-                      autoFocus
-                    />
-                    <button
-                      type="button"
-                      onClick={() => void handleSaveEditPreference(p.id)}
-                      disabled={savingEditPreference || !editPreferenceText.trim()}
-                      className="shrink-0 rounded p-0.5 text-app-text-secondary hover:text-green-600 transition-colors disabled:opacity-40"
-                      aria-label="Guardar edición"
-                    >
-                      <Check size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={handleCancelEditPreference}
-                      disabled={savingEditPreference}
-                      className="shrink-0 rounded p-0.5 text-app-text-secondary hover:text-app-text transition-colors disabled:opacity-40"
-                      aria-label="Cancelar edición"
-                    >
-                      <X size={14} />
-                    </button>
-                  </div>
-                ) : (
-                  <>
-                    <span
-                      onClick={() => setExpandedPreferenceId((prev) => (prev === p.id ? null : p.id))}
-                      title="Click para ver completo"
-                      className={`text-app-text flex-1 min-w-0 cursor-pointer ${expandedPreferenceId === p.id ? "whitespace-pre-wrap break-words" : "truncate"}`}
-                    >
-                      {p.text}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleStartEditPreference(p.id, p.text)}
-                      className="ml-2 shrink-0 rounded p-0.5 text-app-text-secondary hover:text-app-primary transition-colors"
-                      aria-label="Editar preferencia"
-                    >
-                      <Pencil size={14} />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeletePreference(p.id)}
-                      className="ml-1 shrink-0 rounded p-0.5 text-app-text-secondary hover:text-red-500 hover:bg-red-50 transition-colors"
-                      aria-label="Eliminar preferencia"
-                    >
-                      <Trash2 size={14} />
-                    </button>
-                  </>
-                )}
+                <span
+                  onClick={() => setExpandedPreferenceId((prev) => (prev === p.id ? null : p.id))}
+                  title="Click para ver completo"
+                  className={`text-app-text flex-1 min-w-0 cursor-pointer ${expandedPreferenceId === p.id ? "whitespace-pre-wrap break-words" : "truncate"}`}
+                >
+                  {p.text}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleStartEditPreference(p.id, p.text)}
+                  className="ml-2 shrink-0 rounded p-0.5 text-app-text-secondary hover:text-app-primary transition-colors"
+                  aria-label="Editar preferencia"
+                >
+                  <Pencil size={14} />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDeletePreference(p.id)}
+                  className="ml-1 shrink-0 rounded p-0.5 text-app-text-secondary hover:text-red-500 hover:bg-red-50 transition-colors"
+                  aria-label="Eliminar preferencia"
+                >
+                  <Trash2 size={14} />
+                </button>
               </div>
             ))}
           </div>
         )}
       </div>
+
+      <Dialog
+        open={preferenceModalOpen}
+        onOpenChange={(open) => {
+          if (!open) handleClosePreferenceModal();
+        }}
+      >
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>
+              {editingPreferenceId ? "Editar preferencia" : "Agregar preferencia"}
+            </DialogTitle>
+          </DialogHeader>
+          <Textarea
+            value={preferenceText}
+            onChange={(e) => setPreferenceText(e.target.value)}
+            placeholder="Ej: Prefiero respuestas cortas"
+            className="min-h-[160px] text-sm"
+            maxLength={500}
+            autoFocus
+          />
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={handleClosePreferenceModal}
+              disabled={savingPreference}
+            >
+              Cancelar
+            </Button>
+            <Button
+              onClick={() => void handleSavePreference()}
+              disabled={savingPreference || !preferenceText.trim()}
+            >
+              {savingPreference ? "Guardando..." : "Guardar"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
