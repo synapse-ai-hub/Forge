@@ -100,8 +100,14 @@ export function ConfigTab({
   const [currentProvider, setCurrentProvider] = useState<string>("");
   const [pendingModel, setPendingModel] = useState<string | null>(null);
   const [selectedProvider, setSelectedProvider] = useState<string>("");
-  const [maxTurns, setMaxTurns] = useState<number>(contextWindowTurns);
-  const [maxIterationsState, setMaxIterationsState] = useState<number>(maxIterations);
+  const [maxTurnsText, setMaxTurnsText] = useState<string>(String(contextWindowTurns));
+  const parsedMaxTurns = Number(maxTurnsText);
+  const maxTurnsValid =
+    Number.isInteger(parsedMaxTurns) && (parsedMaxTurns === -1 || parsedMaxTurns > 0);
+  const [maxIterationsText, setMaxIterationsText] = useState<string>(String(maxIterations));
+  const parsedMaxIterations = Number(maxIterationsText);
+  const maxIterationsValid =
+    Number.isInteger(parsedMaxIterations) && parsedMaxIterations >= 1 && parsedMaxIterations <= 100;
   const [summaryModeState, setSummaryModeState] = useState<"auto" | "manual">(summaryMode);
   const [summaryPercentState, setSummaryPercentState] = useState<number>(summaryPercent);
   const [loading, setLoading] = useState(true);
@@ -432,11 +438,11 @@ export function ConfigTab({
   }, [sessionModel]);
 
   useEffect(() => {
-    setMaxTurns(contextWindowTurns);
+    setMaxTurnsText(String(contextWindowTurns));
   }, [contextWindowTurns, sessionId]);
 
   useEffect(() => {
-    setMaxIterationsState(maxIterations);
+    setMaxIterationsText(String(maxIterations));
   }, [maxIterations, sessionId]);
 
   useEffect(() => {
@@ -799,11 +805,19 @@ export function ConfigTab({
   };
 
   const handleSaveContext = () => {
-    onContextWindowTurnsChange(maxTurns);
+    if (maxTurnsValid) {
+      onContextWindowTurnsChange(parsedMaxTurns);
+    } else {
+      setMaxTurnsText(String(contextWindowTurns));
+    }
   };
 
   const handleSaveMaxIterations = () => {
-    onMaxIterationsChange(maxIterationsState);
+    if (maxIterationsValid) {
+      onMaxIterationsChange(parsedMaxIterations);
+    } else {
+      setMaxIterationsText(String(maxIterations));
+    }
   };
 
   const handleSaveSummary = () => {
@@ -1829,14 +1843,11 @@ export function ConfigTab({
             type="number"
             min={-1}
             step={1}
-            value={maxTurns}
-            onChange={(e) => {
-              const v = Number(e.target.value);
-              setMaxTurns(Number.isInteger(v) && (v === -1 || v > 0) ? v : -1);
-            }}
+            value={maxTurnsText}
+            onChange={(e) => setMaxTurnsText(e.target.value)}
             className="flex-1"
           />
-          <Button onClick={handleSaveContext} variant="gradient" disabled={maxTurns === contextWindowTurns}>
+          <Button onClick={handleSaveContext} variant="gradient" disabled={!maxTurnsValid || parsedMaxTurns === contextWindowTurns}>
             Guardar
           </Button>
         </div>
@@ -1855,14 +1866,11 @@ export function ConfigTab({
             min={1}
             max={100}
             step={1}
-            value={maxIterationsState}
-            onChange={(e) => {
-              const v = Number(e.target.value);
-              setMaxIterationsState(Number.isInteger(v) && v >= 1 && v <= 100 ? v : 30);
-            }}
+            value={maxIterationsText}
+            onChange={(e) => setMaxIterationsText(e.target.value)}
             className="flex-1"
           />
-          <Button onClick={handleSaveMaxIterations} variant="gradient" disabled={maxIterationsState === maxIterations}>
+          <Button onClick={handleSaveMaxIterations} variant="gradient" disabled={!maxIterationsValid || parsedMaxIterations === maxIterations}>
             Guardar
           </Button>
         </div>
