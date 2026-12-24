@@ -717,6 +717,32 @@ export function WorkflowInterface() {
           setChatError("Error de conexión: " + ((err as Error)?.message || "Error desconocido"));
         }
       } finally {
+        if (keepCancelledRef.current) {
+          keepCancelledRef.current = false;
+          setMessages((prev) =>
+            prev.map((m) => {
+              if (m.id !== assistantId) return m;
+              const suffix = "Respuesta cancelada por el usuario.";
+              if (m.content.endsWith(suffix)) return m;
+              const content = m.content ? `${m.content}\n\n${suffix}` : suffix;
+              const blocks = [...(m.blocks ?? [])];
+              const last = blocks[blocks.length - 1];
+              if (last && last.type === "text") {
+                blocks[blocks.length - 1] = {
+                  ...last,
+                  content: last.content.endsWith(suffix)
+                    ? last.content
+                    : last.content
+                      ? `${last.content}\n\n${suffix}`
+                      : suffix,
+                };
+              } else {
+                blocks.push({ type: "text", content: suffix });
+              }
+              return { ...m, content, blocks, isStreaming: false };
+            }),
+          );
+        }
         setIsStreaming(false);
         abortRef.current = null;
         setHistoryKey((k) => k + 1);

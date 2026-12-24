@@ -1900,6 +1900,9 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     } finally {
       // console.log(`[DEBUG_TIEMPO_SSE] finally — assistantId=${assistantId}, setIsStreaming(false), t=${performance.now()}, elapsed=${performance.now() - _t0}`);
       cancelledTurnRef.current = null;
+      if (keepCancelledRef.current) {
+        appendCancelledSuffix();
+      }
       keepCancelledRef.current = false;
       setIsStreaming(false);
       setMessages((prev) => {
