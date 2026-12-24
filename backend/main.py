@@ -614,7 +614,7 @@ if os.path.isdir(_frontend_dist):
         Returns:
             The index file.
         """
-        return FileResponse(os.path.join(_frontend_dist, "index.html"))
+        return FileResponse(os.path.join(_frontend_dist, "index.html"), headers={"Cache-Control": "no-cache"})
 
     @app.api_route("/{path:path}", methods=["GET"])
     async def serve_spa(path: str) -> FileResponse:
@@ -643,7 +643,7 @@ if os.path.isdir(_frontend_dist):
             and os.path.isfile(candidate)
         ):
             return FileResponse(candidate)
-        return FileResponse(os.path.join(_frontend_dist, "index.html"))
+        return FileResponse(os.path.join(_frontend_dist, "index.html"), headers={"Cache-Control": "no-cache"})
 else:
     logger.info(
         "Frontend dist no encontrado en %s. Modo solo API.", _frontend_dist
