@@ -37,6 +37,11 @@ from backend.agent.utils.chat_helpers import (
     save_attachments,
 )
 from backend.agent.utils.error_logger import log_error, reset_error_context, set_error_context
+from backend.agent.utils.loop_helpers import (
+    register_stream_cancel,
+    request_stream_cancel,
+    unregister_stream_cancel,
+)
 from backend.agent.utils.media_inputs import (
     get_audio_mime_type,
     get_image_mime_type,
@@ -663,8 +668,9 @@ async def chat_endpoint(
 
     logger.info("Processing chat request for session_id=%s, turn_number=%d", session_id, turn_number)
 
-    # Create a cancellation event tied to the client disconnection
-    stream_cancel_event = asyncio.Event()
+    # Create cancellation events tied to the client disconnection; the
+    # keep event is set when the user cancels but keeps the partial reply.
+    stream_cancel_event, stream_keep_event = register_stream_cancel(session_id)
 
     async def event_stream() -> AsyncGenerator[str, None]:
         """Run the agent loop and generate the SSE events of the turn.
@@ -704,6 +710,7 @@ async def chat_endpoint(
                     agent=agent,
                     session_manager=session_manager,
                     stream_cancel_event=stream_cancel_event,
+                    stream_keep_event=stream_keep_event,
                     image_contents=image_contents or None,
                     video_contents=video_contents or None,
                     audio_contents=audio_contents or None,
@@ -726,6 +733,7 @@ async def chat_endpoint(
                     user_message=message,
                     file_contents=file_contents,
                     stream_cancel_event=stream_cancel_event,
+                    stream_keep_event=stream_keep_event,
                     image_contents=image_contents or None,
                     video_contents=video_contents or None,
                     audio_contents=audio_contents or None,
@@ -800,6 +808,7 @@ async def chat_endpoint(
         finally:
             _t_fin = _time.time()
             # # logger.info("[DEBUG_TIEMPO_SSE] event_stream() finished — t=%.3f, total=%.3f", _t_fin, _t_fin - _t0)
+            unregister_stream_cancel(session_id)
             reset_error_context(error_ctx_token)
 
     return StreamingResponse(
@@ -810,4 +819,34 @@ async def chat_endpoint(
             "Connection": "keep-alive",
             "X-Accel-Buffering": "no",
         },
+    )
+
+
+@router.post("/chat/cancel-stream", response_model=None)
+async def cancel_stream_endpoint(request: Request) -> JSONResponse:
+    """Cancel the active stream of a session (chat or creator).
+
+    With ``keep`` true the loop saves the partial response with the
+    cancelled suffix instead of rolling the turn back.
+
+    Args:
+        request: Request carrying ``{"session_id": str, "keep": bool}``.
+
+    Returns:
+        ``{"status": "success"}`` when a stream was signalled,
+        ``{"status": "not_found"}`` otherwise.
+    """
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    session_id = body.get("session_id") if isinstance(body, dict) else None
+    keep = bool(body.get("keep")) if isinstance(body, dict) else False
+    found = (
+        request_stream_cancel(str(session_id), keep)
+        if session_id
+        else False
+    )
+    return JSONResponse(
+        content={"status": "success" if found else "not_found"}
     )

@@ -175,6 +175,23 @@ const chatService = {
     }
   },
 
+  /** Signal cancellation of a session stream; keep=true saves the partial reply. */
+  async cancelStreamBySession(sessionId: string, keep: boolean): Promise<boolean> {
+    try {
+      const response = await fetch(`${API_BASE_URL}/api/chat/cancel-stream`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session_id: sessionId, keep }),
+        keepalive: true,
+      });
+      const result = await response.json().catch(() => null);
+      return Boolean(result && result.status === "success");
+    } catch {
+      // Best effort: the abort fallback still cancels the stream.
+      return false;
+    }
+  },
+
   /** Delete the active conversation for a user in the backend. */
   async deleteConversation(userId: string): Promise<void> {
     const formData = new FormData();

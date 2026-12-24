@@ -7,6 +7,7 @@ receives its dependencies as arguments (no hidden shared state).
 
 from __future__ import annotations
 
+import asyncio
 import contextvars
 import json
 import logging
@@ -1065,3 +1066,122 @@ def rollback_cancelled_turn(
     except Exception as exc:
         logger.warning("No se pudo revertir el turno cancelado: %s", exc)
         log_error(str(exc), source="loop_helpers.py:rollback_cancelled_turn")
+
+
+CANCELLED_SUFFIX = "\n\nRespuesta cancelada por el usuario."
+
+# Active streams by session id: (cancel event, keep event). The cancel
+# endpoint sets the cancel event; when the user chose "Solo cancelar" it
+# also sets the keep event so the loop saves the partial response (plus
+# CANCELLED_SUFFIX) instead of rolling the turn back.
+_stream_cancel_registry: dict[str, tuple[asyncio.Event, asyncio.Event]] = {}
+
+
+def register_stream_cancel(session_id: str) -> tuple[asyncio.Event, asyncio.Event]:
+    """Create and register the cancel/keep events for an active stream.
+
+    Args:
+        session_id: Session (or creator conversation) owning the stream.
+
+    Returns:
+        The ``(cancel_event, keep_event)`` pair for the stream.
+    """
+    cancel_event = asyncio.Event()
+    keep_event = asyncio.Event()
+    _stream_cancel_registry[session_id] = (cancel_event, keep_event)
+    return cancel_event, keep_event
+
+
+def unregister_stream_cancel(session_id: str) -> None:
+    """Drop the cancel/keep events of a finished stream.
+
+    Args:
+        session_id: Session (or creator conversation) owning the stream.
+    """
+    _stream_cancel_registry.pop(session_id, None)
+
+
+def request_stream_cancel(session_id: str, keep: bool) -> bool:
+    """Signal cancellation of the active stream of a session.
+
+    Args:
+        session_id: Session (or creator conversation) owning the stream.
+        keep: When true, the partial response is kept (saved with
+            ``CANCELLED_SUFFIX``) instead of rolling the turn back.
+
+    Returns:
+        True when an active stream was found and signalled.
+    """
+    pair = _stream_cancel_registry.get(session_id)
+    if pair is None:
+        return False
+    cancel_event, keep_event = pair
+    if keep:
+        keep_event.set()
+    cancel_event.set()
+    return True
+
+
+def finalize_cancelled_turn(
+    session_manager: SessionManager,
+    session_id: str,
+    turn_number: int,
+    keep: bool,
+    content: str = "",
+    reasoning: str | None = None,
+    model: str | None = None,
+    provider: str | None = None,
+    step: int = 0,
+    usage: dict[str, Any] | None = None,
+) -> bool:
+    """Resolve a user-cancelled turn: roll it back or keep the partial.
+
+    With ``keep`` false the turn is deleted (see
+    ``rollback_cancelled_turn``). With ``keep`` true the partial streamed
+    content is saved as the assistant message with ``CANCELLED_SUFFIX``
+    appended, exactly as shown in the UI; an empty partial saves only the
+    suffix text.
+
+    Args:
+        session_manager: Session manager owning the session DB.
+        session_id: Session the cancelled turn belongs to.
+        turn_number: Turn to resolve.
+        keep: Whether to keep the partial response instead of deleting.
+        content: Partial streamed assistant content.
+        reasoning: Partial reasoning text, if any.
+        model: Model that produced the partial content.
+        provider: Provider that produced the partial content.
+        step: Step of the partial content within the turn.
+        usage: Token usage of the partial attempt.
+
+    Returns:
+        True when the turn was kept, False when it was rolled back.
+    """
+    if not keep:
+        rollback_cancelled_turn(session_manager, session_id, turn_number)
+        return False
+    try:
+        text = (
+            content + CANCELLED_SUFFIX
+            if content
+            else "Respuesta cancelada por el usuario."
+        )
+        session_manager.save_message(
+            session_id, "assistant", content=text,
+            reasoning=reasoning,
+            model=model,
+            provider=provider,
+            turn_number=turn_number, step=step,
+            status="aborted", message="",
+            usage=usage or {
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "total_time": 0,
+                "time_to_first_token": None,
+            },
+        )
+    except Exception as exc:
+        logger.warning("No se pudo guardar la respuesta cancelada: %s", exc)
+        log_error(str(exc), source="loop_helpers.py:finalize_cancelled_turn")
+    return True

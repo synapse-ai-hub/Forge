@@ -77,6 +77,8 @@ from backend.agent.utils.loop_helpers import (
     execute_tool,
 
     get_temp_dir,
+    CANCELLED_SUFFIX,
+    finalize_cancelled_turn,
     load_context_text,
     rollback_cancelled_turn,
 )
@@ -179,6 +181,7 @@ class AgentLoop:
         user_message: str,
         file_contents: list[tuple[str, str]] | None = None,
         stream_cancel_event: asyncio.Event | None = None,
+        stream_keep_event: asyncio.Event | None = None,
         system_prompt: str | None = None,
         tool_permissions: dict | None = None,
         skill_permissions: dict | None = None,
@@ -205,6 +208,9 @@ class AgentLoop:
             user_message: User message text.
             file_contents: Optional list of (filename, text) attachments.
             stream_cancel_event: Event to cancel streaming mid-response.
+            stream_keep_event: Event set when the user chose to keep the
+                partial response on cancel (saved with the cancelled suffix
+                instead of rolling the turn back).
             system_prompt: Pre-resolved system prompt. If ``None``, it is
                 built for the router (or for *agent_name* if provided).
             tool_permissions: Tool permission dict (from an agent's
@@ -926,7 +932,10 @@ class AgentLoop:
                     and stream_cancel_event is not None
                     and stream_cancel_event.is_set()
                 ):
-                    rollback_cancelled_turn(session_manager, session_id, turn_number)
+                    finalize_cancelled_turn(
+                        session_manager, session_id, turn_number,
+                        keep=stream_keep_event is not None and stream_keep_event.is_set(),
+                    )
                     yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
                     yield "data: [DONE]\n\n"
                     return
@@ -1190,7 +1199,15 @@ class AgentLoop:
                                 and stream_cancel_event is not None
                                 and stream_cancel_event.is_set()
                             ):
-                                rollback_cancelled_turn(session_manager, session_id, turn_number)
+                                finalize_cancelled_turn(
+                                    session_manager, session_id, turn_number,
+                                    keep=stream_keep_event is not None and stream_keep_event.is_set(),
+                                    content=collected_content,
+                                    reasoning=collected_reasoning or None,
+                                    model=model,
+                                    provider=effective_provider,
+                                    step=step,
+                                )
                                 yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
                                 yield "data: [DONE]\n\n"
                                 return
@@ -1220,7 +1237,15 @@ class AgentLoop:
                                 and stream_cancel_event is not None
                                 and stream_cancel_event.is_set()
                             ):
-                                rollback_cancelled_turn(session_manager, session_id, turn_number)
+                                finalize_cancelled_turn(
+                                    session_manager, session_id, turn_number,
+                                    keep=stream_keep_event is not None and stream_keep_event.is_set(),
+                                    content=collected_content,
+                                    reasoning=collected_reasoning or None,
+                                    model=model,
+                                    provider=effective_provider,
+                                    step=step,
+                                )
                                 yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
                                 yield "data: [DONE]\n\n"
                                 return
@@ -1277,7 +1302,15 @@ class AgentLoop:
                                 and stream_cancel_event is not None
                                 and stream_cancel_event.is_set()
                             ):
-                                rollback_cancelled_turn(session_manager, session_id, turn_number)
+                                finalize_cancelled_turn(
+                                    session_manager, session_id, turn_number,
+                                    keep=stream_keep_event is not None and stream_keep_event.is_set(),
+                                    content=collected_content,
+                                    reasoning=collected_reasoning or None,
+                                    model=model,
+                                    provider=effective_provider,
+                                    step=step,
+                                )
                                 yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
                                 yield "data: [DONE]\n\n"
                                 return
@@ -1339,7 +1372,15 @@ class AgentLoop:
                                 and stream_cancel_event is not None
                                 and stream_cancel_event.is_set()
                             ):
-                                rollback_cancelled_turn(session_manager, session_id, turn_number)
+                                finalize_cancelled_turn(
+                                    session_manager, session_id, turn_number,
+                                    keep=stream_keep_event is not None and stream_keep_event.is_set(),
+                                    content=collected_content,
+                                    reasoning=collected_reasoning or None,
+                                    model=model,
+                                    provider=effective_provider,
+                                    step=step,
+                                )
                                 yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
                                 yield "data: [DONE]\n\n"
                                 return
@@ -1393,7 +1434,15 @@ class AgentLoop:
                                 and stream_cancel_event is not None
                                 and stream_cancel_event.is_set()
                             ):
-                                rollback_cancelled_turn(session_manager, session_id, turn_number)
+                                finalize_cancelled_turn(
+                                    session_manager, session_id, turn_number,
+                                    keep=stream_keep_event is not None and stream_keep_event.is_set(),
+                                    content=collected_content,
+                                    reasoning=collected_reasoning or None,
+                                    model=model,
+                                    provider=effective_provider,
+                                    step=step,
+                                )
                                 yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
                                 yield "data: [DONE]\n\n"
                                 return
@@ -1415,7 +1464,15 @@ class AgentLoop:
                                 and stream_cancel_event is not None
                                 and stream_cancel_event.is_set()
                             ):
-                                rollback_cancelled_turn(session_manager, session_id, turn_number)
+                                finalize_cancelled_turn(
+                                    session_manager, session_id, turn_number,
+                                    keep=stream_keep_event is not None and stream_keep_event.is_set(),
+                                    content=collected_content,
+                                    reasoning=collected_reasoning or None,
+                                    model=model,
+                                    provider=effective_provider,
+                                    step=step,
+                                )
                                 yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
                                 yield "data: [DONE]\n\n"
                                 return
@@ -1462,7 +1519,15 @@ class AgentLoop:
                                 and stream_cancel_event is not None
                                 and stream_cancel_event.is_set()
                             ):
-                                rollback_cancelled_turn(session_manager, session_id, turn_number)
+                                finalize_cancelled_turn(
+                                    session_manager, session_id, turn_number,
+                                    keep=stream_keep_event is not None and stream_keep_event.is_set(),
+                                    content=collected_content,
+                                    reasoning=collected_reasoning or None,
+                                    model=model,
+                                    provider=effective_provider,
+                                    step=step,
+                                )
                                 yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
                                 yield "data: [DONE]\n\n"
                                 return
@@ -1553,7 +1618,7 @@ class AgentLoop:
                                 # leaves no trace — delete its rows and tell
                                 # the UI to roll back (message + partial
                                 # output removed, user text restored).
-                                if not is_creator:
+                                if not (stream_keep_event is not None and stream_keep_event.is_set()):
                                     rollback_cancelled_turn(
                                         session_manager, session_id, turn_number
                                     )
@@ -1580,7 +1645,7 @@ class AgentLoop:
                                         pass
                                     audio_pcm_parts = []
                                 session_manager.save_message(
-                                    session_id, "assistant", content=collected_content,
+                                    session_id, "assistant", content=(collected_content + CANCELLED_SUFFIX) if collected_content else "Respuesta cancelada por el usuario.",
                                     reasoning=collected_reasoning or None,
                                     model=model,
                                     provider=effective_provider,
@@ -1607,7 +1672,7 @@ class AgentLoop:
                             # User cancellation (main chat): delete the
                             # whole turn so nothing persists, then notify
                             # the UI to roll back.
-                            if not is_creator:
+                            if not (stream_keep_event is not None and stream_keep_event.is_set()):
                                 rollback_cancelled_turn(
                                     session_manager, session_id, turn_number
                                 )
@@ -1626,7 +1691,7 @@ class AgentLoop:
                             }
                             if collected_content:
                                 session_manager.save_message(
-                                    session_id, "assistant", content=collected_content,
+                                    session_id, "assistant", content=(collected_content + CANCELLED_SUFFIX) if collected_content else "Respuesta cancelada por el usuario.",
                                     reasoning=collected_reasoning or None,
                                     model=model,
                                     provider=effective_provider,
@@ -2473,11 +2538,16 @@ class AgentLoop:
                     if stream_cancel_event is not None and stream_cancel_event.is_set():
                         # User cancellation (main chat): delete the whole
                         # turn so nothing persists, then notify the UI.
-                        if not is_creator:
-                            rollback_cancelled_turn(
-                                session_manager, session_id, turn_number
-                            )
-                            yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
+                        finalize_cancelled_turn(
+                            session_manager, session_id, turn_number,
+                            keep=stream_keep_event is not None and stream_keep_event.is_set(),
+                            content=collected_content,
+                            reasoning=collected_reasoning or None,
+                            model=model,
+                            provider=effective_provider,
+                            step=step,
+                        )
+                        yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
                         yield "data: [DONE]\n\n"
                         return
 
@@ -2604,7 +2674,10 @@ class AgentLoop:
                         and stream_cancel_event is not None
                         and stream_cancel_event.is_set()
                     ):
-                        rollback_cancelled_turn(session_manager, session_id, turn_number)
+                        finalize_cancelled_turn(
+                            session_manager, session_id, turn_number,
+                            keep=stream_keep_event is not None and stream_keep_event.is_set(),
+                        )
                         yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
                         yield "data: [DONE]\n\n"
                         return
@@ -2653,7 +2726,10 @@ class AgentLoop:
                     and stream_cancel_event is not None
                     and stream_cancel_event.is_set()
                 ):
-                    rollback_cancelled_turn(session_manager, session_id, turn_number)
+                    finalize_cancelled_turn(
+                        session_manager, session_id, turn_number,
+                        keep=stream_keep_event is not None and stream_keep_event.is_set(),
+                    )
                     yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
                     yield "data: [DONE]\n\n"
                     return
@@ -2756,7 +2832,10 @@ class AgentLoop:
                     and stream_cancel_event is not None
                     and stream_cancel_event.is_set()
                 ):
-                    rollback_cancelled_turn(session_manager, session_id, turn_number)
+                    finalize_cancelled_turn(
+                        session_manager, session_id, turn_number,
+                        keep=stream_keep_event is not None and stream_keep_event.is_set(),
+                    )
                     yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
                     yield "data: [DONE]\n\n"
                     return
@@ -2822,8 +2901,9 @@ class AgentLoop:
                 )
 
         except asyncio.CancelledError:
-            # User cancellation (main chat): the turn leaves no trace.
-            if not is_creator:
+            # User cancellation (main chat): the turn leaves no trace,
+            # unless the user chose to keep the partial response.
+            if not is_creator and not (stream_keep_event is not None and stream_keep_event.is_set()):
                 try:
                     rollback_cancelled_turn(
                         session_manager, session_id, turn_number
@@ -2838,6 +2918,7 @@ class AgentLoop:
                 not is_creator
                 and stream_cancel_event is not None
                 and stream_cancel_event.is_set()
+                and not (stream_keep_event is not None and stream_keep_event.is_set())
             ):
                 try:
                     rollback_cancelled_turn(
@@ -2874,6 +2955,7 @@ class AgentLoop:
                     not is_creator
                     and stream_cancel_event is not None
                     and stream_cancel_event.is_set()
+                    and not (stream_keep_event is not None and stream_keep_event.is_set())
                 ):
                     # Cancelled turn: do not let the title task persist
                     # rows for the deleted turn.

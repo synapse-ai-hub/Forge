@@ -24,6 +24,8 @@ import {
 import type { Message, ContentBlock } from "../App";
 import { downloadMarkdownFile, fetchConversationMarkdown, sanitizeTitleForFile } from "../utils/conversationExport";
 import { API_BASE_URL } from "../config/api";
+import { Button } from "../components/ui/button";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../components/ui/dialog";
 import { CreatorHistory } from "../components/CreatorHistory";
 import { newCreatorId, type CreatorConversation } from
 "../services/creatorHistoryService";
@@ -125,6 +127,9 @@ export function AgentInterface(): ReactElement {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const setupFileInputRef = useRef<HTMLInputElement>(null);
   const abortRef = useRef<AbortController | null>(null);
+  const cancelledTurnRef = useRef<{ userId: string; assistantId: string; text: string } | null>(null);
+  const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  const keepCancelledRef = useRef(false);
 
   /* ---- auto scroll ---- */
   const [autoScrollEnabled, setAutoScrollEnabled] = useState(true);
@@ -335,6 +340,8 @@ export function AgentInterface(): ReactElement {
         toolResults: [],
       };
       setMessages((prev) => [...prev, userMessage, assistantMessage]);
+      keepCancelledRef.current = false;
+      cancelledTurnRef.current = { userId: userMessage.id, assistantId, text: texto };
       setAutoScrollEnabled(true);
       setIsStreaming(true);
 
@@ -430,6 +437,36 @@ export function AgentInterface(): ReactElement {
                     ),
                   );
                   break;
+
+                case "cancelled": {
+                  if (keepCancelledRef.current) {
+                    keepCancelledRef.current = false;
+                    setMessages((prev) =>
+                      prev.map((m) => {
+                        if (m.id !== assistantId) return m;
+                        const suffix = "Respuesta cancelada por el usuario.";
+                        if (m.content.endsWith(suffix)) return m;
+                        const content = m.content ? `${m.content}\n\n${suffix}` : suffix;
+                        const blocks = [...(m.blocks ?? [])];
+                        const last = blocks[blocks.length - 1];
+                        if (last && last.type === "text") {
+                          blocks[blocks.length - 1] = {
+                            ...last,
+                            content: last.content.endsWith(suffix)
+                              ? last.content
+                              : last.content
+                                ? `${last.content}\n\n${suffix}`
+                                : suffix,
+                          };
+                        } else {
+                          blocks.push({ type: "text", content: suffix });
+                        }
+                        return { ...m, content, blocks, isStreaming: false };
+                      }),
+                    );
+                  }
+                  break;
+                }
 
                 case "chunk": {
                   accumulatedContent += event.content || "";
@@ -634,8 +671,42 @@ export function AgentInterface(): ReactElement {
 
   /* ---- detener streaming ---- */
   const handleCancel = useCallback(() => {
+    setCancelModalOpen(true);
+  }, []);
+
+  const handleEliminarMensaje = useCallback(() => {
+    setCancelModalOpen(false);
+    const pending = cancelledTurnRef.current;
+    cancelledTurnRef.current = null;
+    if (pending) {
+      setMessages((prev) =>
+        prev.filter((m) => m.id !== pending.userId && m.id !== pending.assistantId),
+      );
+      setInput(pending.text);
+    }
+    void fetch(`${API}/chat/cancel-stream`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_id: creatorIdRef.current, keep: false }),
+      keepalive: true,
+    }).catch(() => {});
     abortRef.current?.abort();
     abortRef.current = null;
+  }, []);
+
+  const handleSoloCancelar = useCallback(() => {
+    setCancelModalOpen(false);
+    keepCancelledRef.current = true;
+    void fetch(`${API}/chat/cancel-stream`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_id: creatorIdRef.current, keep: true }),
+      keepalive: true,
+    })
+      .catch(() => {})
+      .then(() => {
+        window.setTimeout(() => abortRef.current?.abort(), 3000);
+      });
   }, []);
 
   /* ---- keyboard ---- */
@@ -1119,6 +1190,26 @@ export function AgentInterface(): ReactElement {
       )}
         </div>
       </div>
+      <Dialog open={cancelModalOpen} onOpenChange={setCancelModalOpen}>
+        <DialogContent className="max-w-2xl w-[min(640px,calc(100vw-2rem))] max-h-[80vh] flex flex-col overflow-hidden">
+          <DialogHeader className="shrink-0 pb-4">
+            <DialogTitle>Cancelar respuesta</DialogTitle>
+          </DialogHeader>
+          <div className="min-h-0 flex-1 overflow-y-auto pt-1">
+            <p className="text-sm text-app-text-secondary">
+              La generación está en curso. ¿Qué querés hacer?
+            </p>
+          </div>
+          <DialogFooter className="shrink-0 pt-4">
+            <Button type="button" variant="outline" onClick={handleSoloCancelar}>
+              Solo cancelar
+            </Button>
+            <Button type="button" variant="destructive" onClick={handleEliminarMensaje}>
+              Eliminar mensaje
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

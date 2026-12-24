@@ -23,6 +23,10 @@ from pydantic import BaseModel
 
 from backend.agent.utils.config_dir import get_agents_dir, get_skills_dir, get_templates_dir, get_tools_dir, get_workflows_dir
 from backend.agent.utils.contract import zero_usage
+from backend.agent.utils.loop_helpers import (
+    register_stream_cancel,
+    unregister_stream_cancel,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -771,6 +775,7 @@ async def stream_creator_turn(
         return
 
     loop = AgentLoop(agent, session_manager)
+    stream_cancel_event, stream_keep_event = register_stream_cancel(creator_id)
     try:
         async for event in loop.run(
             session_id=creator_id,
@@ -779,6 +784,8 @@ async def stream_creator_turn(
             image_contents=image_contents,
             video_contents=video_contents,
             audio_contents=audio_contents,
+            stream_cancel_event=stream_cancel_event,
+            stream_keep_event=stream_keep_event,
             system_prompt=system_prompt,
             tool_permissions=tool_permissions,
             parameters=parameters,
@@ -802,6 +809,8 @@ async def stream_creator_turn(
         yield _sse({"type": "error", "content": "En este momento no se puede ejecutar la solicitud. Por favor, intentá más tarde."})
         yield "data: [DONE]\n\n"
         return
+    finally:
+        unregister_stream_cancel(creator_id)
 
     found = find_created_item(kind, item_name, start_ts)
     if found is not None:

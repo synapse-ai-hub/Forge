@@ -17,7 +17,7 @@ import re
 import time
 from typing import Any, AsyncGenerator
 
-from backend.agent.utils.loop_helpers import rollback_cancelled_turn
+from backend.agent.utils.loop_helpers import finalize_cancelled_turn, rollback_cancelled_turn
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +103,7 @@ async def run_media_oneshot(
     agent: Any,
     session_manager: Any,
     stream_cancel_event: asyncio.Event | None = None,
+    stream_keep_event: asyncio.Event | None = None,
     image_contents: list[tuple[str, str, bytes]] | None = None,
     video_contents: list[tuple[str, str, bytes]] | None = None,
     model_override: str | None = None,
@@ -188,7 +189,7 @@ async def run_media_oneshot(
 
     if stream_cancel_event is not None and stream_cancel_event.is_set():
         # User cancellation: the turn leaves no trace.
-        rollback_cancelled_turn(session_manager, session_id, turn_number)
+        finalize_cancelled_turn(session_manager, session_id, turn_number, keep=stream_keep_event is not None and stream_keep_event.is_set())
         yield _sse({"type": "cancelled", "content": {}})
         yield "data: [DONE]\n\n"
         return
@@ -242,11 +243,11 @@ async def run_media_oneshot(
             timeout=300,
         )
     except asyncio.CancelledError:
-        rollback_cancelled_turn(session_manager, session_id, turn_number)
+        finalize_cancelled_turn(session_manager, session_id, turn_number, keep=stream_keep_event is not None and stream_keep_event.is_set())
         raise
     except asyncio.TimeoutError:
         if stream_cancel_event is not None and stream_cancel_event.is_set():
-            rollback_cancelled_turn(session_manager, session_id, turn_number)
+            finalize_cancelled_turn(session_manager, session_id, turn_number, keep=stream_keep_event is not None and stream_keep_event.is_set())
             yield _sse({"type": "cancelled", "content": {}})
             yield "data: [DONE]\n\n"
             return
@@ -274,7 +275,7 @@ async def run_media_oneshot(
         return
     except Exception as exc:
         if stream_cancel_event is not None and stream_cancel_event.is_set():
-            rollback_cancelled_turn(session_manager, session_id, turn_number)
+            finalize_cancelled_turn(session_manager, session_id, turn_number, keep=stream_keep_event is not None and stream_keep_event.is_set())
             yield _sse({"type": "cancelled", "content": {}})
             yield "data: [DONE]\n\n"
             return
@@ -298,7 +299,7 @@ async def run_media_oneshot(
     # Cancelled while the provider call was in flight: the turn leaves
     # no trace instead of persisting the late result.
     if stream_cancel_event is not None and stream_cancel_event.is_set():
-        rollback_cancelled_turn(session_manager, session_id, turn_number)
+        finalize_cancelled_turn(session_manager, session_id, turn_number, keep=stream_keep_event is not None and stream_keep_event.is_set())
         yield _sse({"type": "cancelled", "content": {}})
         yield "data: [DONE]\n\n"
         return
@@ -402,14 +403,14 @@ async def run_media_oneshot(
             [(bytes(raw), mime)],
         )
     except asyncio.CancelledError:
-        rollback_cancelled_turn(session_manager, session_id, turn_number)
+        finalize_cancelled_turn(session_manager, session_id, turn_number, keep=stream_keep_event is not None and stream_keep_event.is_set())
         raise
     except Exception as exc:
         logger.warning("No se pudo indexar el turno de medios: %s", exc)
 
     # Cancelled while indexing: the turn (rows + Chroma) leaves no trace.
     if stream_cancel_event is not None and stream_cancel_event.is_set():
-        rollback_cancelled_turn(session_manager, session_id, turn_number)
+        finalize_cancelled_turn(session_manager, session_id, turn_number, keep=stream_keep_event is not None and stream_keep_event.is_set())
         yield _sse({"type": "cancelled", "content": {}})
         yield "data: [DONE]\n\n"
         return
