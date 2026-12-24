@@ -109,7 +109,9 @@ export function ConfigTab({
   const maxIterationsValid =
     Number.isInteger(parsedMaxIterations) && parsedMaxIterations >= 1 && parsedMaxIterations <= 100;
   const [summaryModeState, setSummaryModeState] = useState<"auto" | "manual">(summaryMode);
-  const [summaryPercentState, setSummaryPercentState] = useState<number>(summaryPercent);
+  const [summaryPercentText, setSummaryPercentText] = useState<string>(String(summaryPercent));
+  const parsedSummaryPercent = Number(summaryPercentText);
+  const summaryPercentValid = Number.isInteger(parsedSummaryPercent);
   const [loading, setLoading] = useState(true);
   const [savingModel, setSavingModel] = useState(false);
 
@@ -450,7 +452,7 @@ export function ConfigTab({
   }, [summaryMode, sessionId]);
 
   useEffect(() => {
-    setSummaryPercentState(summaryPercent);
+    setSummaryPercentText(String(summaryPercent));
   }, [summaryPercent, sessionId]);
 
   useEffect(() => {
@@ -821,10 +823,10 @@ export function ConfigTab({
   };
 
   const handleSaveSummary = () => {
-    const percent = Number.isInteger(summaryPercentState)
-      ? Math.min(70, Math.max(30, summaryPercentState))
+    const percent = Number.isInteger(parsedSummaryPercent)
+      ? Math.min(70, Math.max(30, parsedSummaryPercent))
       : 70;
-    setSummaryPercentState(percent);
+    setSummaryPercentText(String(percent));
     onSummaryConfigChange(summaryModeState, percent);
   };
 
@@ -1898,22 +1900,20 @@ export function ConfigTab({
               min={30}
               max={70}
               step={1}
-              value={summaryPercentState}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                setSummaryPercentState(Number.isInteger(v) ? v : 70);
-              }}
+              value={summaryPercentText}
+              onChange={(e) => setSummaryPercentText(e.target.value)}
               onBlur={() => {
-                setSummaryPercentState((prev) =>
-                  Number.isInteger(prev) ? Math.min(70, Math.max(30, prev)) : 70
-                );
+                setSummaryPercentText((prev) => {
+                  const v = Number(prev);
+                  return Number.isInteger(v) ? String(Math.min(70, Math.max(30, v))) : "70";
+                });
               }}
               className="flex-1"
             />
           </div>
         )}
         <div className="flex gap-2 mt-2">
-          <Button onClick={handleSaveSummary} variant="gradient" disabled={summaryModeState === summaryMode && summaryPercentState === summaryPercent}>
+          <Button onClick={handleSaveSummary} variant="gradient" disabled={summaryModeState === summaryMode && (!summaryPercentValid || parsedSummaryPercent === summaryPercent)}>
             Guardar
           </Button>
         </div>
