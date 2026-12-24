@@ -526,9 +526,8 @@ def build_initial_messages(
 
 
     # Session summary: when one exists, it replaces the loaded history up
-    # to its turn. The summary counts as one more turn in the sequence, so
-    # max_turns keeps only the last N units (summary included): with enough
-    # later turns the summary itself falls out of the loaded window.
+    # to its turn and is always included. With max_turns configured, the
+    # window keeps the summary plus the last (max_turns - 1) turns after it.
     summary_row = None
     try:
         from backend.agent.utils.summary_service import get_latest_summary
@@ -548,25 +547,19 @@ def build_initial_messages(
             m for m in history
             if int(m.get("turn_number") or 0) > summary_turn
         ]
-        include_summary = True
         if max_turns and max_turns > 0:
             turns_sorted = sorted({int(m.get("turn_number") or 0) for m in history})
-            if len(turns_sorted) >= max_turns:
-                include_summary = False
-                keep_turns = set(turns_sorted[-max_turns:])
-            elif max_turns > 1:
-                keep_turns = set(turns_sorted[-(max_turns - 1):])
-            else:
-                keep_turns = set()
+            keep_turns = (
+                set(turns_sorted[-(max_turns - 1):]) if max_turns > 1 else set()
+            )
             history = [
                 m for m in history
                 if int(m.get("turn_number") or 0) in keep_turns
             ]
-        if include_summary:
-            messages.append({
-                "role": "system",
-                "content": f"Resumen de la conversación anterior:\n{summary_content}",
-            })
+        messages.append({
+            "role": "system",
+            "content": f"Resumen de la conversación anterior:\n{summary_content}",
+        })
     else:
         # No summary (or an empty one): degrade to the full history.
         history = session_manager.load_messages(session_id, max_turns=max_turns)
