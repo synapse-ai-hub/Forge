@@ -105,8 +105,10 @@ class UpdateCollectionRequest(BaseModel):
     description: str | None = None
 
 
-DEFAULT_CHUNK_SIZE = 500
-DEFAULT_OVERLAP = 60
+DEFAULT_CHUNK_SIZE = 4000
+DEFAULT_OVERLAP = 400
+MIN_CHUNK_SIZE = 4000
+MIN_OVERLAP = 400
 # Un chunk real mide como máximo chunk_size + 2 * overlap (overlap
 # inteligente hacia ambos lados). 25000 caracteres ≈ 8192 tokens
 # (ventana del modelo de embeddings a ~3 chars/token).
@@ -136,8 +138,8 @@ def _parse_chunk_int(value: Any, default: int, name: str) -> int | str:
         except (ValueError, AttributeError):
             pass
     if name == "chunk":
-        return "El tamaño de chunk debe ser un entero mayor a 0."
-    return "El overlap debe ser un entero mayor o igual a 0."
+        return "El tamaño de chunk debe ser un entero mayor o igual a 4000."
+    return "El overlap debe ser un entero mayor o igual a 400."
 
 
 def _resolve_chunking(chunk_size: Any, overlap: Any) -> tuple[int, int] | str:
@@ -153,13 +155,13 @@ def _resolve_chunking(chunk_size: Any, overlap: Any) -> tuple[int, int] | str:
     size = _parse_chunk_int(chunk_size, DEFAULT_CHUNK_SIZE, "chunk")
     if isinstance(size, str):
         return size
-    if size <= 0:
-        return "El tamaño de chunk debe ser un entero mayor a 0."
+    if size < MIN_CHUNK_SIZE:
+        return "El tamaño de chunk debe ser un entero mayor o igual a 4000."
     ov = _parse_chunk_int(overlap, DEFAULT_OVERLAP, "overlap")
     if isinstance(ov, str):
         return ov
-    if ov < 0:
-        return "El overlap debe ser un entero mayor o igual a 0."
+    if ov < MIN_OVERLAP:
+        return "El overlap debe ser un entero mayor o igual a 400."
     if size + 2 * ov > MAX_CHUNK_TOTAL_CHARS:
         return (
             "El chunk total (tamaño + 2 × overlap) no puede superar "
@@ -820,9 +822,9 @@ async def upload_files(
     Args:
         name: Target collection name.
         files: List of files to process.
-        chunk_size: Chunk size in chars (optional, default 500; ignored
+        chunk_size: Chunk size in chars (optional, default 4000; ignored
             for media files).
-        overlap: Overlap in chars (optional, default 60; ignored for
+        overlap: Overlap in chars (optional, default 400; ignored for
             media files).
         upload_id: Optional client-provided upload identifier (used for
             the cancel endpoint).

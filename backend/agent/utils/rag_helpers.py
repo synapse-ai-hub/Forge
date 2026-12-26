@@ -90,10 +90,13 @@ INTERNAL_COLLECTIONS = (MEMORY_COLLECTION, HELP_COLLECTION, USER_MEMORY_COLLECTI
 
 # Turns are usually short, so a turn is a single document. Only when the
 # document exceeds this size is the existing chunking helper applied.
-MAX_TURN_DOC_CHARS = 4000
+MAX_TURN_DOC_CHARS = 6000
 
 # Chunk size used when a turn document must be split (chars).
-TURN_CHUNK_SIZE_CHARS = 2000
+TURN_CHUNK_SIZE_CHARS = 3000
+
+# Overlap used when a turn document must be split (chars).
+TURN_CHUNK_OVERLAP_CHARS = 300
 
 # Strong references to fire-and-forget indexing tasks (prevents garbage
 # collection of tasks still running after the loop returns).
@@ -984,6 +987,7 @@ def _index_turn_sync(
                 f"{doc_id}.md",
                 document,
                 chunk_size_chars=TURN_CHUNK_SIZE_CHARS,
+                overlap_chars=TURN_CHUNK_OVERLAP_CHARS,
             )
             ids = [f"{doc_id}_c{c['chunk_number']}" for c in chunks]
             documents = [c["chunk_text"] for c in chunks]

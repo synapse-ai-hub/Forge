@@ -42,8 +42,10 @@ interface UploadProgress {
 }
 
 /** Valores por defecto de chunking (en caracteres). */
-const DEFAULT_CHUNK_SIZE = 500;
-const DEFAULT_OVERLAP = 60;
+const DEFAULT_CHUNK_SIZE = 4000;
+const DEFAULT_OVERLAP = 400;
+const MIN_CHUNK_SIZE = 4000;
+const MIN_OVERLAP = 400;
 /** Un chunk real mide como máximo tamaño + 2 × overlap (ventana del modelo). */
 const MAX_CHUNK_TOTAL_CHARS = 25000;
 
@@ -130,14 +132,14 @@ export function RagInterface() {
   const handleApplyChunking = useCallback(() => {
     const size = Number(chunkDraft);
     const ov = Number(overlapDraft);
-    if (!Number.isInteger(size) || size <= 0) {
+    if (!Number.isInteger(size) || size < MIN_CHUNK_SIZE) {
       setResultType("error");
-      setResultMsg("El tamaño de chunk debe ser un entero mayor a 0.");
+      setResultMsg("El tamaño de chunk debe ser un entero mayor o igual a 4000.");
       return;
     }
-    if (!Number.isInteger(ov) || ov < 0) {
+    if (!Number.isInteger(ov) || ov < MIN_OVERLAP) {
       setResultType("error");
-      setResultMsg("El overlap debe ser un entero mayor o igual a 0.");
+      setResultMsg("El overlap debe ser un entero mayor o igual a 400.");
       return;
     }
     if (size + 2 * ov > MAX_CHUNK_TOTAL_CHARS) {
@@ -158,9 +160,9 @@ export function RagInterface() {
   const draftOverlap = Number(overlapDraft);
   const draftValid =
     Number.isInteger(draftSize) &&
-    draftSize > 0 &&
+    draftSize >= MIN_CHUNK_SIZE &&
     Number.isInteger(draftOverlap) &&
-    draftOverlap >= 0;
+    draftOverlap >= MIN_OVERLAP;
   const draftOverLimit =
     draftValid && draftSize + 2 * draftOverlap > MAX_CHUNK_TOTAL_CHARS;
   const chunkingDirty =

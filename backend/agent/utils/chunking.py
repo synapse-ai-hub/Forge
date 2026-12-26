@@ -8,7 +8,7 @@ ProspectingAgent. The logic is:
    (sentence delimiters ``.``, ``!`` and ``?``).
 3. The next base chunk starts where the previous base chunk ended.
 
-The defaults (500/60) produce chunks of roughly 125-150 tokens, well within
+The defaults (4000/400) produce chunks of roughly 1000-1600 tokens, well within
 the 8192-token input limit of the current embedding model
 (``gemini-embedding-2``, served via Gemini Embedding 2 SDK) while
 keeping retrieval granularity fine-grained.
@@ -17,7 +17,7 @@ Typical usage::
 
     from backend.agent.utils.chunking import chunk_file_content
 
-    chunks = chunk_file_content("doc.txt", text, chunk_size_chars=500, overlap_chars=60)
+    chunks = chunk_file_content("doc.txt", text, chunk_size_chars=4000, overlap_chars=400)
 """
 
 from __future__ import annotations
@@ -69,16 +69,16 @@ def _find_best_cut(text: str, start: int, end: int, find_last: bool = False) -> 
 def chunk_file_content(
     filename: str,
     text: str | None,
-    chunk_size_chars: int = 500,
-    overlap_chars: int = 60,
+    chunk_size_chars: int = 4000,
+    overlap_chars: int = 400,
 ) -> list[dict[str, Any]]:
     """Split a file's content into chunks with intelligent overlap.
 
     Args:
         filename: File name (used for metadata).
         text: File content.
-        chunk_size_chars: Fixed base chunk size (default 500).
-        overlap_chars: Overlap characters (intelligent extension, default 60).
+        chunk_size_chars: Fixed base chunk size (default 4000).
+        overlap_chars: Overlap characters (intelligent extension, default 400).
 
     Returns:
         List of dicts: ``[{chunk_id, chunk_number, chunk_text, byte_size}, ...]``.
