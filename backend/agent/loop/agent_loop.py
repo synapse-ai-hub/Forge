@@ -60,7 +60,6 @@ from backend.agent.utils.template_loader import format_templates_section
 from backend.agent.utils.contract import zero_usage
 from backend.agent.utils.approvals import create_approval, wait_approval
 from backend.agent.permissions import (
-    augment_skill_perms_with_tool_skills,
     get_tool_permissions,
     get_skill_permissions,
     get_template_permissions,
@@ -597,14 +596,6 @@ class AgentLoop:
                 _selected_skills = router_perms.get("skills")
                 if isinstance(_selected_skills, dict):
                     router_skills = _selected_skills
-                # Auto-activation: an allowed docs_create tool also enables
-                # the bundled docs skills. Resolved here so the prompt
-                # section AND the skill tool permission check (which reads
-                # caller_skill_permissions below) see the same effective set.
-                router_skills = augment_skill_perms_with_tool_skills(
-                    router_skills, router_perms.get("tools", {}) or {}
-                )
-
             # --- 2. Resolve tools (before the prompt: the router prompt depends on them) ---
             if agent_name is None:
                 # Router: stored selection replaces the floor tools.
@@ -662,11 +653,7 @@ class AgentLoop:
                     )
                 elif router_perms is not None:
                     # Router: no skills by default. If the stored selection lists
-                    # skills, they are injected like a sub-agent's. An allowed
-                    # docs_create tool also auto-enables the bundled docs skills.
-                    router_skills = augment_skill_perms_with_tool_skills(
-                        router_skills, (router_perms or {}).get("tools", {}) or {}
-                    )
+                    # skills, they are injected like a sub-agent's.
                     if router_skills:
                         skills_section = format_skills_section(skill_permissions=router_skills)
                     try:

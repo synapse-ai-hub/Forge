@@ -86,15 +86,12 @@ export function syncTaskTool(selection: ResourceSelection): ResourceSelection {
 }
 
 /** Skills that a tool locks in: shown blocked in the UI while the tool is picked. */
-export const TOOL_LOCKED_SKILLS: Record<string, string[]> = {
-  docs_create: ["docs-documentos", "docs-excel", "docs-ppt"],
-};
+export const TOOL_LOCKED_SKILLS: Record<string, string[]> = {};
 
 /**
  * Skills locked by the picked tools.
  *
- * Display-only: they are not added to the selection (the backend
- * auto-allows them at runtime while the tool is permitted), so the saved
+ * Display-only: they are not added to the selection, so the saved
  * selection does not change. Removing the tool unlocks them.
  *
  * @param tools - The picked tool names.

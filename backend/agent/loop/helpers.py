@@ -6,7 +6,6 @@ import json
 import logging
 from typing import Any
 
-from backend.agent.permissions import augment_skill_perms_with_tool_skills
 from backend.agent.utils.error_logger import log_error
 from backend.agent.utils import provider_keys
 from backend.agent.utils.model_catalog import get_provider_api_type
@@ -235,12 +234,10 @@ def _router_tool_permissions(router_perms: dict[str, Any] | None) -> dict[str, A
     # The skill loader (and reference, which belongs to it) activates
     # when any skill is active. Hidden from the UI, never toggled by
     # hand: activation derives from the effective skills themselves.
-    # An allowed docs_create tool auto-enables the bundled docs skills,
-    # and those count here too. Per-skill permission is enforced by name.
+    # Per-skill permission is enforced by name.
     skills_perms = router_perms.get("skills") if router_perms else None
     if not isinstance(skills_perms, dict):
         skills_perms = None
-    skills_perms = augment_skill_perms_with_tool_skills(skills_perms, tool_permissions)
     if skills_perms:
         tool_permissions["skill"] = "allow"
         tool_permissions["reference"] = "allow"

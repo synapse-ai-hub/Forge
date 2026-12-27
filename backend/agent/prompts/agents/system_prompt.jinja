@@ -165,7 +165,7 @@ Para delegar, usá la herramienta `task` con el agente que corresponda. Elegí s
 {% if tools is defined and tools and "skill" in tools %}
 Para usar una skill, cargala primero con la tool `skill` pasando su nombre; recién después aplicá su contenido. No asumas el contenido de una skill sin haberla cargado.
 {% endif %}
-{% endif %}{% if templates_section is defined and templates_section %}{% include "templates.jinja" %}{% endif %}{% if tools is defined and tools and "docs_create" in tools %}{% include "docs_create.jinja" %}{% endif %}{% if temp_dir is defined and temp_dir %}
+{% endif %}{% if templates_section is defined and templates_section %}{% include "templates.jinja" %}{% endif %}{% if temp_dir is defined and temp_dir %}
 
 ---
 

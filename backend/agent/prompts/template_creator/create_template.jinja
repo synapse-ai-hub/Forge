@@ -29,7 +29,7 @@ Sos un agente experto en crear templates de documentos para synapseForge. Tenés
 {% if file_type == "excel" %}
 ## ESTRUCTURA DEL TEMPLATE EXCEL (XLSX)
 
-El archivo es un template Jinja2 (`.jinja`) HTML que la tool `docs_create` usa en formato `xlsx`: arma una planilla desde el contenido (tablas como grillas de celdas, títulos como filas con estilo). Excel NO tiene layout paginado: sin `@page`, sin header/footer running, sin márgenes.
+El archivo es un template Jinja2 (`.jinja`) HTML para generar planillas `xlsx` desde el contenido (tablas como grillas de celdas, títulos como filas con estilo). Excel NO tiene layout paginado: sin `@page`, sin header/footer running, sin márgenes.
 
 **Primera línea OBLIGATORIA** (sin excepción): `{% raw %}{# description: ... #}{% endraw %}` con una descripción corta de QUÉ planilla genera y CUÁNDO usarla (misma regla que en documento).
 
@@ -56,7 +56,7 @@ th { background: #d9d9d9; }
 {% elif file_type == "pptx" %}
 ## ESTRUCTURA DEL TEMPLATE PRESENTACIÓN (PPTX)
 
-El archivo es un template Jinja2 (`.jinja`) HTML que la tool `docs_create` usa en formato `pptx`: arma diapositivas desde el contenido (diapositiva de título + una por sección `h2`, bullets, tablas como tablas de diapositiva, imágenes markdown embebidas). Sin `@page`, sin header/footer running.
+El archivo es un template Jinja2 (`.jinja`) HTML para generar presentaciones `pptx` desde el contenido (diapositiva de título + una por sección `h2`, bullets, tablas como tablas de diapositiva, imágenes markdown embebidas). Sin `@page`, sin header/footer running.
 
 **Primera línea OBLIGATORIA** (sin excepción): `{% raw %}{# description: ... #}{% endraw %}` con una descripción corta de QUÉ presentación genera y CUÁNDO usarla (misma regla que en documento).
 
@@ -83,7 +83,7 @@ h1 { color: #1a2b3c; }
 {% else %}
 ## ESTRUCTURA DEL TEMPLATE
 
-El archivo resultante es un template Jinja2 (`.jinja`) HTML que la tool `docs_create` renderiza con datos y convierte a PDF o DOCX.
+El archivo resultante es un template Jinja2 (`.jinja`) HTML que se renderiza con datos y se convierte a PDF o DOCX.
 
 **Primera línea OBLIGATORIA** (sin excepción): `{% raw %}{# description: ... #}{% endraw %}` con una descripción corta y clara de QUÉ documento genera y CUÁNDO usarlo. Quien genera el documento ve solo esa descripción (no el cuerpo) para decidir cuál template elegir entre muchos, sin cargarlos todos en contexto. Ejemplo: `{% raw %}{# description: Factura corporativa con logo, items y total. Usar cuando el usuario pida factura. #}{% endraw %}`. Si la descripción es vaga, el agente no sabrá cuándo usarlo.
 
