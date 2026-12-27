@@ -220,9 +220,9 @@ def _router_tool_permissions(router_perms: dict[str, Any] | None) -> dict[str, A
                 # Canonical only: task/rag come from tasks/rag top-level.
                 # Ignore flat task/tasks/rag inside tools (legacy/UI sync).
                 # Loader tools are never declared either: skill/reference/
-                # template activate automatically from the skills/templates
+                # script/template activate automatically from the skills/templates
                 # selection below, and only then.
-                if name in ("task", "tasks", "rag", "skill", "reference", "template"):
+                if name in ("task", "tasks", "rag", "skill", "reference", "script", "template"):
                     continue
                 tool_permissions[name] = action
         tasks_perms = router_perms.get("tasks")
@@ -244,6 +244,7 @@ def _router_tool_permissions(router_perms: dict[str, Any] | None) -> dict[str, A
     if skills_perms:
         tool_permissions["skill"] = "allow"
         tool_permissions["reference"] = "allow"
+        tool_permissions["script"] = "allow"
     # The template loader tool activates only when the stored selection
     # has templates. Hidden from the UI, never toggled by hand.
     # Per-template permission is enforced by name.

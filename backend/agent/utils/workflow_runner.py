@@ -832,6 +832,13 @@ class WorkflowRunner:
         # has templates: hidden from the UI, exactly like the skill tool.
         if template_perms:
             tool_perms["template"] = "allow"
+        # The skill loader tools (skill/reference/script) activate
+        # automatically when the agent has skills: hidden from the UI,
+        # exactly like in chat. Per-skill permission is enforced by name.
+        if skill_perms:
+            tool_perms["skill"] = "allow"
+            tool_perms["reference"] = "allow"
+            tool_perms["script"] = "allow"
         parameters: dict = {}
         pr = get_agent_parameters(agent_name)
         if pr.get("status") == "success":

@@ -125,12 +125,13 @@ class TaskMixin:
             # by selection, exactly like the skill tool.
             if template_perms:
                 tool_perms["template"] = "allow"
-            # The skill loader tool (and reference, which belongs to it)
+            # The skill loader tool (and reference/script, which belong to it)
             # activates automatically when the sub-agent has skills:
             # hidden from the UI, never toggled by selection.
             if skill_perms:
                 tool_perms["skill"] = "allow"
                 tool_perms["reference"] = "allow"
+                tool_perms["script"] = "allow"
 
             # 1b. Resolve the sub-agent's system prompt via the shared builder
 

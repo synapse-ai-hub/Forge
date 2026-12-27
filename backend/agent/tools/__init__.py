@@ -88,6 +88,7 @@ from backend.agent.tools.rag import RagMixin
 from backend.agent.tools.read import ReadMixin
 from backend.agent.tools.reference import ReferenceMixin
 from backend.agent.tools.save_user_memory import SaveUserMemoryMixin
+from backend.agent.tools.script import ScriptMixin
 from backend.agent.tools.search_help import SearchHelpMixin
 from backend.agent.tools.search_memory import SearchMemoryMixin
 from backend.agent.tools.send_email import SendEmailMixin
@@ -738,6 +739,7 @@ QueryModelCapabilitiesMixin,
     ReadMixin,
     ReferenceMixin,
     SaveUserMemoryMixin,
+    ScriptMixin,
     SearchHelpMixin,
     SearchMemoryMixin,
     SendEmailMixin,

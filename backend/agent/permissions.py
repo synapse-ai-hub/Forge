@@ -225,10 +225,10 @@ def get_tool_permissions(agent_name: str | None) -> dict[str, Any]:
     # Canonical only: tasks top-level. Ignore legacy/error forms inside tools.
     tools_perms.pop("task", None)
     tools_perms.pop("tasks", None)
-    # Loader tools (skill/reference/template/rag) are never declared in
+    # Loader tools (skill/reference/script/template/rag) are never declared in
     # the tools block: they activate automatically from their own
     # permissions blocks (skills/templates/collections), and only then.
-    for _loader in ("skill", "reference", "template", "rag"):
+    for _loader in ("skill", "reference", "script", "template", "rag"):
         tools_perms.pop(_loader, None)
     tasks_perms = permissions.get("tasks")
     if isinstance(tasks_perms, dict) and tasks_perms:
@@ -616,9 +616,9 @@ def is_tool_allowed(
     if not tool_perms:
         return False
 
-    # Reference belongs to skill: whenever skill is allowed, reference is
-    # too. Hidden from the UI, never toggled separately.
-    if tool_name == "reference":
+    # Reference and script belong to skill: whenever skill is allowed, they
+    # are too. Hidden from the UI, never toggled separately.
+    if tool_name in ("reference", "script"):
         ruleset = dict_to_ruleset({k: v for k, v in tool_perms.items() if not isinstance(v, dict)})
         if ruleset and evaluate("skill", "*", ruleset) == "allow":
             return True
@@ -825,14 +825,16 @@ def filter_tools(
                 logger.debug("Tool '%s' filtered out by flat permission (%s).", name, action)
         # else: no flat rules and no nested rules → deny (deny-by-default)
 
-    # Reference belongs to skill: whenever skill is available, reference is
-    # too. Hidden from the UI, never toggled separately.
+    # Reference and script belong to skill: whenever skill is available, they
+    # are too. Hidden from the UI, never toggled separately.
     names = {t.get("function", {}).get("name", "") for t in filtered}
-    if "skill" in names and "reference" not in names:
-        for tool in tools:
-            if tool.get("function", {}).get("name", "") == "reference":
-                filtered.append(tool)
-                break
+    if "skill" in names:
+        for _loader_name in ("reference", "script"):
+            if _loader_name not in names:
+                for tool in tools:
+                    if tool.get("function", {}).get("name", "") == _loader_name:
+                        filtered.append(tool)
+                        break
 
     return filtered
 

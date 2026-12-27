@@ -36,6 +36,7 @@ _HIDDEN_FROM_UI = frozenset({
     "search_memory",
     "skill",
     "reference",
+    "script",
     "template",
 })
 """Native helpers never listed in the UI dropdowns (not for the user)."""
@@ -250,7 +251,7 @@ def get_agents_list() -> list[dict[str, Any]]:
             for name in allowed_tool_names
             if isinstance(name, str)
             and name in visible_tool_names
-            and name not in {"task", "rag", "skill", "reference"}
+            and name not in {"task", "rag", "skill", "reference", "script"}
         )
         item["resources"] = {
             "agentes": sorted(

@@ -116,18 +116,19 @@ def resolve_direct_agent_config(
         # selection, exactly like the skill tool.
         if template_permissions:
             tool_permissions["template"] = "allow"
-        # The skill loader tool (and reference, which belongs to it)
+        # The skill loader tool (and reference/script, which belong to it)
         # activates automatically when the agent has skills: hidden
         # from the UI and never toggled by selection.
         if skill_permissions:
             tool_permissions["skill"] = "allow"
             tool_permissions["reference"] = "allow"
+            tool_permissions["script"] = "allow"
         return tool_permissions, skill_permissions, template_permissions, parameters
 
     tool_permissions: dict[str, Any] = {
         name: "allow"
         for name in resources.get("tools", [])
-        if isinstance(name, str) and name not in ("task", "rag", "skill", "reference", "template")
+        if isinstance(name, str) and name not in ("task", "rag", "skill", "reference", "script", "template")
     }
     for label in resources.get("mcp", []):
         if isinstance(label, str) and label and label not in tool_permissions:
@@ -149,13 +150,14 @@ def resolve_direct_agent_config(
     }
     # Auto-activation: an allowed docs_create tool also enables the
     # bundled docs skills. Any active skill (selected or auto-enabled)
-    # activates the loader tools (skill + reference).
+    # activates the loader tools (skill + reference + script).
     skill_permissions = augment_skill_perms_with_tool_skills(
         skill_permissions, tool_permissions
     )
     if skill_permissions:
         tool_permissions["skill"] = "allow"
         tool_permissions["reference"] = "allow"
+        tool_permissions["script"] = "allow"
     if resources.get("templates"):
         tool_permissions["template"] = "allow"
     template_permissions = {
