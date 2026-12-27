@@ -1,8 +1,8 @@
 """Load document templates from an external ``templates/`` folder.
 
-Templates are Jinja files (``<name>.jinja``) stored in
-``~/.config/synapseForge/templates/``. Each template may have a first-line
-comment with ``description:`` used for listings.
+Templates are YAML files (``<name>.yaml``) stored in
+``~/.config/synapseForge/templates/``. Each template carries a first-line
+``description:`` key used for listings.
 """
 
 from __future__ import annotations
@@ -25,8 +25,8 @@ logger = logging.getLogger(__name__)
 def _parse_description(content: str) -> str:
     """Extract a short description from a template file.
 
-    Looks for ``description:`` in the first 10 lines (Jinja comment or
-    YAML-like header). Falls back to the first non-empty line.
+    Looks for ``description:`` in the first 10 lines (YAML key). Falls back
+    to the first non-empty line.
 
     Args:
         content: Template file text.
@@ -62,9 +62,9 @@ def list_templates() -> list[dict[str, str]]:
     result: list[dict[str, str]] = []
     try:
         for entry in sorted(os.listdir(str(templates_dir))):
-            if not entry.endswith(".jinja"):
+            if not entry.endswith(".yaml"):
                 continue
-            name = entry[:-6]
+            name = entry[:-5]
             if not name:
                 continue
             path = templates_dir / entry
@@ -87,14 +87,14 @@ def find_template_folder(template_name: str) -> str | None:
         template_name: Template name without extension.
 
     Returns:
-        Full path to the ``.jinja`` file, or None.
+        Full path to the ``.yaml`` file, or None.
     """
     if not template_name or not isinstance(template_name, str):
         return None
     if "/" in template_name or "\\" in template_name or ".." in template_name:
         return None
     templates_dir = get_templates_dir()
-    candidate = templates_dir / f"{template_name}.jinja"
+    candidate = templates_dir / f"{template_name}.yaml"
     if candidate.is_file():
         try:
             base_real = os.path.realpath(str(templates_dir))
@@ -126,9 +126,9 @@ def format_templates_section(
         return ""
     entries: list[str] = []
     for item in sorted(os.listdir(base)):
-        if not item.endswith(".jinja"):
+        if not item.endswith(".yaml"):
             continue
-        name = item[:-6]
+        name = item[:-5]
         path = os.path.join(base, item)
         try:
             with open(path, encoding="utf-8") as f:

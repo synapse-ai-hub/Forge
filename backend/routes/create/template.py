@@ -85,7 +85,7 @@ async def post_create_template_stream(
         sections: Optional JSON list of ``{tipo, titulo, descripcion}``.
         model: Optional model override chosen by the user.
         provider: Optional provider override chosen by the user.
-        files: Optional attachments (jinja, docx, images). Images are
+        files: Optional attachments (yaml, docx, images). Images are
             embedded in the template as base64 data URIs.
 
     Returns:
@@ -103,7 +103,9 @@ async def post_create_template_stream(
     if not texto:
         return error_response("La descripción es obligatoria.")
     cid = creator_id if creator_id and is_valid_id(creator_id) else str(uuid.uuid4())
-    nombre = (name or "").strip() or None
+    nombre = (name or "").strip()
+    if not nombre:
+        return error_response("El nombre es obligatorio.")
     header_value = (header or "").strip() or None
     footer_value = (footer or "").strip() or None
     header_height_value = (header_height or "").strip() or None
@@ -181,7 +183,7 @@ async def post_create_template_stream(
 
         system_prompt = agent.prompt(
             "create_template",
-            archivo=str(_TEMPLATES_DIR / f"{nombre or 'template'}.jinja"),
+            archivo=str(_TEMPLATES_DIR / f"{nombre}.yaml"),
             carpeta_templates=_TEMPLATES_DIR.as_posix(),
             file_type=file_type_value,
             email_accounts=load_email_accounts_text(),

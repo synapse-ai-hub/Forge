@@ -271,7 +271,7 @@ async def delete_agent(name: str) -> JSONResponse:
 async def delete_template(name: str) -> JSONResponse:
     """Delete a document template by name.
 
-    Looks up ``<templates_dir>/<name>.jinja`` and removes it.
+    Looks up ``<templates_dir>/<name>.yaml`` and removes it.
 
     Args:
         name: Template name.
@@ -282,7 +282,7 @@ async def delete_template(name: str) -> JSONResponse:
     if not _is_plain_name(name):
         return _make_response("error", "Nombre de template inválido.", 400)
 
-    template_path = get_templates_dir() / f"{name}.jinja"
+    template_path = get_templates_dir() / f"{name}.yaml"
     if not template_path.is_file():
         return _make_response("error", f"Template '{name}' no encontrado.", 404)
 

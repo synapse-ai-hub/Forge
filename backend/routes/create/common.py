@@ -613,22 +613,22 @@ def find_created_item(kind: str, name: str | None, since_ts: float) -> dict | No
         if kind == "template":
             templates_dir = get_templates_dir()
             if clean:
-                candidate = templates_dir / f"{clean}.jinja"
+                candidate = templates_dir / f"{clean}.yaml"
                 if _touched(candidate, since_ts):
                     return {"item_name": clean, "path": str(candidate)}
-            newest_jinja: Path | None = None
+            newest_yaml: Path | None = None
             newest_mtime = since_ts - 1.0
             try:
                 for entry in templates_dir.iterdir():
-                    if not entry.is_file() or entry.suffix != ".jinja":
+                    if not entry.is_file() or entry.suffix != ".yaml":
                         continue
                     mtime = entry.stat().st_mtime
                     if mtime >= since_ts - 1.0 and mtime > newest_mtime:
-                        newest_jinja, newest_mtime = entry, mtime
+                        newest_yaml, newest_mtime = entry, mtime
             except OSError:
                 pass
-            if newest_jinja is not None:
-                return {"item_name": newest_jinja.stem, "path": str(newest_jinja)}
+            if newest_yaml is not None:
+                return {"item_name": newest_yaml.stem, "path": str(newest_yaml)}
             return None
         return None
     except Exception as exc:
@@ -851,7 +851,7 @@ def _exact_path(kind: str, item_name: str | None) -> Path:
         except ValueError:
             return Path("")
     if kind == "template":
-        return get_templates_dir() / f"{clean}.jinja"
+        return get_templates_dir() / f"{clean}.yaml"
     return Path("")
 
 

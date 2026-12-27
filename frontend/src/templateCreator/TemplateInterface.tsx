@@ -979,7 +979,7 @@ if (fontSize) formData.append("font_size", fontSize);
           <div className="flex-1 overflow-y-auto p-6 bg-app-bg">
             <div className="w-full max-w-lg mx-auto bg-white rounded-xl border border-app-border shadow-sm p-6 space-y-5">
             <div className="text-sm text-gray-600">
-              Un <strong>template</strong> es un documento Jinja reutilizable para generar PDFs de empresa (factura, informe, propuesta) con logo, header y footer. Podés subir un jinja, un docx o imágenes de base, o describir las secciones y lo armamos iterando.
+              Un <strong>template</strong> es un YAML reutilizable que define el estilo de un documento de empresa (factura, informe, propuesta): fuente, tamaños, colores, logo, header, footer y secciones. Podés subir un yaml, un docx o imágenes de base, o describir las secciones y lo armamos iterando.
             </div>
 
             {setupError && (

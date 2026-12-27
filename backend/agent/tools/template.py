@@ -15,7 +15,7 @@ class TemplateMixin:
     async def template(self, name: str) -> dict:
         """Load a document template by name from the templates directory.
 
-        Reads the ``<name>.jinja`` file and returns its full content
+        Reads the ``<name>.yaml`` file and returns its full content
         formatted for injection into the agent's context.
 
         The requested name must be explicitly allowed in the calling
@@ -25,7 +25,7 @@ class TemplateMixin:
 
         Args:
             name: The template name (file stem under the templates/
-                  folder, without the ``.jinja`` extension).
+                  folder, without the ``.yaml`` extension).
 
         Returns:
             dict with ``{status, message, data, usage}``.

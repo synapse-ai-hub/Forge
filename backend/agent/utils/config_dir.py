@@ -314,7 +314,7 @@ def get_agents_dir() -> Path:
 def get_templates_dir() -> Path:
     """Locate the templates directory, creating it if needed.
 
-    Templates are Jinja files (``<name>.jinja``) with optional sidecar
+    Templates are YAML files (``<name>.yaml``) with optional sidecar
     assets (logo, header images). They are a first-class resource like
     skills or agents.
 

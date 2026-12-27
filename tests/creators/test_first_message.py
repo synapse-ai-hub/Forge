@@ -294,7 +294,7 @@ def test_first_turn_streams_the_full_setup_form(client: TestClient, case: dict[s
     assert "{{ carpeta }}" not in system_prompt
     assert "{{ archivo }}" not in system_prompt
     if case["kind"] == "template":
-        assert "synapse-general.jinja" in system_prompt
+        assert "synapse-general.yaml" in system_prompt
 
     assert streamed == persisted == reloaded
     assert streamed != case["form"]["descripcion"]
