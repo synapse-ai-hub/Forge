@@ -430,13 +430,11 @@ def get_model_reasoning_options(provider: str, model: str) -> dict:
     try:
         # Reasoning support comes from the model's own capabilities as
         # reported by ``ollama show`` — never from the model name. The
-        # parameter is only offered when the show response carries the
-        # model's real thinking values; those are exactly the offered
-        # options, with no invented "Default" entry. The model's own
-        # exposed default (``thinking.default``) is reported separately
-        # so the UI can show it selected. Without exposed values the
-        # parameter stays blocked in the UI (supported = False, no
-        # options) — never invent values the model did not expose.
+        # parameter is offered when the show response carries the model's
+        # real thinking values. A "Default" option is offered when the
+        # model does not expose a thinking default, so the API applies its
+        # own default; an exposed ``thinking.default`` is reported
+        # separately and shown selected instead (no "Default" entry).
         if ollama_caps is not None:
             if "thinking" in ollama_caps and thinking_values:
                 result["reasoning_supported"] = True
@@ -467,9 +465,15 @@ def get_model_reasoning_options(provider: str, model: str) -> dict:
                     )
                     if default_value in seen:
                         result["reasoning_default"] = default_value
+                if "default" not in seen:
+                    result["reasoning_options"].insert(
+                        0, {"value": "default", "label": "Default"}
+                    )
             else:
                 result["reasoning_supported"] = False
-                result["reasoning_options"] = []
+                result["reasoning_options"] = [
+                    {"value": "default", "label": "Default"}
+                ]
 
     except Exception as e:
         log_error(str(e), source="model_resolver.py:get_model_reasoning_options")

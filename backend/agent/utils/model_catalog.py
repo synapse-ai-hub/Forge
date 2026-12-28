@@ -637,6 +637,10 @@ def get_context_window(provider: str, model_id: str) -> int | None:
     return int(cw) if cw else None
 
 
+_DEFAULT_OPTION = {"value": "default", "label": "Default"}
+"""Fallback reasoning option: let the provider API apply its own default."""
+
+
 def get_reasoning_options(provider: str, model_id: str) -> dict:
     """Return reasoning capabilities for a model.
 
@@ -644,10 +648,12 @@ def get_reasoning_options(provider: str, model_id: str) -> dict:
     the frontend expects:
 
     - ``reasoning_supported``: bool | None
-    - ``reasoning_options``: list of ``{"value": ..., "label": ...}``
-      with exactly the values the model exposes (no invented entries)
-    - ``reasoning_default``: the model's exposed default value, or
-      ``None`` when the model does not expose one
+    - ``reasoning_options``: list of ``{"value": ..., "label": ...}``.
+      A "Default" entry is added when models.dev does not expose an
+      explicit default, so the UI always offers "use the API default".
+    - ``reasoning_default``: the model's explicitly exposed default
+      value, or ``None`` when models.dev does not indicate one (then the
+      "Default" option is offered instead)
     - ``reasoning_type``: ``"effort_levels"`` | ``"budget_tokens"`` |
       ``"toggle"`` | ``"boolean"``
     - ``response_format_supported``: bool | None (from models.dev
@@ -711,13 +717,13 @@ def get_reasoning_options(provider: str, model_id: str) -> dict:
     reasoning = model.get("reasoning")
     if not reasoning:
         result["reasoning_supported"] = False
-        result["reasoning_options"] = []
+        result["reasoning_options"] = [_DEFAULT_OPTION.copy()]
         return result
 
     result["reasoning_supported"] = True
     raw_opts = model.get("reasoning_options")
     if not raw_opts:
-        result["reasoning_options"] = []
+        result["reasoning_options"] = [_DEFAULT_OPTION.copy()]
         return result
 
     try:
@@ -726,7 +732,7 @@ def get_reasoning_options(provider: str, model_id: str) -> dict:
         opts = []
 
     if not opts:
-        result["reasoning_options"] = []
+        result["reasoning_options"] = [_DEFAULT_OPTION.copy()]
         return result
 
     effort_labels = {
@@ -762,15 +768,12 @@ def get_reasoning_options(provider: str, model_id: str) -> dict:
         budget_info["budget_min"] = budget_min
         budget_info["budget_max"] = budget_max
 
-    # Only models that explicitly expose a "default" effort value get a
-    # Default option (built below from their own values) and report it
-    # as the model's default. Never invent a Default entry. When the
-    # model exposes effort levels without a default, "medium" is the
-    # default level.
+    # Only a default explicitly exposed by models.dev is reported as the
+    # model's default (and selected in the UI). When the catalog does not
+    # indicate one, no default value is reported: the UI falls back to the
+    # "Default" option, which sends no reasoning argument to the API.
     if has_default:
         result["reasoning_default"] = "default"
-    elif "medium" in all_effort_values:
-        result["reasoning_default"] = "medium"
 
     for opt in opts:
         opt_type = opt.get("type")
@@ -812,6 +815,11 @@ def get_reasoning_options(provider: str, model_id: str) -> dict:
                 result["reasoning_options"].append(
                     {"value": "off", "label": "Desactivado"}
                 )
+
+    # Offer "Default" whenever models.dev does not expose a default value:
+    # selecting it means no reasoning argument is sent to the provider API.
+    if not any(o["value"] == "default" for o in result["reasoning_options"]):
+        result["reasoning_options"].insert(0, _DEFAULT_OPTION.copy())
 
     if not result["reasoning_type"]:
         result["reasoning_type"] = "boolean"
@@ -1022,12 +1030,18 @@ def translate_reasoning(
                 return {"thinking_config": {"include_thoughts": True}}
             return {}
         if is_openrouter:
-            if shapes is None:
-                return {}
-            if not shapes["effort_values"] and not shapes["has_budget"]:
+            if (
+                shapes is not None
+                and not shapes["effort_values"]
+                and not shapes["has_budget"]
+            ):
                 return {}
             return {"reasoning": {"effort": v}}
-        if shapes is not None and v in shapes["effort_values"]:
+        if shapes is None:
+            # Unknown/malformed catalog data: use the gateway default shape
+            # so an explicitly selected level is still sent to the API.
+            return {"reasoning_effort": v}
+        if v in shapes["effort_values"]:
             return {"reasoning_effort": v}
         return {}
     except Exception as e:

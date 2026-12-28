@@ -570,7 +570,7 @@ export function ConfigTab({
   };
 
   const clearModelInfo = useCallback(() => {
-    setReasoningOptions([]);
+    setReasoningOptions([{ value: "default", label: "Default" }]);
     setReasoningDefault(null);
     setReasoningSupported(null);
     setResponseFormatSupported(null);
@@ -612,20 +612,23 @@ export function ConfigTab({
       }
 
       if (requestId !== modelInfoRequestRef.current) return;
-      // Show exactly the options the model exposes — never invent a
-      // "Default" entry. When the model exposes its default value, it
-      // comes in reasoning_default and the select shows it selected
-      // while no override is pending.
-      const fetchedOptions = response.reasoning_options?.length
-        ? response.reasoning_options
-        : [];
-      setReasoningOptions(fetchedOptions);
       const modelDefault = response.reasoning_default ?? null;
+      const fetchedOptions: Array<{ value: string; label: string }> =
+        response.reasoning_options?.length
+          ? [...response.reasoning_options]
+          : [];
+      // When models.dev does not indicate a default level, offer "Default"
+      // so the API applies its own default. If the model exposes one, that
+      // value is selected and no "Default" entry is added.
+      if (!modelDefault && !fetchedOptions.some((opt) => opt.value === "default")) {
+        fetchedOptions.unshift({ value: "default", label: "Default" });
+      }
+      setReasoningOptions(fetchedOptions);
       setReasoningDefault(modelDefault);
       // Never overwrite the pending reasoning here: it holds the saved
       // session value, and the select falls back to the model's default
-      // only for display while pending stays null. What the UI shows is
-      // what Apply sends (see handleApplyModel).
+      // (or "Default") only for display while pending stays null. "Default"
+      // is sent as null, so no reasoning argument reaches the API.
       setReasoningSupported(response.reasoning_supported ?? true);
       setResponseFormatSupported(response.response_format_supported ?? null);
       setReasoningParam(response.reasoning_param ?? null);
@@ -689,10 +692,11 @@ export function ConfigTab({
   };
 
   const handleReasoningChange = (value: string) => {
-    // Store the raw value; the backend will interpret it based on reasoning_param
+    // "Default" (and an empty value) means "no override": store null so no
+    // reasoning argument is sent and the API applies its own default.
     setPendingParams((prev) => ({
       ...prev,
-      reasoning: value === "" ? null : value,
+      reasoning: value === "" || value === "default" ? null : value,
     }));
   };
 
@@ -759,8 +763,9 @@ export function ConfigTab({
         model: pendingModel,
         parameters: {
           ...pendingParams,
-          // Send exactly what the UI shows: when no explicit value is
-          // pending, the select displays the model's default level.
+          // Null = "Default": no override, so the API applies its own
+          // default. When models.dev exposes a default level, that value
+          // is sent unless the user picked something else.
           reasoning: pendingParams.reasoning ?? reasoningDefault,
         },
       });
@@ -1202,7 +1207,7 @@ export function ConfigTab({
             <select
               value={
                 pendingParams.reasoning === null
-                  ? reasoningDefault ?? ""
+                  ? reasoningDefault ?? "default"
                   : String(pendingParams.reasoning)
               }
               disabled={reasoningSupported === false || reasoningOptions.length === 0}
