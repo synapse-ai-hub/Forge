@@ -130,22 +130,18 @@ export function lockedToolsForSkills(skills: string[]): string[] {
 }
 
 /**
- * Keep the `shell` tool out of the picked tools while a skill that
- * requires it is active: the runtime activates it automatically and
- * the UI shows it locked, so it cannot be removed by hand. Without
- * such a skill, `shell` is a normal pickable tool.
+ * Shell and shell-required skills coexist in the selection.
+ *
+ * While a skill that requires `shell` is active, the UI locks `shell`
+ * (display-only) but the selection must keep whatever the user had
+ * picked: if `shell` was already selected it stays so removing the
+ * skill restores it, and if it was not selected it is never added.
  *
  * @param selection - Current resource selection.
- * @returns A copy with `shell` removed from the tools when locked.
+ * @returns The selection unchanged.
  */
 export function syncShellTool(selection: ResourceSelection): ResourceSelection {
-  if (!lockedToolsForSkills(selection.skills).includes("shell")) return selection;
-  // Only the picked-tool entry is removed (display lock); any configured
-  // shell args are kept so removing the skill restores the manual pick
-  // with its args intact. selectionToRequest only sends args for picked
-  // tools, so kept args stay inert while shell is locked.
-  const tools = selection.tools.filter((t) => t !== "shell");
-  return { ...selection, tools };
+  return selection;
 }
 
 /**

@@ -357,8 +357,12 @@ export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled =
   const isMcpTool = (name: string): boolean => mcpLabels.some((label) => name.startsWith(`${label}_`));
   /** Tools the user may pick: `rag` and `task` follow their pickers, they are not offered. */
   const toolOptions = tools.filter((t) => t.name !== "rag" && t.name !== "task" && !isMcpTool(t.name));
-  /** Picked tools shown in the UI: `rag`, `task` and MCP tools stay in the data but are not displayed. */
-  const pickedTools = selection.tools.filter((t) => t !== "rag" && t !== "task" && !isMcpTool(t));
+  /** Tools locked by the picked skills: shown as locked chips, not as removable cards. */
+  const lockedTools = lockedToolsForSkills(selection.skills);
+  /** Picked tools shown in the UI: `rag`, `task`, MCP and locked tools stay in the data but are not displayed as removable. */
+  const pickedTools = selection.tools.filter(
+    (t) => t !== "rag" && t !== "task" && !isMcpTool(t) && !lockedTools.includes(t),
+  );
   /** MCP servers offered: every configured server (permitted ones arrive pre-picked via the seed). */
   const mcpOptions: Option[] = servers.map((s) => ({ name: s.label, description: `Estado: ${s.status}${s.error ? ` — ${s.error}` : ""}` }));
 
@@ -389,13 +393,15 @@ export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled =
           hint="Tools existentes que tiene que usar. Abrí cada una para indicar sus argumentos."
           options={toolOptions}
           picked={pickedTools}
-          lockedPicked={lockedToolsForSkills(selection.skills).filter((n) => !pickedTools.includes(n))}
+          lockedPicked={lockedTools}
           loading={loading}
           disabled={disabled}
           onChange={(names) => {
+            const keptLocked = lockedTools.filter((n) => selection.tools.includes(n) && !names.includes(n));
+            const tools = [...names, ...keptLocked];
             const toolArgs = { ...selection.toolArgs };
-            for (const name of Object.keys(toolArgs)) if (!names.includes(name)) delete toolArgs[name];
-            emit({ ...selection, tools: names, toolArgs });
+            for (const name of Object.keys(toolArgs)) if (!tools.includes(name)) delete toolArgs[name];
+            emit({ ...selection, tools, toolArgs });
           }}
           renderPicked={hideToolArgs ? undefined : (name) => (
             <ToolCard
