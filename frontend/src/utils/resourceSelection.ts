@@ -36,7 +36,7 @@ export type ResourceKind = "agentes" | "tools" | "skills" | "rag" | "templates" 
 export function selectionFromSetup(setup: Record<string, unknown>): ResourceSelection {
   const list = (value: unknown): string[] => (Array.isArray(value) ? (value as string[]) : []);
   const args = setup.tool_args;
-  return syncTaskTool(syncRagTool({
+  return syncShellTool(syncTaskTool(syncRagTool({
     agentes: list(setup.agentes),
     tools: list(setup.tools),
     toolArgs: args && typeof args === "object" ? (args as ResourceSelection["toolArgs"]) : {},
@@ -44,7 +44,7 @@ export function selectionFromSetup(setup: Record<string, unknown>): ResourceSele
     rag: list(setup.rag),
     templates: list(setup.templates),
     mcp: list(setup.mcp),
-  }));
+  })));
 }
 
 /**
@@ -105,6 +105,47 @@ export function lockedSkillsForTools(tools: string[]): string[] {
     }
   }
   return locked;
+}
+
+/**
+ * Skills that also require the `shell` tool: their work cannot be done
+ * with the `script` tool alone. While any of them is picked, `shell`
+ * activates automatically and stays locked in the UI. To make another
+ * skill require shell, add its name here (mirrors SHELL_REQUIRED_SKILLS
+ * in the backend skill loader).
+ */
+export const SHELL_REQUIRED_SKILLS: string[] = ["docx", "pdf", "pptx", "xlsx"];
+
+/**
+ * Tools locked by the picked skills.
+ *
+ * Display-only: they are not added to the selection, so the saved
+ * selection does not change. Removing the skill unlocks them.
+ *
+ * @param skills - The picked skill names.
+ * @returns The locked tool names (empty when no picked skill requires shell).
+ */
+export function lockedToolsForSkills(skills: string[]): string[] {
+  return skills.some((s) => SHELL_REQUIRED_SKILLS.includes(s)) ? ["shell"] : [];
+}
+
+/**
+ * Keep the `shell` tool out of the picked tools while a skill that
+ * requires it is active: the runtime activates it automatically and
+ * the UI shows it locked, so it cannot be removed by hand. Without
+ * such a skill, `shell` is a normal pickable tool.
+ *
+ * @param selection - Current resource selection.
+ * @returns A copy with `shell` removed from the tools when locked.
+ */
+export function syncShellTool(selection: ResourceSelection): ResourceSelection {
+  if (!lockedToolsForSkills(selection.skills).includes("shell")) return selection;
+  // Only the picked-tool entry is removed (display lock); any configured
+  // shell args are kept so removing the skill restores the manual pick
+  // with its args intact. selectionToRequest only sends args for picked
+  // tools, so kept args stay inert while shell is locked.
+  const tools = selection.tools.filter((t) => t !== "shell");
+  return { ...selection, tools };
 }
 
 /**

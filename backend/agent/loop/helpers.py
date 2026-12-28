@@ -242,6 +242,12 @@ def _router_tool_permissions(router_perms: dict[str, Any] | None) -> dict[str, A
         tool_permissions["skill"] = "allow"
         tool_permissions["reference"] = "allow"
         tool_permissions["script"] = "allow"
+        # Skills that need shell beyond the script tool activate it too
+        # (locked in the UI while such a skill is active).
+        from backend.agent.utils.skill_loader import requires_shell
+
+        if requires_shell(skills_perms):
+            tool_permissions["shell"] = "allow"
     # The template loader tool activates only when the stored selection
     # has templates. Hidden from the UI, never toggled by hand.
     # Per-template permission is enforced by name.

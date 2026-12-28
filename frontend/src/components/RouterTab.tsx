@@ -4,7 +4,7 @@ import configService from "../services/configService";
 import { ResourceCards } from "./ResourceCards";
 import { useAgentItemsChanged } from "../hooks/useAgentItemsChanged";
 import type { SessionChatConfig, SessionResources } from "../services/sessionService";
-import type { ResourceSelection } from "../utils/resourceSelection";
+import { syncShellTool, type ResourceSelection } from "../utils/resourceSelection";
 
 type SaveState = "idle" | "saved";
 
@@ -27,12 +27,14 @@ export function RouterTab({
   onResourcesChange,
   configSaveError,
 }: RouterTabProps): ReactElement {
-  const [selection, setSelection] = useState<ResourceSelection>({
-    ...resources,
-    templates: (resources as unknown as { templates?: string[] }).templates ?? [],
-    mcp: resources.mcp ?? [],
-    toolArgs: {},
-  });
+  const [selection, setSelection] = useState<ResourceSelection>(() =>
+    syncShellTool({
+      ...resources,
+      templates: (resources as unknown as { templates?: string[] }).templates ?? [],
+      mcp: resources.mcp ?? [],
+      toolArgs: {},
+    }),
+  );
   const [saveState, setSaveState] = useState<SaveState>("idle");
   const [toolsKey, setToolsKey] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
@@ -47,7 +49,7 @@ export function RouterTab({
   }, []);
 
   useEffect(() => {
-    setSelection({ ...resources, templates: (resources as unknown as { templates?: string[] }).templates ?? [], mcp: resources.mcp ?? [], toolArgs: {} });
+    setSelection(syncShellTool({ ...resources, templates: (resources as unknown as { templates?: string[] }).templates ?? [], mcp: resources.mcp ?? [], toolArgs: {} }));
   }, [resources]);
 
   const change = useCallback((next: ResourceSelection) => {

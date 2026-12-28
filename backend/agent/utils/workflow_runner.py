@@ -839,6 +839,12 @@ class WorkflowRunner:
             tool_perms["skill"] = "allow"
             tool_perms["reference"] = "allow"
             tool_perms["script"] = "allow"
+            # Skills that need shell beyond the script tool activate it
+            # too (locked in the UI while such a skill is active).
+            from backend.agent.utils.skill_loader import requires_shell
+
+            if requires_shell(skill_perms):
+                tool_perms["shell"] = "allow"
         parameters: dict = {}
         pr = get_agent_parameters(agent_name)
         if pr.get("status") == "success":

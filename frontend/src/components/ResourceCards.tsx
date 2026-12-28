@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type ReactElement } from "react";
 import { ChevronDown, ChevronRight, Lock, X } from "lucide-react";
 import configService, { type McpServerStatus, type ToolInfo } from "../services/configService";
 import type { ResourceKind, ResourceSelection } from "../utils/resourceSelection";
-import { lockedSkillsForTools, syncRagTool, syncTaskTool } from "../utils/resourceSelection";
+import { lockedSkillsForTools, lockedToolsForSkills, syncRagTool, syncShellTool, syncTaskTool } from "../utils/resourceSelection";
 
 interface Option {
   name: string;
@@ -256,7 +256,7 @@ function Picker({ id, label, showOptionalLabel, hint, options, picked, loading, 
             <span
               key={`locked-${name}`}
               className="inline-flex items-center gap-1 rounded-full border border-app-border bg-app-bg px-2 py-0.5 text-xs text-app-text-secondary"
-              title="Bloqueada: se activa con la tool elegida"
+              title="Bloqueada: se activa automáticamente"
             >
               <Lock size={11} />
               {name}
@@ -341,7 +341,8 @@ export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled =
    */
   const emit = (next: ResourceSelection): void => {
     const withRag = kinds.includes("rag") ? syncRagTool(next) : next;
-    onChange(kinds.includes("agentes") ? syncTaskTool(withRag) : withRag);
+    const withShell = syncShellTool(withRag);
+    onChange(kinds.includes("agentes") ? syncTaskTool(withShell) : withShell);
   };
 
   /**
@@ -388,6 +389,7 @@ export function ResourceCards({ kinds, selection, onChange, idPrefix, disabled =
           hint="Tools existentes que tiene que usar. Abrí cada una para indicar sus argumentos."
           options={toolOptions}
           picked={pickedTools}
+          lockedPicked={lockedToolsForSkills(selection.skills).filter((n) => !pickedTools.includes(n))}
           loading={loading}
           disabled={disabled}
           onChange={(names) => {

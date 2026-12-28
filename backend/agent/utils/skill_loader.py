@@ -25,6 +25,8 @@ from backend.agent.utils.error_logger import log_error
 logger = logging.getLogger(__name__)
 
 from backend.agent.permissions import (
+    dict_to_ruleset,
+    evaluate,
     filter_skills,
     get_skill_permissions,
 )
@@ -52,7 +54,8 @@ def _parse_frontmatter_line(line: str, key: str) -> str | None:
 def _parse_frontmatter(content: str) -> dict[str, str]:
     """Parse the YAML frontmatter block of a SKILL.md file.
 
-    Both values are plain strings (triggers is a comma-separated list).
+    Both values are plain strings (triggers is a comma-separated list) and
+    both are top-level keys, at the same level as ``description``.
 
     Args:
         content: Text of the SKILL.md file.
@@ -62,7 +65,6 @@ def _parse_frontmatter(content: str) -> dict[str, str]:
     """
     result: dict[str, str] = {}
     in_frontmatter = False
-    in_metadata = False
 
     for line in content.splitlines():
         if line.strip() == "---":
@@ -76,26 +78,15 @@ def _parse_frontmatter(content: str) -> dict[str, str]:
         if not in_frontmatter:
             continue
 
-        # Check for metadata block start
-        if line.strip().startswith("metadata:"):
-            in_metadata = True
+        # Only top-level keys: indented lines belong to a nested block
+        # (e.g. metadata:) and are not read.
+        if not line or line[0].isspace():
             continue
 
-        # If we were in metadata, check sub-keys
-        if in_metadata:
-            # A line that is not indented means we left metadata
-            if line and not line[0].isspace():
-                in_metadata = False
-            else:
-                val = _parse_frontmatter_line(line, "triggers")
-                if val is not None:
-                    result["triggers"] = val
-                continue
-
-        # Top-level keys
-        val = _parse_frontmatter_line(line, "description")
-        if val is not None:
-            result["description"] = val
+        for key in ("description", "triggers"):
+            val = _parse_frontmatter_line(line, key)
+            if val is not None:
+                result[key] = val
 
     return result
 
@@ -258,6 +249,35 @@ def parse_skill_md(path: str) -> tuple[str, str]:
         body = content.strip()
 
     return body, reference_guide
+
+
+# Skills whose work cannot be done with the ``script`` tool alone and also
+# need the ``shell`` tool (e.g. running Node, npm, pandoc). While any of
+# these skills is active, ``shell`` activates automatically and stays
+# locked in the UI. To make another skill require shell, add its name here.
+SHELL_REQUIRED_SKILLS: frozenset[str] = frozenset({"docx", "pdf", "pptx", "xlsx"})
+
+
+def requires_shell(skill_permissions: dict | None) -> bool:
+    """Check whether any active skill requires the ``shell`` tool.
+
+    Args:
+        skill_permissions: Effective skill permissions (skill name → action),
+            or ``None`` when the agent has no skills.
+
+    Returns:
+        ``True`` when at least one active skill is in
+        ``SHELL_REQUIRED_SKILLS``.
+    """
+    if not skill_permissions:
+        return False
+    # Full permission semantics: an explicit deny (or no allow rule) for a
+    # shell-required skill does not activate shell, while a wildcard allow
+    # that enables the skill does.
+    ruleset = dict_to_ruleset(skill_permissions)
+    return any(
+        evaluate(name, "*", ruleset) == "allow" for name in SHELL_REQUIRED_SKILLS
+    )
 
 
 if __name__ == '__main__':

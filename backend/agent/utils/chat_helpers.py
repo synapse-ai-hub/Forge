@@ -28,6 +28,7 @@ from backend.agent.session_config import (
 from backend.agent.utils.db import db_transaction
 from backend.agent.utils.error_logger import log_error
 from backend.agent.utils.queries import load_query
+from backend.agent.utils.skill_loader import requires_shell
 
 logger = logging.getLogger(__name__)
 
@@ -122,6 +123,10 @@ def resolve_direct_agent_config(
             tool_permissions["skill"] = "allow"
             tool_permissions["reference"] = "allow"
             tool_permissions["script"] = "allow"
+        # Skills that cannot be served by the script tool alone also activate
+        # shell automatically (locked in the UI while the skill is active).
+        if requires_shell(skill_permissions):
+            tool_permissions["shell"] = "allow"
         return tool_permissions, skill_permissions, template_permissions, parameters
 
     tool_permissions: dict[str, Any] = {
@@ -152,6 +157,10 @@ def resolve_direct_agent_config(
         tool_permissions["skill"] = "allow"
         tool_permissions["reference"] = "allow"
         tool_permissions["script"] = "allow"
+    # Skills that cannot be served by the script tool alone also activate
+    # shell automatically (locked in the UI while the skill is active).
+    if requires_shell(skill_permissions):
+        tool_permissions["shell"] = "allow"
     if resources.get("templates"):
         tool_permissions["template"] = "allow"
     template_permissions = {

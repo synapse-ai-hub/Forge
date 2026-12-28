@@ -442,18 +442,24 @@ class ResourceCommandsMixin:
             data = res.model_dump(mode="json") if res is not None else {f: [] for f in _RESOURCE_FIELDS}
             for f, vals in fields.items():
                 data[f] = vals
-            data["tools"] = self._sync_task_tool(
-                self._sync_rag_tool(data.get("tools"), data.get("rag")),
-                data.get("agentes"),
+            data["tools"] = self._sync_shell_tool(
+                self._sync_task_tool(
+                    self._sync_rag_tool(data.get("tools"), data.get("rag")),
+                    data.get("agentes"),
+                ),
+                data.get("skills"),
             )
             cfg.agent_resources[cfg.target.name] = SessionResources.model_validate(data)
             return f"agente {cfg.target.name}"
         data = cfg.resources.model_dump(mode="json")
         for f, vals in fields.items():
             data[f] = vals
-        data["tools"] = self._sync_task_tool(
-            self._sync_rag_tool(data.get("tools"), data.get("rag")),
-            data.get("agentes"),
+        data["tools"] = self._sync_shell_tool(
+            self._sync_task_tool(
+                self._sync_rag_tool(data.get("tools"), data.get("rag")),
+                data.get("agentes"),
+            ),
+            data.get("skills"),
         )
         cfg.resources = SessionResources.model_validate(data)
         return "router"
@@ -496,6 +502,30 @@ class ResourceCommandsMixin:
         names = [t for t in names if t != "task"]
         if isinstance(agentes, list) and any(isinstance(a, str) and a for a in agentes):
             names.append("task")
+        return names
+
+    @staticmethod
+    def _sync_shell_tool(tools: object, skills: object) -> list[str]:
+        """Ensure the ``shell`` tool while a shell-required skill is picked.
+
+        Mirrors the UI behavior: while such a skill (e.g. ``docx``) is
+        active, ``shell`` is active and locked. Without one, ``shell``
+        stays a normal hand-pickable tool, so manual picks are preserved.
+
+        Args:
+            tools: Current tools list (anything else is dropped).
+            skills: Current skills list.
+
+        Returns:
+            The tools list with ``shell`` ensured when required.
+        """
+        names = [t for t in tools if isinstance(t, str)] if isinstance(tools, list) else []
+        if isinstance(skills, list) and skills:
+            from backend.agent.utils.skill_loader import requires_shell
+
+            perms = {s: "allow" for s in skills if isinstance(s, str)}
+            if requires_shell(perms) and "shell" not in names:
+                names.append("shell")
         return names
 
     @staticmethod

@@ -318,10 +318,13 @@ def backend_python_env() -> dict[str, str]:
 
     The folder of the backend's Python comes first in ``PATH``, so ``python
     script.py`` runs with the same interpreter (and libraries) as the backend.
+    The root of the project goes in ``SYNAPSE_PROJECT_ROOT`` so a skill script
+    can locate the project's files without hardcoding a path.
 
     Returns:
         A copy of the environment variables.
     """
     env = dict(os.environ)
     env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
+    env["SYNAPSE_PROJECT_ROOT"] = str(Path(__file__).resolve().parents[3])
     return env

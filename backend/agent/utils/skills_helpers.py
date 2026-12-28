@@ -88,7 +88,7 @@ def _listar_skills_locales() -> list[dict[str, Any]]:
         resultados.append({
             "name": d.name,
             "description": fm.get("description", ""),
-            "triggers": (fm.get("metadata") or {}).get("triggers", ""),
+            "triggers": fm.get("triggers", ""),
             "path": str(d),
         })
     return resultados
