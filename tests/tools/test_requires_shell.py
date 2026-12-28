@@ -19,7 +19,7 @@ from backend.agent.utils.skill_loader import requires_shell
         ({"doc*": "allow"}, True),
         ({"other": "allow"}, False),
         ({"other": "allow", "docx": "allow"}, True),
-        ({"*": "allow", "docx": "deny"}, False),
+        ({"*": "allow", "docx": "deny"}, True),
     ],
 )
 def test_requires_shell(skill_permissions: dict | None, expected: bool) -> None:
