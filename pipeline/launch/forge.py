@@ -52,6 +52,7 @@ BACKEND_EXCLUDED_FILES: set[str] = {
 # Only keep .md/.txt inside these relative paths
 BACKEND_KEEP_MD_TXT_PATHS: set[str] = {
     "agent/prompts",
+    "agent/seeds/skills",
 }
 
 
@@ -280,6 +281,36 @@ def _build_frontend(repo_path: str) -> None:
         sys.exit(1)
 
     _log(f"Frontend built: {dist_dir}")
+
+
+# ---------------------------------------------------------------------------
+# Step 1b: Install backend node dependencies (used by the agent skills)
+# ---------------------------------------------------------------------------
+def _install_backend_node(repo_path: str) -> None:
+    """Run ``npm install`` in the repo's backend directory.
+
+    The agent skills (docx, ...) require Node packages installed in
+    ``backend/node_modules``.
+
+    Args:
+        repo_path: Path of the repository.
+    """
+    backend_dir = Path(repo_path) / "backend"
+
+    if not (backend_dir / "package.json").is_file():
+        _log("No backend/package.json found — skipping npm install.", err=True)
+        return
+
+    _log("Running npm install in backend/ ...")
+    subprocess.run(
+        "npm install --omit=dev",
+        cwd=str(backend_dir),
+        check=True,
+        capture_output=True,
+        text=True,
+        shell=True,
+    )
+    _log("Backend node dependencies installed.")
 
 
 # ---------------------------------------------------------------------------
@@ -644,7 +675,7 @@ def build(
         The path to the generated zip file, or None if the build failed.
     """
     repo_path = str(Path(repo_path).resolve())
-    total_steps = 7 if not skip_frontend else 6
+    total_steps = 8 if not skip_frontend else 7
     final_zip: Path | None = None
     build_dir = Path(repo_path) / BUILD_DIR_NAME
 
@@ -670,18 +701,23 @@ def build(
             _step(current_step, total_steps, "Build frontend (npm run build)")
             _build_frontend(repo_path)
 
-        # Step 2 — Compile backend (optional)
+        # Step 2 — Install backend node dependencies (agent skills)
+        current_step += 1
+        _step(current_step, total_steps, "Install backend node dependencies (npm install)")
+        _install_backend_node(repo_path)
+
+        # Step 3 — Compile backend (optional)
         if compile_backend:
             current_step += 1
             _step(current_step, total_steps, "Compile backend to .pyc")
             _compile_backend(repo_path)
 
-        # Step 3 — Clean backend copy
+        # Step 4 — Clean backend copy
         current_step += 1
         _step(current_step, total_steps, "Create clean backend copy")
         _clean_backend_copy(repo_path, compiled=compile_backend)
 
-        # Step 4 — Setup embedded Python (download, pip, deps)
+        # Step 5 — Setup embedded Python (download, pip, deps)
         if use_embed:
             current_step += 1
             _step(current_step, total_steps, "Setup embedded Python + dependencies")
@@ -689,17 +725,17 @@ def build(
         else:
             _log("Using existing venv (--no-embed).")
 
-        # Step 5 — Generate launcher
+        # Step 6 — Generate launcher
         current_step += 1
         _step(current_step, total_steps, "Generate launcher and build executable")
         launcher_path = _generate_launcher(repo_path, exe_name)
 
-        # Step 6 — Build executable
+        # Step 7 — Build executable
         current_step += 1
         _step(current_step, total_steps, "Build executable with PyInstaller")
         exe_path = _build_executable(repo_path, launcher_path, exe_name)
 
-        # Step 7 — Create zip & cleanup
+        # Step 8 — Create zip & cleanup
         current_step += 1
         _step(current_step, total_steps, "Package distribution zip")
         zip_path = _build_zip(repo_path, exe_path, exe_name)

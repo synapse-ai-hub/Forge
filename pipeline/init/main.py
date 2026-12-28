@@ -1,4 +1,4 @@
-"""Orchestrates the full init pipeline (steps 1-11).
+"""Orchestrates the full init pipeline (steps 1-12).
 
 If any step fails, the entire target directory is removed so the user
 starts from a clean slate on the next attempt.
@@ -17,6 +17,7 @@ from .venv_handler import setup_venv, install_requirements, run_ddl_setup, run_s
 from .config_handler import save_config
 from .logo_handler import handle_logo
 from .placeholder_handler import replace_all_placeholders
+from .libreoffice_handler import ensure_libreoffice
 
 
 def run(
@@ -36,7 +37,7 @@ def run(
         config: Pre-collected configuration dict (from GUI). When ``None``
             the pipeline prompts via terminal.
         on_step: Optional callback ``on_step(done, total)`` invoked after
-            each of the 11 steps (used by the GUI progress bar).
+            each of the 12 steps (used by the GUI progress bar).
     """
     target = Path(target_dir).resolve()
     created_dir = False
@@ -57,39 +58,49 @@ def run(
             done: Number of the finished step (1-based).
         """
         if on_step is not None:
-            on_step(done, 11)
+            on_step(done, 12)
+
+    # Console mode (no config provided) can prompt the user; the GUI
+    # provides a config and runs on a worker thread, where prompting
+    # would block invisibly.
+    interactive = config is None
 
     try:
         # Step 1: User input
         if config is None:
-            print("\n[1/11] User input ...")
+            print("\n[1/12] User input ...")
             config = get_user_input()
         else:
-            print("\n[1/11] Using provided configuration ...")
+            print("\n[1/12] Using provided configuration ...")
         _report(1)
 
         # Step 2: Download & extract template
-        print("\n[2/11] Downloading & extracting template ...")
+        print("\n[2/12] Downloading & extracting template ...")
         extract_template(target)
         _report(2)
 
         # Step 3: Create virtual environment
-        print("\n[3/11] Creating virtual environment ...")
+        print("\n[3/12] Creating virtual environment ...")
         venv_path = setup_venv(target, config["repo"])
         _report(3)
 
         # Step 4: Install Python requirements
-        print("\n[4/11] Installing Python requirements ...")
+        print("\n[4/12] Installing Python requirements ...")
         install_requirements(venv_path, target)
         _report(4)
 
         # Step 5: npm install
-        print("\n[5/11] Installing npm dependencies ...")
+        print("\n[5/12] Installing npm dependencies ...")
         _run_npm_install(target)
         _report(5)
 
-        # Step 6: Copy logos
-        print("\n[6/11] Copying logos ...")
+        # Step 6: LibreOffice (optional, QA only)
+        print("\n[6/12] Checking LibreOffice (optional, QA only) ...")
+        ensure_libreoffice(interactive=interactive)
+        _report(6)
+
+        # Step 7: Copy logos
+        print("\n[7/12] Copying logos ...")
         company_logo_dest = target / "frontend" / "src" / "assets" / "logo_empresa.png"
         company_logo_root = target / "src" / "logo_empresa.png"
         company_src = config.get("logo", {}).get("path")
@@ -106,33 +117,33 @@ def run(
             print("  WARNING: no logos provided, skipping")
         client_logo_dest = target / "frontend" / "src" / "assets" / "logo_cliente.png"
         handle_logo(config, client_logo_dest, config_key="logo_cliente")
-        _report(6)
-
-        # Step 7: Generate .ico from client logo
-        print("\n[7/11] Generating favicon (.ico) ...")
-        _run_generate_ico(venv_path, client_logo_dest)
         _report(7)
 
-        # Step 8: Extract colors from client logo
-        print("\n[8/11] Resolving colors ...")
-        _resolve_colors(config, client_logo_dest)
+        # Step 8: Generate .ico from client logo
+        print("\n[8/12] Generating favicon (.ico) ...")
+        _run_generate_ico(venv_path, client_logo_dest)
         _report(8)
 
-        # Step 9: Save user config (colors already in dict)
-        print("\n[9/11] Saving configuration ...")
-        save_config(target, config)
+        # Step 9: Extract colors from client logo
+        print("\n[9/12] Resolving colors ...")
+        _resolve_colors(config, client_logo_dest)
         _report(9)
 
-        # Step 10: Replace placeholders
-        print("\n[10/11] Replacing placeholders ...")
-        replace_all_placeholders(target, config)
+        # Step 10: Save user config (colors already in dict)
+        print("\n[10/12] Saving configuration ...")
+        save_config(target, config)
         _report(10)
 
-        # Step 11: Initialize database schema (ddl_setup)
-        print("\n[11/11] Initializing database schema (ddl_setup) and help collection ...")
+        # Step 11: Replace placeholders
+        print("\n[11/12] Replacing placeholders ...")
+        replace_all_placeholders(target, config)
+        _report(11)
+
+        # Step 12: Initialize database schema (ddl_setup)
+        print("\n[12/12] Initializing database schema (ddl_setup) and help collection ...")
         run_ddl_setup(target, venv_path)
         run_seed_collections(target, venv_path)
-        _report(11)
+        _report(12)
 
     except Exception as exc:
         print(f"\n  ERROR: Init failed at step — {exc}")
@@ -168,26 +179,36 @@ def _cleanup(target: Path, created_dir: bool) -> None:
 
 
 def _run_npm_install(target: Path) -> None:
-    """Run ``npm install`` in the frontend directory.
+    """Run ``npm install`` in the frontend and backend directories.
 
     Args:
         target: Project root directory.
     """
-    frontend_dir = target / "frontend"
-    if not (frontend_dir / "package.json").is_file():
-        print("  WARNING: package.json not found, skipping npm install")
+    for folder in ("frontend", "backend"):
+        _run_npm_install_in(target / folder)
+
+
+def _run_npm_install_in(directory: Path) -> None:
+    """Run ``npm install`` in one directory that holds a package.json.
+
+    Args:
+        directory: Directory with the package.json.
+    """
+    if not (directory / "package.json").is_file():
+        print(f"  WARNING: {directory.name}/package.json not found, skipping npm install")
         return
 
+    print(f"  Installing npm dependencies in {directory.name}/ ...")
     try:
         subprocess.run(
             "npm install",
-            cwd=str(frontend_dir),
+            cwd=str(directory),
             shell=True,
             check=True,
         )
-        print("  npm install completed")
+        print(f"  npm install completed in {directory.name}/")
     except subprocess.CalledProcessError as exc:
-        print(f"  WARNING: npm install failed (exit code {exc.returncode})")
+        print(f"  WARNING: npm install failed in {directory.name}/ (exit code {exc.returncode})")
     except FileNotFoundError:
         print("  WARNING: npm not found, skipping npm install")
 

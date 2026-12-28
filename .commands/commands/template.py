@@ -40,7 +40,7 @@ def _ignore_backend(directory: str, names: list[str]) -> set[str]:
     Returns:
         The names to skip.
     """
-    ignored = {n for n in names if n == "__pycache__"}
+    ignored = {n for n in names if n in ("node_modules", "__pycache__")}
     if Path(directory).name == "agent_db":
         ignored |= _AGENT_DB_FILES & set(names)
     return ignored

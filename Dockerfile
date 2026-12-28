@@ -22,6 +22,16 @@ ENV VITE_MODE=$VITE_MODE \
 RUN npm run build
 
 # ==============================================================================
+# Stage 1b — Build backend node dependencies (used by the agent skills)
+# ==============================================================================
+FROM node:20-alpine AS backend-node
+
+WORKDIR /app/backend
+
+COPY backend/package*.json ./
+RUN npm install --omit=dev
+
+# ==============================================================================
 # Stage 2a — Backend base (shared code, config, no frontend yet)
 # ==============================================================================
 FROM python:3.12-slim AS backend-base
@@ -34,12 +44,15 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
        curl \
+       nodejs \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY backend/ ./backend/
+
+COPY --from=backend-node /app/backend/node_modules ./backend/node_modules
 
 # Copy local ~/.config/synapseForge into /root/.config/synapseForge during build
 RUN mkdir -p /root/.config/synapseForge

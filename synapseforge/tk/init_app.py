@@ -120,7 +120,7 @@ class InitApp:
         self.result: Optional[Dict[str, Any]] = None
         self._running = False
         self._current_step = 0
-        self._total_steps = 11
+        self._total_steps = 12
         self._spin_index = 0
 
         # Crear la ventana
