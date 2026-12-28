@@ -5,7 +5,7 @@ Este documento contiene funcionalidades avanzadas de procesamiento de PDF, ejemp
 ## Biblioteca pypdfium2 
 
 ### Panorama general
-pypdfium2 es un binding de Python para PDFium (la biblioteca PDF de Chromium). Es excelente para renderizado rápido de PDF, generación de imágenes, y sirve como reemplazo de PyMuPDF.
+pypdfium2 es un binding de Python para PDFium (la biblioteca PDF de Chromium). Es excelente para renderizado rápido de PDF y generación de imágenes.
 
 ### Renderizar PDF a imágenes
 ```python
