@@ -5,7 +5,6 @@ import logging
 import re
 
 import httpx
-import html2text
 
 from backend.agent.utils.contract import make_error_response, make_success_response, zero_usage
 from backend.agent.utils.error_logger import log_error
@@ -74,21 +73,20 @@ class WebfetchMixin:
 
                 # Markdown
                 try:
+                    from markdownify import markdownify as to_markdown
 
-                    converter = html2text.HTML2Text()
-                    converter.body_width = 0
-                    md = converter.handle(content)
+                    md = to_markdown(content, heading_style="atx")
                     return make_success_response(
                         message="Content fetched successfully.",
                         data=md,
                         usage=zero_usage(),
                     )
-                except ImportError as e:
-                    log_error(str(e), source="tools.py:webfetch(html2text)")
+                except Exception as e:
+                    log_error(str(e), source="tools.py:webfetch(markdownify)")
                     # Fallback: strip tags
                     text = re.sub(r"<[^>]+>", "", content)
                     return make_success_response(
-                        message="Content fetched successfully (html2text not available, using text fallback).",
+                        message="Content fetched successfully (markdownify not available, using text fallback).",
                         data=text,
                         usage=zero_usage(),
                     )

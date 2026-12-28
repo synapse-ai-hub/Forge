@@ -374,12 +374,10 @@ async def fetch_url_content(url: str) -> tuple[str, str]:
             raise ValueError("Demasiadas redirecciones al fetchear la URL.")
 
     try:
-        import html2text
+        from markdownify import markdownify as to_markdown
 
-        converter = html2text.HTML2Text()
-        converter.body_width = 0
-        text = converter.handle(html)
-    except ImportError:
+        text = to_markdown(html, heading_style="atx")
+    except Exception:
         text = re.sub(r"<[^>]+>", " ", html)
         text = re.sub(r"\s+", " ", text).strip()
 

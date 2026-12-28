@@ -26,7 +26,7 @@ openpyxl>=3.1.0
 
 # --- Web Search ---
 ddgs>=7.0.0
-html2text>=2024.2.26
+markdownify>=1.2.0
 httpx>=0.28.0
 requests>=2.31.0
 
@@ -48,26 +48,12 @@ cryptography>=42.0.0
 reportlab>=4.0
 python-pptx>=1.0.0
 
-# --- docx skill scripts (seeds/skills/docx) ---
+# --- Skills (seeds/skills: docx, pdf, pptx, xlsx) ---
 defusedxml>=0.7.1
 lxml>=4.9.0
-pypandoc-binary>=1.17
 pymupdf>=1.24.0
-
-# --- pdf skill scripts (seeds/skills/pdf) ---
 pypdf>=5.0.0
 pdfplumber>=0.11.0
-pandas>=2.2.0
-
-# --- pptx skill scripts (seeds/skills/pptx) ---
-python-pptx>=1.0.0
-Pillow>=10.0.0
-defusedxml>=0.7.1
-lxml>=4.9.0
-pymupdf>=1.24.0
-
-# --- xlsx skill scripts (seeds/skills/xlsx) ---
-openpyxl>=3.1.0
 pandas>=2.2.0
 markitdown>=0.1.0
 
