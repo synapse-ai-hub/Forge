@@ -8,6 +8,78 @@
 
 ---
 
+## [0.1.3.dev0](https://github.com/synapse-ai-hub/synapseForge/compare/v0.1.25.dev3...0.1.3.dev0) (2026-12-28)
+
+### Añadido
+
+- Cuatro nuevas skills de documentos: docx, pdf, pptx y xlsx con capacidades de creación y manipulación completas
+- Creador de templates de documentos por tipo con interfaz propia y selección por agente/sesión ([#64](https://github.com/synapse-ai-hub/synapseForge/pull/64))
+- RAG como tool automática con parámetros YAML y habilidad/reference
+- System de resumen: porcentaje automático, indicador de frustración, inclusión en traces, botón de porcentaje en auto, y modal de cancelación con conservación de respuesta parcial
+- Preferencias de usuario: inyección en prompts de subagentes, área de texto multilínea, formato y tamaño consistente con modales de referencia, sección MANDATORY de correcciones repetidas
+- UI: botón de copiar en mensajes de usuario, selector de máximo de iteraciones, max_tokens, vinculación de URL en referencias
+- Probar habilidades y tests de skills integrados en pipeline
+
+### Corregido
+
+- Verificación de licencias y archivo NOTICE en pipeline de CI
+- Remoción de mención de PyMuPDF de guía
+- Cambio de dependencias por licencia: markown, skills y requirements (eliminación de duplicados y no usadas)
+- Actualización de packages node y límite de iteraciones por turno
+- Inputs editables: porcentaje de resumen y ventana de contexto/iteraciones máximas
+- Sufijo de cancelación en runtime al terminar el stream
+- Frontend: index servido con no-cache para evitar bundles viejos
+- Resumen siempre en contexto con los últimos n-1 turnos
+- Cierre de bloques en chat y creadores para todos los proveedores
+- Latencia no registrada en creadores
+- Borrado y actualización de proveedores
+- Fecha de email en hora local
+- Validación de nombres en creadores
+- Bloques que no cerraban en chat y creadores
+- Tokens de tools en la fila del mensaje (traza)
+- Error de LLM: solo se guarda y muestra mensaje amigable, nunca parcial
+- Tool para cargar skills de documentos
+- Colapsables no se cierran al arrastrar selección
+- Rag: reasoning en UI = valor enviado al backend
+- Rag: una consulta por llamada pasa a sección MANDATORY
+- Rag: regla de una consulta por llamada en rag/search_memory/search_help y prompt en search_memory
+- Rag: usage de tokens de las tools llega a la fila del mensaje (traza)
+- Rag: ante error de LLM se guarda y muestra solo el mensaje amigable, nunca el parcial
+- Rate limits en rag con capa gratis de embeddings y modal de referencias URL
+- Mover botones de resumen fuera del desplegable
+- Borrado de DB vectorial y referencias al borrar sesión
+- Scroll al cargar conversaciones
+- Visualización de tools de MCPs
+- Bloqueo de resumen en sesión nueva sin mensajes
+- Enlaces en referencias URL
+- Colapsables no se cierran al arrastrar seleccionando (duplicate fix)
+- Lógica de guardado de preferencias cuando usuario muestra frustración
+- Guardar_preferencias va antes de agentes en subagent_prompt, igual que en system_prompt
+- guardar_preferencias.jinja incluida en subagent_prompt.jinja
+- Rag.jinja versión 0.0.2 (2026-12-23)
+
+### Cambiado
+
+- Actualización de diccionario de datos y diagrama E/R
+- Regeneración de template de proyecto (3 actualizaciones desde dev3)
+- Eliminación de tool docs_create por refactor
+- Refactor: cambios de templates de documentos de Jinja a YAML
+- Habilidades de documentos como seed + auto-activación por tool
+- Pipeline de instalación y launch, requirements y Docker modificados
+- Configuración de chat, agentes y recursos por sesión
+- Réplica de la UI vía endpoints reales
+- Adjuntos en los 4 creadores y visibles en línea con borrado en cascada
+- Métricas y facturación con vistas por uso y costo
+- Agenda eliminada y unificada en el creador de workflows
+
+### Seguridad
+
+- Actualización de dependencias vulnerables
+- Claves de proveedor cifradas
+- Permisos denegados por defecto
+
+---
+
 ## [0.1.25.dev3](https://github.com/synapse-ai-hub/synapseForge/compare/v0.1.25.dev2...v0.1.25.dev3) (2026-12-17)
 
 ### Añadido
