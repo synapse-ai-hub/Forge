@@ -1,0 +1,139 @@
+synapseForge
+Copyright 2026 SYNAPSE AI SAS
+
+This product is licensed under the Apache License, Version 2.0. See the
+LICENSE file for the full terms.
+
+This product includes third-party software components, listed below with
+the license declared by each component's maintainers. The full license
+text of every component ships with the component itself (in its package
+metadata) and is reproduced here by reference, not by copy. This NOTICE
+file is for informational purposes only and does not modify any license.
+
+Regenerate and verify this inventory at any time with:
+
+    python pipeline/launch/check_licenses.py
+
+CI runs the same check on every pull request that touches a dependency
+manifest (.github/workflows/license-check.yml).
+
+---------------------------------------------------------------------------
+Third-party components — Python packages (requirements.txt)
+---------------------------------------------------------------------------
+
+anthropic        Apache Software License
+anyio            MIT License
+black            MIT License
+chromadb         Apache Software License
+cryptography     Apache-2.0 OR BSD-3-Clause
+ddgs             MIT License
+defusedxml       Python Software Foundation License
+fastapi          MIT License
+google-genai     Apache 2.0
+httpx            BSD-3-Clause
+jinja2           BSD License
+lxml             BSD-3-Clause
+markdownify      MIT License
+markitdown       MIT License
+mcp              MIT License
+mypy             MIT License
+ollama           MIT License
+openai           Apache 2.0
+openpyxl         MIT License
+pandas           BSD-3-Clause
+pdf2image        MIT License
+pdfminer.six     MIT License
+pdfplumber       MIT License
+Pillow           MIT-CMU License (HPND)
+playwright       Apache 2.0
+pre-commit       MIT License
+pydantic         MIT License
+pypdf            BSD-3-Clause
+pypdfium2        BSD-3-Clause / Apache-2.0 (see special notes)
+pytesseract      Apache Software License
+pytest           MIT License
+python-docx      MIT License
+python-dotenv    BSD-3-Clause
+python-multipart Apache 2.0
+python-pptx      MIT License
+pyyaml           MIT License
+reportlab        BSD License
+requests         Apache Software License
+ruff             MIT License
+starlette        BSD-3-Clause
+typesafe-sdk     MIT License
+uvicorn          BSD-3-Clause
+
+---------------------------------------------------------------------------
+Third-party components — Node packages (package.json)
+---------------------------------------------------------------------------
+
+@radix-ui/react-avatar        MIT License
+@radix-ui/react-dialog        MIT License
+@radix-ui/react-separator     MIT License
+@radix-ui/react-slot          MIT License
+@tailwindcss/vite             MIT License
+@types/dompurify              MIT License
+@types/node                   MIT License
+@types/react                  MIT License
+@types/react-dom              MIT License
+@vitejs/plugin-react-swc      MIT License
+class-variance-authority      Apache 2.0
+clsx                          MIT License
+docx                          MIT License
+dompurify                     Apache-2.0 OR MPL-2.0 (dual licensed;
+                                  distributed here under Apache-2.0)
+katex                         MIT License
+lucide-react                  ISC License
+marked                        MIT License
+mermaid                       MIT License
+pdf-lib                       MIT License
+pdfjs-dist                    Apache 2.0
+postcss                       MIT License
+pptxgenjs                     MIT License
+react                         MIT License
+react-dom                     MIT License
+react-icons                   MIT License
+recharts                      MIT License
+sharp                         Apache 2.0 (see special notes)
+source-map-js                 BSD-3-Clause
+tailwind-merge                MIT License
+tailwindcss                   MIT License
+typescript                    Apache 2.0
+vite                          MIT License
+
+---------------------------------------------------------------------------
+Special license notes
+---------------------------------------------------------------------------
+
+PyInstaller (build tool only)
+  Licensed under GPL-2.0-or-later WITH Bootloader-exception. The
+  bootloader exception grants unlimited permission to link or embed the
+  compiled bootloader into other programs and distribute the resulting
+  executables without GPL restrictions, so applications bundled with
+  PyInstaller keep their own license. Modifying PyInstaller's own source
+  code falls under the GPL. PyInstaller is used solely as a build tool;
+  it is not part of this project's runtime code.
+
+pypdfium2 / PDFium
+  The pypdfium2 Python bindings are available under Apache-2.0 /
+  BSD-3-Clause. PDFium itself is available under a BSD-style license.
+  Various other open-source licenses apply to dependencies bundled with
+  PDFium; per the PDFium licensing terms, they must be shipped with
+  binary distributions. The pypdfium2 wheels include those license texts
+  (``BUILD_LICENSES/`` directory), which travel with the installed
+  package and therefore with any distribution that embeds it.
+
+sharp / libvips
+  sharp is licensed under Apache-2.0. Its native dependency libvips is
+  available under LGPL-3.0-or-later and is linked dynamically via the
+  prebuilt binaries, which ship their own THIRD-PARTY-NOTICES file.
+  Staying on the prebuilt binaries keeps this distribution compliant
+  under Apache-2.0 for sharp itself; statically linking libvips into a
+  single library would make the combined work LGPL.
+
+External runtime tools (not distributed with this product)
+  Some features shell out to system binaries that are NOT bundled here
+  and keep their own licenses: pandoc, LibreOffice (soffice), Tesseract
+  (OCR) and Poppler (used by pdf2image). Install them separately; their
+  licenses apply only to those tools themselves.

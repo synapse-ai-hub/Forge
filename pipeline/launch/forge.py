@@ -2,7 +2,7 @@
 """synapseForge - Distribution builder for agent repos.
 
 Creates a self-contained zip with compiled backend, frontend, venv,
-launcher executable, .env, LICENSE, and README.
+launcher executable, .env, LICENSE, NOTICE, and README.
 
 Usage:
     python forge.py <repo_path> "<exe_name>" [--compile]
@@ -520,6 +520,7 @@ def _build_zip(repo_path: str, exe_path: Path, exe_name: str) -> Path:
     - python/          (embedded Python + deps)
     - .env             (from repo)
     - LICENSE          (from repo)
+    - NOTICE           (from repo, when present)
     - README.md        (from repo)
 
     Args:
@@ -596,7 +597,14 @@ def _build_zip(repo_path: str, exe_path: Path, exe_name: str) -> Path:
             entry_count += 1
             _log(f"  Added: LICENSE")
 
-        # 7. README.md
+        # 7. NOTICE (third-party attributions, when present)
+        notice_file = repo / "NOTICE"
+        if notice_file.is_file():
+            zf.write(str(notice_file), "NOTICE")
+            entry_count += 1
+            _log(f"  Added: NOTICE")
+
+        # 8. README.md
         readme_file = repo / "README.md"
         if readme_file.is_file():
             zf.write(str(readme_file), "README.md")

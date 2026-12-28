@@ -1,0 +1,45 @@
+name: License Check
+
+on:
+  pull_request:
+    branches: ['main']
+    paths:
+      - 'requirements.txt'
+      - 'backend/package.json'
+      - 'frontend/package.json'
+      - 'pipeline/launch/requirements.txt'
+      - 'pyproject.toml'
+  push:
+    branches: ['main']
+    paths:
+      - 'requirements.txt'
+      - 'backend/package.json'
+      - 'frontend/package.json'
+      - 'pipeline/launch/requirements.txt'
+      - 'pyproject.toml'
+
+jobs:
+  check-licenses:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install --quiet pip setuptools wheel
+
+      - name: Run license audit
+        run: python pipeline/launch/check_licenses.py
+
+      - name: Fail on violations
+        if: failure()
+        run: |
+          echo "License check failed - see output above for details."
+          exit 1
