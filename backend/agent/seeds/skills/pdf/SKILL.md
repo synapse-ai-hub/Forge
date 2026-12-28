@@ -16,7 +16,7 @@ Esta guía cubre las operaciones esenciales de procesamiento de PDF usando bibli
 >
 > Las guías de `references/` se leen con la tool `reference`, pasando `skill="pdf"` y `file="references/<archivo>.md"`.
 >
-> Lo que no es un script de la skill va con la tool `shell`: tu propio `.py` (pypdf, pdfplumber, reportlab o pymupdf) escrito en el workspace y ejecutado con `python archivo.py`, y todo lo de JavaScript (`pdf-lib`, `pdfjs-dist`) con `node`.
+> Lo que no es un script de la skill va con la tool `shell`: tu propio `.py` (pypdf, pdfplumber, reportlab o pypdfium2) escrito en el workspace y ejecutado con `python archivo.py`, y todo lo de JavaScript (`pdf-lib`, `pdfjs-dist`) con `node`.
 >
 > En todos los ejemplos de abajo los nombres de archivo son de mentira: reemplazalos siempre por la ruta absoluta real.
 
@@ -214,19 +214,20 @@ Para texto dibujado en canvas (no objetos Paragraph), ajustá manualmente el tam
 ### Extraer texto de PDFs escaneados
 ```python
 # Requiere el binario de Tesseract instalado en el sistema
-import pymupdf
+import pypdfium2 as pdfium
 import pytesseract
-from PIL import Image
 
-doc = pymupdf.open("<ruta absoluta de scanned.pdf>")
+pdf = pdfium.PdfDocument("<ruta absoluta de scanned.pdf>")
 
 text = ""
-for n, page in enumerate(doc, 1):
-    pix = page.get_pixmap(dpi=200)
-    image = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
-    text += f"Page {n}:\n"
+for n in range(len(pdf)):
+    page = pdf[n]
+    image = page.render(scale=200 / 72).to_pil()
+    page.close()
+    text += f"Page {n + 1}:\n"
     text += pytesseract.image_to_string(image)
     text += "\n\n"
+pdf.close()
 
 print(text)
 ```
@@ -254,16 +255,13 @@ with open("watermarked.pdf", "wb") as output:
 
 ### Extraer imágenes
 ```python
-import pymupdf
+from pypdf import PdfReader
 
-doc = pymupdf.open("<ruta absoluta de input.pdf>")
+reader = PdfReader("<ruta absoluta de input.pdf>")
 
-for n, page in enumerate(doc, 1):
-    for i, img in enumerate(page.get_images(full=True), 1):
-        pix = pymupdf.Pixmap(doc, img[0])
-        if pix.n > 4:  # CMYK → RGB
-            pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
-        pix.save(f"<carpeta de salida>/p{n}_{i}.png")
+for n, page in enumerate(reader.pages, 1):
+    for i, img in enumerate(page.images, 1):
+        img.image.save(f"<carpeta de salida>/p{n}_{i}.png")
 ```
 
 ### Protección con contraseña
@@ -292,7 +290,7 @@ with open("encrypted.pdf", "wb") as output:
 | Extraer texto | pdfplumber | `page.extract_text()` |
 | Extraer tablas | pdfplumber | `page.extract_tables()` |
 | Crear PDFs | reportlab | Canvas o Platypus |
-| OCR en PDFs escaneados | pytesseract | Convertir a imagen primero (`pymupdf`) |
+| OCR en PDFs escaneados | pytesseract | Convertir a imagen primero (`pypdfium2`) |
 | Rellenar formularios PDF | pypdf o pdf-lib | Ver `references/formularios.md` |
 
 ## Próximos pasos
@@ -311,6 +309,6 @@ with open("encrypted.pdf", "wb") as output:
 
 Las bibliotecas ya están instaladas en el entorno: no ejecutes `pip install` ni `npm install` para usarlas. Sólo si la importación falla, instalá lo que falte con la tool `shell`.
 
-- Python: `pypdf` · `pdfplumber` · `reportlab` · `pymupdf` · `Pillow` · `pandas` (sólo para exportar tablas a Excel) · `pytesseract` (OCR)
+- Python: `pypdf` · `pdfplumber` · `reportlab` · `pypdfium2` · `Pillow` · `pandas` (sólo para exportar tablas a Excel) · `pytesseract` (OCR)
 - npm: `pdf-lib` · `pdfjs-dist`
 - Binario externo: **Tesseract**, necesario únicamente para OCR de PDFs escaneados. Si no está instalado, las demás operaciones funcionan igual.

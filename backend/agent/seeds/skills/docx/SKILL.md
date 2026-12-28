@@ -111,4 +111,4 @@ El script escribe `comments.xml`, `commentsExtended.xml`, `commentsIds.xml`, `co
 
 ## Dependencias
 
-`docx` (npm, preinstalado — instalalo solo si `require('docx')` falla) · `pandoc` · LibreOffice (`soffice`, para convertir a PDF y aceptar cambios rastreados) · `pymupdf` (Python, para renderizar el PDF a JPG)
+`docx` (npm, preinstalado — instalalo solo si `require('docx')` falla) · `pandoc` · LibreOffice (`soffice`, para convertir a PDF y aceptar cambios rastreados) · `pypdfium2` (Python, para renderizar el PDF a JPG)

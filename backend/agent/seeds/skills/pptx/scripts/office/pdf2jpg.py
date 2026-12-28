@@ -35,21 +35,28 @@ def main() -> int:
         return 1
 
     try:
-        import pymupdf
+        import pypdfium2 as pdfium
     except ImportError:
-        print("Error: pymupdf is not installed (pip install pymupdf)", file=sys.stderr)
+        print("Error: pypdfium2 is not installed (pip install pypdfium2)", file=sys.stderr)
         return 1
 
+    written: list[Path] = []
     try:
         dest.mkdir(parents=True, exist_ok=True)
-        with pymupdf.open(str(src)) as doc:
-            width = len(str(doc.page_count))
-            written: list[Path] = []
-            for index, page in enumerate(doc, start=1):
-                target = dest / f"page-{index:0{width}d}.jpg"
-                page.get_pixmap(dpi=args.dpi).save(str(target))
+        pdf = pdfium.PdfDocument(str(src))
+        try:
+            width = len(str(len(pdf)))
+            for index in range(len(pdf)):
+                page = pdf[index]
+                try:
+                    target = dest / f"page-{index + 1:0{width}d}.jpg"
+                    page.render(scale=args.dpi / 72).to_pil().convert("RGB").save(str(target), "JPEG")
+                finally:
+                    page.close()
                 written.append(target)
-    except (OSError, RuntimeError, ValueError) as exc:
+        finally:
+            pdf.close()
+    except (OSError, RuntimeError, ValueError, pdfium.PdfiumError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 

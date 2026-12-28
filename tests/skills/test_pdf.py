@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import fitz  # pymupdf
 import pytest
+from reportlab.pdfgen import canvas
 
 from conftest import (
     all_py_scripts,
@@ -45,11 +45,9 @@ def test_all_python_scripts_compile():
 
 def _make_pdf(tmp_path: Path) -> Path:
     pdf = tmp_path / "in.pdf"
-    doc = fitz.open()
-    page = doc.new_page()
-    page.insert_text((72, 72), "Hola mundo PDF de prueba")
-    doc.save(str(pdf))
-    doc.close()
+    c = canvas.Canvas(str(pdf))
+    c.drawString(72, 720, "Hola mundo PDF de prueba")
+    c.save()
     return pdf
 
 

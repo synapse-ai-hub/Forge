@@ -205,17 +205,24 @@ def convert_to_images(pptx_path: Path, temp_dir: Path) -> list[Path]:
         raise RuntimeError(f"PDF conversion failed: {detail}" if detail else "PDF conversion failed")
 
     try:
-        import pymupdf
+        import pypdfium2 as pdfium
     except ImportError:
-        raise RuntimeError("pymupdf is not installed (pip install pymupdf)")
+        raise RuntimeError("pypdfium2 is not installed (pip install pypdfium2)")
 
     try:
-        with pymupdf.open(str(pdf_path)) as doc:
-            width = len(str(doc.page_count))
-            for index, page in enumerate(doc, start=1):
-                target = temp_dir / f"slide-{index:0{width}d}.jpg"
-                page.get_pixmap(dpi=CONVERSION_DPI).save(str(target))
-    except (OSError, RuntimeError, ValueError) as exc:
+        pdf = pdfium.PdfDocument(str(pdf_path))
+        try:
+            width = len(str(len(pdf)))
+            for index in range(len(pdf)):
+                page = pdf[index]
+                try:
+                    target = temp_dir / f"slide-{index + 1:0{width}d}.jpg"
+                    page.render(scale=CONVERSION_DPI / 72).to_pil().convert("RGB").save(str(target), "JPEG")
+                finally:
+                    page.close()
+        finally:
+            pdf.close()
+    except (OSError, RuntimeError, ValueError, pdfium.PdfiumError) as exc:
         raise RuntimeError(f"Image conversion failed: {exc}") from exc
 
     return sorted(temp_dir.glob("slide-*.jpg"))

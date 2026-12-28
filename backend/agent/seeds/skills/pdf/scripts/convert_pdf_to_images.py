@@ -1,7 +1,7 @@
 import os
 import sys
 
-import pymupdf
+import pypdfium2 as pdfium
 
 
 def convert_pdf_to_images(pdf_path, output_dir, max_dim=1000):
@@ -19,17 +19,25 @@ def convert_pdf_to_images(pdf_path, output_dir, max_dim=1000):
         os.makedirs(output_dir, exist_ok=True)
 
         image_paths = []
-        with pymupdf.open(pdf_path) as doc:
-            for index, page in enumerate(doc, start=1):
-                scale = 200 / 72
-                longest = max(page.rect.width, page.rect.height) * scale
-                if longest > max_dim:
-                    scale *= max_dim / longest
-                pixmap = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale))
-                image_path = os.path.join(output_dir, f"page_{index}.png")
-                pixmap.save(image_path)
+        pdf = pdfium.PdfDocument(pdf_path)
+        try:
+            for index in range(len(pdf)):
+                page = pdf[index]
+                try:
+                    scale = 200 / 72
+                    width, height = page.get_size()
+                    longest = max(width, height) * scale
+                    if longest > max_dim:
+                        scale *= max_dim / longest
+                    image = page.render(scale=scale).to_pil()
+                finally:
+                    page.close()
+                image_path = os.path.join(output_dir, f"page_{index + 1}.png")
+                image.save(image_path)
                 image_paths.append(image_path)
-                print(f"Saved page {index} as {image_path} (size: {pixmap.width}x{pixmap.height})")
+                print(f"Saved page {index + 1} as {image_path} (size: {image.width}x{image.height})")
+        finally:
+            pdf.close()
 
         print(f"Converted {len(image_paths)} pages to PNG images")
         return image_paths

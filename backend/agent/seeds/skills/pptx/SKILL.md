@@ -265,5 +265,5 @@ Convertí presentaciones a imágenes individuales de slide para inspección visu
 Las bibliotecas ya están instaladas en el entorno: no ejecutes `pip install` ni `npm install` para usarlas. Sólo si la importación o el require fallan, instalá lo que falte con la tool `shell`.
 
 - npm: `pptxgenjs` · `sharp` · `react` · `react-dom` · `react-icons` (se requieren desde `<SYNAPSE_PROJECT_ROOT>/backend/node_modules`)
-- Python: `python-pptx`, `Pillow`, `defusedxml`, `lxml` (slide_text, thumbnail, clean, validate, add_slide, unpack, pack) · `pymupdf` (renderizar PDF a JPG en `thumbnail.py` y `office/pdf2jpg.py`)
+- Python: `python-pptx`, `Pillow`, `defusedxml`, `lxml` (slide_text, thumbnail, clean, validate, add_slide, unpack, pack) · `pypdfium2` (renderizar PDF a JPG en `thumbnail.py` y `office/pdf2jpg.py`)
 - Binario externo: LibreOffice (`soffice`), sólo para QA visual / conversión a PDF; `soffice.py` lo busca en el PATH y en las rutas de instalación por defecto de Windows. Si no está, crear con pptxgenjs, leer, validar y editar el paquete funcionan igual.

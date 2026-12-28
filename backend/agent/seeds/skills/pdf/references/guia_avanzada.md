@@ -590,17 +590,18 @@ qpdf --replace-input corrupted.pdf
 ### Problemas de extracción de texto
 ```python
 # Fallback a OCR para PDFs escaneados
-import pymupdf
+import pypdfium2 as pdfium
 import pytesseract
-from PIL import Image
 
 def extract_text_with_ocr(pdf_path):
     text = ""
-    with pymupdf.open(pdf_path) as doc:
-        for page in doc:
-            pix = page.get_pixmap(dpi=200)
-            image = Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
-            text += pytesseract.image_to_string(image)
+    pdf = pdfium.PdfDocument(pdf_path)
+    for n in range(len(pdf)):
+        page = pdf[n]
+        image = page.render(scale=200 / 72).to_pil()
+        page.close()
+        text += pytesseract.image_to_string(image)
+    pdf.close()
     return text
 ```
 
