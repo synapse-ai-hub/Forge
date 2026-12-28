@@ -46,6 +46,8 @@ def make_field_dict(field, field_id):
 
 def get_field_info(reader: PdfReader):
     fields = reader.get_fields()
+    if fields is None:
+        return []
 
     field_info_by_id = {}
     possible_radio_names = set()

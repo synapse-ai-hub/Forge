@@ -179,8 +179,7 @@ def _recalc_with_profile(filename, abs_path, copy, timeout, profile_dir: Path):
 
     before = _stamp(copy)
 
-    cmd = [
-        "soffice",
+    args = [
         "--headless",
         "--norestore",
         f"-env:UserInstallation={profile_url}",
@@ -188,16 +187,14 @@ def _recalc_with_profile(filename, abs_path, copy, timeout, profile_dir: Path):
         copy,
     ]
 
-    if platform.system() == "Linux" and shutil.which("timeout"):
-        cmd = ["timeout", str(timeout)] + cmd
-    elif platform.system() == "Darwin" and has_gtimeout():
-        cmd = ["gtimeout", str(timeout)] + cmd
-
     timed_out = f"LibreOffice timed out after {timeout}s; formulas were NOT recalculated. Re-run with a longer timeout."
 
     try:
-        result = subprocess.run(
-            cmd, capture_output=True, text=True, env=get_soffice_env(), timeout=timeout + 15
+        result = run_soffice(
+            args,
+            capture_output=True,
+            text=True,
+            timeout=timeout + 15,
         )
     except subprocess.TimeoutExpired:
         return {"error": timed_out}

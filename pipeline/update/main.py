@@ -9,13 +9,14 @@ keep or delete the backup.
 from __future__ import annotations
 
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 
 from ..init.template_handler import extract_template
 from ..init.config_handler import load_config, save_colors
 from ..init.placeholder_handler import replace_all_placeholders
-from ..init.venv_handler import run_ddl_setup, run_seed_collections
+from ..init.venv_handler import run_ddl_setup, run_seed_collections, install_requirements, get_venv_python
 
 
 def _smart_merge(backup_path: str, target_path: str) -> None:
@@ -107,6 +108,31 @@ def _cleanup_backup(backup_dir: Path) -> None:
     if project_backup.exists():
         shutil.rmtree(project_backup)
         print(f"  Backup removed: {project_backup}")
+
+
+def _run_npm_install_in(directory: Path) -> None:
+    """Run ``npm install`` in one directory that holds a package.json.
+
+    Args:
+        directory: Directory with the package.json.
+    """
+    if not (directory / "package.json").is_file():
+        print(f"  WARNING: {directory.name}/package.json not found, skipping npm install")
+        return
+
+    print(f"  Installing npm dependencies in {directory.name}/ ...")
+    try:
+        subprocess.run(
+            "npm install",
+            cwd=str(directory),
+            shell=True,
+            check=True,
+        )
+        print(f"  npm install completed in {directory.name}/")
+    except subprocess.CalledProcessError as exc:
+        print(f"  WARNING: npm install failed in {directory.name}/ (exit code {exc.returncode})")
+    except FileNotFoundError:
+        print("  WARNING: npm not found, skipping npm install")
 
 
 def run_update(target_dir: str) -> None:
@@ -223,6 +249,15 @@ def run_update(target_dir: str) -> None:
         venv_path = target / f".{repo_name}"
         run_ddl_setup(target, venv_path)
         run_seed_collections(target, venv_path)
+
+        print("\n[7/7] Installing/updating dependencies ...")
+        if venv_path.is_dir():
+            install_requirements(venv_path, target)
+        else:
+            print("  WARNING: virtual env not found, skipping pip install")
+
+        for folder in ("frontend", "backend"):
+            _run_npm_install_in(target / folder)
 
     except Exception as exc:
         # ── Failure: restore from backup ──────────────────────────────
