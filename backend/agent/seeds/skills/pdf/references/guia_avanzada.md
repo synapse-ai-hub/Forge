@@ -1,3 +1,4 @@
+<!-- Modified by SYNAPSE AI SAS from Anthropic's pdf skill (Apache-2.0). See NOTICE and LICENSE.txt in this folder. -->
 # Referencia avanzada de procesamiento de PDF
 
 Este documento contiene funcionalidades avanzadas de procesamiento de PDF, ejemplos detallados y bibliotecas adicionales que no están cubiertas en las instrucciones principales de la skill.

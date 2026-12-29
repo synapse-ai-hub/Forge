@@ -1,0 +1,25 @@
+xlsx skill — attribution and change notice
+================================================
+
+This skill is adapted from Anthropic's `xlsx` skill, originally
+published at https://github.com/anthropics/skills/tree/main/skills/xlsx
+and used here under the Apache License, Version 2.0. The full license
+text ships with this skill in LICENSE.txt. Anthropic's skills became
+Apache-2.0 on 2026-11-06 (anthropics/skills PR #2146, commit 2c5958e);
+this adaptation was added in December 2026.
+
+Copyright notices of the original work are retained as provided
+upstream (see LICENSE.txt). This project claims no endorsement by
+Anthropic; Anthropic is named only to describe the origin of this work.
+
+Changes made by SYNAPSE AI SAS for synapseForge:
+  - Translation of the skill documentation to Spanish.
+  - Adaptation to synapseForge agent tools (`script`, `shell`,
+    `reference`, `template`) and absolute workspace paths.
+  - Integration with synapseForge document templates (YAML) and its
+    file-extraction / conversion pipeline (LibreOffice, OCR) where
+    applicable.
+
+Modified files carry a prominent notice stating they were changed by
+SYNAPSE AI SAS (frontmatter `license:` field and heading notice in
+SKILL.md, header comments in scripts and reference documents).

@@ -1,3 +1,4 @@
+# Modified by SYNAPSE AI SAS from Anthropic's xlsx skill (Apache-2.0). See NOTICE and LICENSE.txt in this folder.
 """Find chart XML that PowerPoint refuses or repairs.
 
 Detection only: more than one repair is usually valid, and only the author knows

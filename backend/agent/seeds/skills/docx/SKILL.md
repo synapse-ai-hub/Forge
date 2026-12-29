@@ -2,9 +2,14 @@
 name: docx
 description: "Crear, leer, editar y manipular documentos de Word (.docx) y plantillas (.dotx): generar documentos con formato (encabezados, tablas de contenido, tablas, listas, imágenes, números de página, membretes), extraer o reorganizar contenido, buscar y reemplazar, cambios rastreados y comentarios. No usar para PDFs, planillas de cálculo ni Google Docs."
 triggers: Word doc, word document, .docx, .dotx, documento de Word, plantilla de Word, reporte, memo, carta, informe, cambios rastreados, comentarios, buscar y reemplazar
+license: Complete terms in LICENSE.txt
+metadata:
+  adapted-from: "Anthropic docx skill (github.com/anthropics/skills), Apache-2.0"
+  modified-by: "SYNAPSE AI SAS for synapseForge - see NOTICE in this folder"
 ---
 
 # Creación, edición y análisis de DOCX
+
 
 Un `.docx` es un archivo ZIP de archivos XML. Elige tu enfoque según la tarea:
 

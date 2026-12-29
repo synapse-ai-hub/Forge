@@ -8,7 +8,7 @@ Usage:
     python forge.py <repo_path> "<exe_name>" [--compile]
 
 Example:
-    python forge.py D:\\ia-san-juan\\4_reinas "<cliente>nombre_cliente</cliente>"
+    python forge.py ./my-agent-project "<cliente>nombre_cliente</cliente>"
 """
 
 from __future__ import annotations
@@ -1198,8 +1198,8 @@ def main() -> None:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog=(
             "Examples:\n"
-            "  python forge.py D:\\ia-san-juan\\4_reinas \"<cliente>nombre_cliente</cliente>\"\n"
-            "  python forge.py /home/user/my-repo \"Mi App\" --skip-frontend\n"
+            "  python forge.py ./my-agent-project \"<cliente>nombre_cliente</cliente>\"\n"
+            "  python forge.py ./my-repo \"Mi App\" --skip-frontend\n"
         ),
     )
     parser.add_argument(

@@ -1,3 +1,4 @@
+# Modified by SYNAPSE AI SAS from Anthropic's pdf skill (Apache-2.0). See NOTICE and LICENSE.txt in this folder.
 """Report whether a PDF has fillable form fields.
 
 Usage: python check_fillable_fields.py <input.pdf>

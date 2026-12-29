@@ -1,3 +1,4 @@
+<!-- Modified by SYNAPSE AI SAS from Anthropic's pdf skill (Apache-2.0). See NOTICE and LICENSE.txt in this folder. -->
 **CRÍTICO: DEBÉS completar estos pasos en orden. No saltees directo a escribir código.**
 
 Si necesitás rellenar un formulario PDF, primero verificá si el PDF tiene campos de formulario rellenables. Ejecutá este script desde el directorio de este archivo:

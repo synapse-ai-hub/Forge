@@ -1,3 +1,4 @@
+# Modified by SYNAPSE AI SAS from Anthropic's pptx skill (Apache-2.0). See NOTICE and LICENSE.txt in this folder.
 """Add a slide to a PPTX: duplicate an existing slide or instantiate a layout.
 
 Does all of the package bookkeeping, so the deck stays valid:

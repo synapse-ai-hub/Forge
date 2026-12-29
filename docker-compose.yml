@@ -23,7 +23,7 @@ services:
       target: ${SYNAPSEFORGE_BACKEND_TARGET:-backend-only}
       additional_contexts:
         - agent_db=${SYNAPSEFORGE_AGENT_DB_CONTEXT:-.}
-        - user_config=${SYNAPSEFORGE_USER_CONFIG_CONTEXT:-C:\Users\Leonardo\.config\synapseForge}
+        - user_config=${SYNAPSEFORGE_USER_CONFIG_CONTEXT:-.config/synapseForge}
     ports:
       - "8080:8080"
     restart: unless-stopped

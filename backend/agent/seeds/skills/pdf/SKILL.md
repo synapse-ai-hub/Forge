@@ -2,9 +2,14 @@
 name: pdf
 description: "Leer y manipular archivos PDF: extraer texto y tablas, fusionar, dividir, rotar páginas, agregar marcas de agua, cifrar y descifrar, extraer imágenes, hacer OCR de PDFs escaneados, crear PDFs nuevos y rellenar formularios PDF."
 triggers: archivo .pdf, leer o extraer texto o tablas de un PDF, fusionar o combinar PDFs, dividir un PDF, rotar páginas, agregar marca de agua, crear un PDF, rellenar un formulario PDF, cifrar o descifrar un PDF, extraer imágenes de un PDF, OCR de un PDF escaneado
+license: Complete terms in LICENSE.txt
+metadata:
+  adapted-from: "Anthropic pdf skill (github.com/anthropics/skills), Apache-2.0"
+  modified-by: "SYNAPSE AI SAS for synapseForge - see NOTICE in this folder"
 ---
 
 # Guía de procesamiento de PDF
+
 
 ## Panorama general
 

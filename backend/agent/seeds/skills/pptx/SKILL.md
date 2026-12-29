@@ -2,9 +2,14 @@
 name: pptx
 description: "Crear, leer, editar y analizar presentaciones de PowerPoint (.pptx) y plantillas (.potx): armar decks y pitch decks con pptxgenjs (temas, layouts, secciones, gráficos, notas del orador), extraer texto, editar o combinar slides, usar una plantilla como base y validar el resultado. No usar para documentos de Word, PDFs ni planillas de cálculo."
 triggers: deck, slides, diapositivas, presentación, pitch deck, archivo .pptx, archivo .potx, crear una presentación, leer o extraer texto de un .pptx, editar una presentación, combinar o dividir slides, plantilla de PowerPoint, layout, notas del orador, comentarios
+license: Complete terms in LICENSE.txt
+metadata:
+  adapted-from: "Anthropic pptx skill (github.com/anthropics/skills), Apache-2.0"
+  modified-by: "SYNAPSE AI SAS for synapseForge - see NOTICE in this folder"
 ---
 
 # Creación, edición y análisis de PPTX
+
 
 Un `.pptx` es un archivo ZIP de archivos XML. Elegí tu enfoque según la tarea:
 

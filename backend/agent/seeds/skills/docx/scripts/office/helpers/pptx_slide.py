@@ -1,3 +1,4 @@
+# Modified by SYNAPSE AI SAS from Anthropic's docx skill (Apache-2.0). See NOTICE and LICENSE.txt in this folder.
 """Find the slide-XML defects known or predicted to make PowerPoint refuse or repair the file.
 
 Schema errors are picked by a denylist over lxml's messages, so an unrecognised

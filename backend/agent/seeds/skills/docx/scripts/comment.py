@@ -1,3 +1,4 @@
+# Modified by SYNAPSE AI SAS from Anthropic's docx skill (Apache-2.0). See NOTICE and LICENSE.txt in this folder.
 """Add comments to a DOCX document.
 
 Accepts either an unpacked directory OR a .docx/.dotx file directly.

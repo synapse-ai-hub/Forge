@@ -1,3 +1,4 @@
+# Modified by SYNAPSE AI SAS from Anthropic's pdf skill (Apache-2.0). See NOTICE and LICENSE.txt in this folder.
 import json
 import sys
 

@@ -1,3 +1,4 @@
+# Modified by SYNAPSE AI SAS from Anthropic's docx skill (Apache-2.0). See NOTICE and LICENSE.txt in this folder.
 """Render every page of a PDF to a JPG image.
 
 Used to look at a rendered document: convert the .docx to PDF with

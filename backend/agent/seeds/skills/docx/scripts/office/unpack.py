@@ -1,3 +1,4 @@
+# Modified by SYNAPSE AI SAS from Anthropic's docx skill (Apache-2.0). See NOTICE and LICENSE.txt in this folder.
 """Unpack an OOXML package (.docx/.dotx/.pptx/.xlsx) into a directory.
 
 Safe extraction: symlink entries and entries that escape the destination

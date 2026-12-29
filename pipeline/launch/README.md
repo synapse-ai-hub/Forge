@@ -150,7 +150,7 @@ El zip no preserva `~/.config/synapseForge/`. Para que el cliente tenga los mism
 
 1. En dev, verificar `~/.config/synapseForge/` (`agents/`, `skills/`, `tools/`, `workflows/`, `knowledge/`, `mcp.json`, `config.json`).
 2. Copiar esas carpetas y archivos junto al zip por cualquier vía. Incluir `knowledge/` si usa RAG.
-3. En el cliente, pegarlos en su ruta local: Windows `C:\Users\<cliente>\.config\synapseForge\`, Linux `~/.config/synapseForge/`. No copiar `.secret_key` ni `agent.db`.
+3. En el cliente, pegarlos en su ruta local: Windows `%USERPROFILE%\.config\synapseForge\`, Linux `~/.config/synapseForge/`. No copiar `.secret_key` ni `agent.db`.
 4. Descomprimir el zip, ejecutar el `.exe` y cargar las API keys desde Configuración → Providers.
 
 ---

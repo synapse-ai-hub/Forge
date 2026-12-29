@@ -78,4 +78,7 @@ tests/creators/reports/
 # Pruebas embeddings
 *.ipynb
 
+# Forge download cache (embedded Python zip is re-downloaded on demand)
+pipeline/launch/.cache/
+
 

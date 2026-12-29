@@ -1,3 +1,4 @@
+# Modified by SYNAPSE AI SAS from Anthropic's xlsx skill (Apache-2.0). See NOTICE and LICENSE.txt in this folder.
 """
 Validator for tracked changes in Word documents.
 

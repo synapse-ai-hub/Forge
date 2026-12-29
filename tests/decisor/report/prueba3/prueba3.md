@@ -152,7 +152,7 @@ Si tenés disponible la herramienta `search_memory`, usala cuando el usuario pre
 10/10/2026 21:35
 
 ## Directorio temporal
-C:\Users\Leonardo\.config\synapseForge\temp
+.config/synapseForge/temp
 ## Tools disponibles
 ```json
 [

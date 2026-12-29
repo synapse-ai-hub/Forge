@@ -1,3 +1,4 @@
+# Modified by SYNAPSE AI SAS from Anthropic's pptx skill (Apache-2.0). See NOTICE and LICENSE.txt in this folder.
 """Print each slide of a .pptx, .pptm, .potx or .ppsx as markdown under `<!-- Slide number: N -->`.
 
 Title, text, tables, chart data, picture alt text and speaker notes; shapes top to bottom.

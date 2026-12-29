@@ -2,9 +2,14 @@
 name: xlsx
 description: "Crear, leer, editar y manipular planillas de cálculo (.xlsx, .xlsm, .xltx, .csv, .tsv): agregar columnas, computar fórmulas, dar formato, armar gráficos, limpiar datos tabulares y convertir entre formatos tabulares. No usar si el entregable principal es un documento de Word, un reporte HTML, un script Python suelto ni una integración con Google Sheets."
 triggers: xlsx, xlsm, xltx, csv, tsv, planilla, planilla de cálculo, spreadsheet, hoja de cálculo, excel, archivo de excel, workbook, abrir planilla, crear planilla, editar planilla, fórmula, fórmula de excel, gráfico de excel, modelo financiero, presupuesto, proyección, valoración
+license: Complete terms in LICENSE.txt
+metadata:
+  adapted-from: "Anthropic xlsx skill (github.com/anthropics/skills), Apache-2.0"
+  modified-by: "SYNAPSE AI SAS for synapseForge - see NOTICE in this folder"
 ---
 
 # Creación, edición y análisis de XLSX
+
 
 Un `.xlsx` es un paquete OOXML. Elige tu enfoque según la tarea:
 

@@ -101,6 +101,19 @@ html2text (transitive, via markitdown)
   for the html2text component itself; review those terms before
   redistributing a modified combination.
 
+Anthropic document skills (adapted, Apache-2.0)
+  The seed skills `docx`, `pdf`, `pptx` and `xlsx`
+  (backend/agent/seeds/skills/) are adaptations of Anthropic's skills
+  of the same names, originally published at
+  https://github.com/anthropics/skills and licensed under the Apache
+  License, Version 2.0 (each skill folder ships its upstream
+  LICENSE.txt plus a NOTICE naming the source and describing the
+  changes SYNAPSE AI SAS made for synapseForge: Spanish translation
+  and adaptation to this agent's tools and document-template system).
+  Modified files carry prominent notices stating they were changed.
+  Anthropic is named only to describe the origin of the work; no
+  endorsement is implied.
+
 External runtime tools (not distributed with this product)
   The following system binaries are NOT bundled here; features locate and
   shell out to them on the user's machine, and their licenses apply only

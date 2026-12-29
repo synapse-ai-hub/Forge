@@ -21,11 +21,11 @@ class ListDirMixin:
                 dict with ``{status, message, data, usage}``.
             """
             try:
-                # Normalize path: on Windows, drive-relative paths like "D:/" or "D:"
+                # Normalize path: on Windows, drive-relative paths like "<drive>:/" or "<drive>:"
                 # resolve to the current working directory on that drive, not the root.
-                # We need to explicitly convert them to the actual root "D:\\".
+                # We need to explicitly convert them to the actual drive root.
                 if os.name == "nt":
-                    # Match "D:/" or "D:" (drive letter + optional slash)
+                    # Match "<drive>:/" or "<drive>:" (drive letter + optional slash)
                     if re.match(r'^[A-Za-z]:/?$', path):
                         search = path.rstrip("/") + "\\"
                     else:

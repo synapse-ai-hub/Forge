@@ -1,3 +1,4 @@
+# Modified by SYNAPSE AI SAS from Anthropic's pptx skill (Apache-2.0). See NOTICE and LICENSE.txt in this folder.
 """Print the absolute path of the project's Node ``node_modules`` folder.
 
 The app passes the root of the project in ``SYNAPSE_PROJECT_ROOT`` to every

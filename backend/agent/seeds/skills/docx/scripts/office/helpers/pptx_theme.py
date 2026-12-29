@@ -1,3 +1,4 @@
+# Modified by SYNAPSE AI SAS from Anthropic's docx skill (Apache-2.0). See NOTICE and LICENSE.txt in this folder.
 """Find masters sharing a theme part in the way PowerPoint refuses to open.
 
 Reports only; the fix is to move <p:notesMasterIdLst> back to directly after
