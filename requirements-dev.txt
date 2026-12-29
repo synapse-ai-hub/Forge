@@ -1,0 +1,9 @@
+# synapseForge - Development/test dependencies
+# Install: pip install -r requirements-dev.txt
+# NOT installed into the distributed product (see forge.py / NOTICE).
+
+# --- Testing ---
+pytest>=9.0.0
+
+# --- Browser-based creator evals (evals/run_creator_evals.py only) ---
+playwright>=1.55.0

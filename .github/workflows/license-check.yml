@@ -5,18 +5,50 @@ on:
     branches: ['main']
     paths:
       - 'requirements.txt'
+      - 'requirements-dev.txt'
       - 'backend/package.json'
+      - 'backend/package-lock.json'
       - 'frontend/package.json'
+      - 'frontend/package-lock.json'
       - 'pipeline/launch/requirements.txt'
+      - 'pipeline/launch/check_licenses.py'
+      - 'pipeline/launch/forge.py'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'docker/collect_licenses.py'
       - 'pyproject.toml'
+      - 'template/requirements.txt'
+      - 'template/requirements-dev.txt'
+      - 'template/backend/package.json'
+      - 'template/backend/package-lock.json'
+      - 'template/frontend/package.json'
+      - 'template/frontend/package-lock.json'
+      - 'THIRD_PARTY_NOTICES.md'
+      - 'NOTICE'
   push:
     branches: ['main']
     paths:
       - 'requirements.txt'
+      - 'requirements-dev.txt'
       - 'backend/package.json'
+      - 'backend/package-lock.json'
       - 'frontend/package.json'
+      - 'frontend/package-lock.json'
       - 'pipeline/launch/requirements.txt'
+      - 'pipeline/launch/check_licenses.py'
+      - 'pipeline/launch/forge.py'
+      - 'Dockerfile'
+      - '.dockerignore'
+      - 'docker/collect_licenses.py'
       - 'pyproject.toml'
+      - 'template/requirements.txt'
+      - 'template/requirements-dev.txt'
+      - 'template/backend/package.json'
+      - 'template/backend/package-lock.json'
+      - 'template/frontend/package.json'
+      - 'template/frontend/package-lock.json'
+      - 'THIRD_PARTY_NOTICES.md'
+      - 'NOTICE'
 
 jobs:
   check-licenses:
@@ -36,10 +68,4 @@ jobs:
         run: pip install --quiet pip setuptools wheel
 
       - name: Run license audit
-        run: python pipeline/launch/check_licenses.py
-
-      - name: Fail on violations
-        if: failure()
-        run: |
-          echo "License check failed - see output above for details."
-          exit 1
+        run: python pipeline/launch/check_licenses.py --strict --check-notices THIRD_PARTY_NOTICES.md

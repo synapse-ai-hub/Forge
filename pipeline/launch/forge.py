@@ -24,9 +24,11 @@ import tempfile
 import urllib.error
 import urllib.request
 import zipfile
+from collections.abc import Iterator
 from datetime import datetime
 from pathlib import Path
 from string import Template
+from typing import Any
 
 
 # ---------------------------------------------------------------------------
@@ -393,11 +395,16 @@ def _clean_backend_copy(repo_path: str, *, compiled: bool) -> Path:
                 _log(f"  Excluding: {rel / fname}")
                 continue
 
-            # For .md and .txt: only keep if in prompts/ or allowed paths
+            # For .md and .txt: only keep if in prompts/ or allowed paths,
+            # or if the file is a license/notice file (e.g. inside
+            # node_modules) which must travel with redistributed code.
             if fname.endswith((".md", ".txt")):
                 rel_str = str(rel.as_posix())
-                keep = any(rel_str.startswith(allowed) for allowed in BACKEND_KEEP_MD_TXT_PATHS)
-                if not keep:
+                upper: str = fname.upper()
+                is_license_file: bool = upper.startswith(
+                    ("LICENSE", "LICENCE", "NOTICE", "COPYING", "THIRD-PARTY", "COPYRIGHT")
+                )
+                if not is_license_file and not rel_str.startswith(BACKEND_KEEP_MD_TXT_PATHS):
                     _log(f"  Excluding: {rel / fname}")
                     continue
 
@@ -508,6 +515,397 @@ def _build_executable(repo_path: str, launcher_path: str, exe_name: str) -> Path
 
 
 # ---------------------------------------------------------------------------
+# Step 5a: Artifact license bundle + SBOM (from what actually ships)
+# ---------------------------------------------------------------------------
+_LICENSE_FILE_PREFIXES: tuple[str, ...] = (
+    "LICENSE", "LICENCE", "COPYING", "NOTICE", "THIRD-PARTY", "COPYRIGHT",
+)
+
+
+def _is_license_filename(name: str) -> bool:
+    """Check whether a file name looks like a license/notice file.
+
+    Args:
+        name: The bare file name to classify (no directory part).
+
+    Returns:
+        ``True`` when the upper-cased name starts with one of
+        ``_LICENSE_FILE_PREFIXES``.
+    """
+    return name.upper().startswith(_LICENSE_FILE_PREFIXES)
+
+
+def _is_pypi_license_path(dist_info: Path, path: Path) -> bool:
+    """Check whether a file inside ``*.dist-info`` is a license text.
+
+    Args:
+        dist_info: The ``*.dist-info`` directory the file belongs to.
+        path: The file path, inside ``dist_info``.
+
+    Returns:
+        ``True`` for license-named files and for **every** file under a
+        ``licenses/`` directory (whose file names are often the license
+        ids themselves, e.g. pypdfium2's ``BUILD_LICENSES/pdfium.txt``
+        or ``LICENSES/Apache-2.0.txt``, which a name-prefix check
+        would miss).
+    """
+    rel_parts: tuple[str, ...] = path.relative_to(dist_info).parts
+    if any(part.lower() == "licenses" for part in rel_parts[:-1]):
+        return True
+    return _is_license_filename(path.name)
+
+
+_STRONG_COPYLEFT_RE: re.Pattern[str] = re.compile(
+    r"\bAGPL\b|\bSSPL\b|\bBUSL\b|\bGPL\b|\bGPLV\d|\bCC-BY-SA\b"
+    r"|\bGNU GENERAL PUBLIC LICENSE\b"
+)
+
+
+# Components allowed despite a strong-copyleft declaration, with the
+# exception reason kept in lockstep with the note in NOTICE.
+_STRONG_COPYLEFT_EXCEPTIONS: set[str] = {"html2text"}
+
+
+def _strong_copyleft_offenders(
+    components: dict[str, dict[str, Any]],
+) -> list[str]:
+    """Find shipped components declaring strong-copyleft licenses.
+
+    Args:
+        components: SBOM components keyed by package-url, as built by
+            ``_build_artifact_sbom``.
+
+    Returns:
+        Sorted ``"<purl> (<license>)"`` strings for every component
+        that only offers strong-copyleft branches (GPL/AGPL/SSPL/BUSL/
+        CC-BY-SA in every ``OR`` branch). Dual-licensed packages with
+        a permissive branch (e.g. jszip ``MIT OR GPL-3.0``) pass, weak
+        copyleft (LGPL/MPL) does not match (the word-boundary ``GPL``
+        pattern does not fire inside ``LGPL``), long free-form license
+        texts are only judged on their first 120 characters (where a
+        declaration like PyInstaller's starts with its license), and
+        ``_STRONG_COPYLEFT_EXCEPTIONS`` are excluded (documented in
+        NOTICE).
+    """
+    offenders: list[str] = []
+    for purl in sorted(components):
+        comp: dict[str, Any] = components[purl]
+        if str(comp.get("name", "")).lower() in _STRONG_COPYLEFT_EXCEPTIONS:
+            continue
+        for lic in comp.get("licenses", []):
+            expr: str = str(
+                lic.get("expression") or (lic.get("license") or {}).get("name", "")
+            )
+            if not expr:
+                continue
+            window: str = expr if len(expr) <= 120 else expr[:120]
+            branches: list[str] = re.split(r"\s+OR\s+", window.upper())
+            if branches and all(_STRONG_COPYLEFT_RE.search(b) for b in branches):
+                offenders.append(f"{purl} ({expr})")
+    return offenders
+
+
+def _html2text_source_offer_text(dist_info_name: str) -> str:
+    """Build the written source offer for the html2text component.
+
+    Args:
+        dist_info_name: The ``*.dist-info`` directory name, e.g.
+            ``"html2text-2025.4.15.dist-info"``.
+
+    Returns:
+        The text of the ``SOURCE_OFFER.txt`` file placed next to the
+        collected html2text license texts in the bundle.
+    """
+    return (
+        f"{dist_info_name}: html2text (GPL-3.0-or-later, via markitdown)\n"
+        "\n"
+        "This distribution conveys the html2text library, declared by\n"
+        "its maintainers under GPL-3.0-or-later, as a transitive\n"
+        "dependency of markitdown. Its license text is collected next\n"
+        "to this file in THIRD_PARTY_LICENSES/. The complete\n"
+        "corresponding source code is available from the project page\n"
+        "linked on PyPI:\n"
+        "\n"
+        "    https://pypi.org/project/html2text/\n"
+    )
+
+
+def _libvips_source_offer_text(rel_pkg: str) -> str:
+    """Build the written source offer for a conveyed libvips package.
+
+    Args:
+        rel_pkg: The package path inside ``node_modules``, e.g.
+            ``"@img/sharp-libvips-win32-x64"``.
+
+    Returns:
+        The text of the ``LIBVIPS_SOURCE_OFFER.txt`` file placed next
+        to the collected libvips license texts in the bundle.
+    """
+    return (
+        f"{rel_pkg}: libvips binaries (LGPL-3.0-or-later)\n"
+        "\n"
+        "This distribution conveys unmodified prebuilt libvips binaries\n"
+        "as shipped by the sharp-libvips project (separate, replaceable\n"
+        "files; dynamically linked from sharp). libvips is used under\n"
+        "the GNU Lesser General Public License v3.0 or later. The\n"
+        "complete corresponding source code of libvips is available from\n"
+        "the libvips project:\n"
+        "\n"
+        "    https://github.com/libvips/libvips\n"
+        "\n"
+        "and the prebuilt packaging used here from:\n"
+        "\n"
+        "    https://github.com/lovell/sharp-libvips\n"
+        "\n"
+        "GPL and LGPL texts and libvips copyright notices are collected\n"
+        "next to this file in THIRD_PARTY_LICENSES/.\n"
+    )
+
+
+def _iter_node_package_dirs(node_modules: Path) -> Iterator[Path]:
+    """Yield every package directory under a ``node_modules`` tree.
+
+    Args:
+        node_modules: Path of the ``node_modules`` directory to scan.
+
+    Yields:
+        Each direct child directory that contains a ``package.json``,
+        including one level of ``@scope`` directories. Yields nothing
+        when ``node_modules`` does not exist.
+    """
+    if not node_modules.is_dir():
+        return
+    for child in sorted(node_modules.iterdir()):
+        if not child.is_dir():
+            continue
+        if child.name.startswith("@"):
+            for sub in sorted(child.iterdir()):
+                if sub.is_dir() and (sub / "package.json").is_file():
+                    yield sub
+        elif (child / "package.json").is_file():
+            yield child
+
+
+def _npm_license_string(raw: Any) -> str:
+    """Normalize an npm ``license``/``licenses`` field to a string.
+
+    Args:
+        raw: The raw ``package.json`` value: a string, a
+            ``{"type": ...}`` object, a list of such objects, or
+            anything else.
+
+    Returns:
+        The license expression as a string, or an empty string when
+        the package declares no license.
+    """
+    if isinstance(raw, dict):
+        return str(raw.get("type", ""))
+    if isinstance(raw, list):
+        parts: list[str] = [
+            str(i.get("type", "")) if isinstance(i, dict) else str(i)
+            for i in raw
+        ]
+        return " OR ".join(p for p in parts if p)
+    return str(raw or "")
+
+
+def _collect_artifact_licenses(
+    repo: Path, build_dir: Path
+) -> list[tuple[str, Path | str]]:
+    """Collect license texts for everything shipped in the artifact zip.
+
+    Args:
+        repo: Path of the repository being distributed; its
+            ``frontend/node_modules`` tree provides the frontend
+            packages whose code is bundled into ``frontend/dist``.
+        build_dir: The build directory (``__forge_build__``) holding
+            the assembled ``dist/`` tree: the embedded-Python
+            ``site-packages`` and the cleaned backend copy (with its
+            ``node_modules``) live there.
+
+    Returns:
+        ``(arcname, source)`` pairs, where ``source`` is a path to an
+        existing file or, for generated texts (currently only the
+        libvips source offer), the file content itself. Archive names
+        live under ``THIRD_PARTY_LICENSES/pypi/<dist-info>/...`` for
+        Python packages (every file under ``licenses/`` included, such
+        as pypdfium2's ``BUILD_LICENSES``) and under
+        ``THIRD_PARTY_LICENSES/npm-<backend|frontend>/<package>/...``
+        for Node packages. Only license/notice files are collected.
+    """
+    collected: list[tuple[str, Path | str]] = []
+
+    site_packages: Path = build_dir / "dist" / "python" / "Lib" / "site-packages"
+    if site_packages.is_dir():
+        for dist_info in sorted(site_packages.glob("*.dist-info")):
+            for f in sorted(dist_info.rglob("*")):
+                if f.is_file() and _is_pypi_license_path(dist_info, f):
+                    arc: str = (
+                        f"THIRD_PARTY_LICENSES/pypi/{dist_info.name}/"
+                        f"{f.relative_to(dist_info).as_posix()}"
+                    )
+                    collected.append((arc, f))
+            if dist_info.name.lower().startswith("html2text"):
+                offer_arc: str = (
+                    f"THIRD_PARTY_LICENSES/pypi/{dist_info.name}/SOURCE_OFFER.txt"
+                )
+                collected.append(
+                    (offer_arc, _html2text_source_offer_text(dist_info.name))
+                )
+
+    for label, nm_root in (
+        ("backend", build_dir / "dist" / "backend" / "node_modules"),
+        ("frontend", repo / "frontend" / "node_modules"),
+    ):
+        for pkg_dir in _iter_node_package_dirs(nm_root):
+            rel_pkg: str = pkg_dir.relative_to(nm_root).as_posix()
+            for f in sorted(pkg_dir.iterdir()):
+                if f.is_file() and _is_license_filename(f.name):
+                    arc = f"THIRD_PARTY_LICENSES/npm-{label}/{rel_pkg}/{f.name}"
+                    collected.append((arc, f))
+            if "sharp-libvips" in rel_pkg or rel_pkg.startswith("@img/sharp-"):
+                offer_arc: str = (
+                    f"THIRD_PARTY_LICENSES/npm-{label}/{rel_pkg}/"
+                    "LIBVIPS_SOURCE_OFFER.txt"
+                )
+                collected.append((offer_arc, _libvips_source_offer_text(rel_pkg)))
+    return collected
+
+
+def _build_artifact_sbom(repo: Path, build_dir: Path) -> dict[str, Any]:
+    """Build a minimal CycloneDX SBOM from the shipped trees (no network).
+
+    Args:
+        repo: Path of the repository being distributed; its
+            ``frontend/node_modules`` tree is inventoried alongside
+            the backend packages.
+        build_dir: The build directory (``__forge_build__``) holding
+            the assembled ``dist/`` tree with the embedded-Python
+            ``site-packages`` and the cleaned backend copy.
+
+    Returns:
+        A CycloneDX 1.6 document as a dict: one library component per
+        shipped package (direct and transitive), keyed by package-url,
+        with the license string and author exactly as declared in the
+        package's installed metadata.
+    """
+    from email import policy
+    from email.parser import BytesParser
+
+    components: dict[str, dict[str, Any]] = {}
+
+    def add(
+        name: str, version: str, license_str: str, ecosystem: str, author: str = ""
+    ) -> None:
+        """Add one component to the SBOM, deduplicated by package-url.
+
+        Args:
+            name: Package name as declared in its metadata.
+            version: Declared version, or ``""`` when unknown.
+            license_str: Declared license expression, or ``""``.
+            ecosystem: ``"pypi"`` or ``"npm"`` (package-url scheme).
+            author: Declared author/maintainer, or ``""``.
+        """
+        if not name:
+            return
+        purl: str = (
+            f"pkg:{ecosystem}/{name}@{version}"
+            if version
+            else f"pkg:{ecosystem}/{name}"
+        )
+        if purl in components:
+            return
+        comp: dict[str, Any] = {"type": "library", "name": name, "purl": purl}
+        if version:
+            comp["version"] = version
+        if license_str:
+            # SPDX-looking expressions go as-is; anything else as a name.
+            comp["licenses"] = [{"expression": license_str}]
+        if author:
+            comp["properties"] = [{"name": "author", "value": author}]
+        components[purl] = comp
+
+    site_packages: Path = build_dir / "dist" / "python" / "Lib" / "site-packages"
+    if site_packages.is_dir():
+        for dist_info in sorted(site_packages.glob("*.dist-info")):
+            meta_file: Path = dist_info / "METADATA"
+            if not meta_file.is_file():
+                continue
+            try:
+                msg = BytesParser(policy=policy.default).parsebytes(
+                    meta_file.read_bytes()
+                )
+            except Exception:
+                continue
+            license_str: str = (
+                str(msg.get("License-Expression") or "")
+                or str(msg.get("License") or "")
+            )
+            if license_str.lower() in ("unknown", "n/a"):
+                license_str = ""
+            author: str = str(
+                msg.get("Author") or msg.get("Maintainer") or ""
+            )
+            add(str(msg.get("Name") or ""), str(msg.get("Version") or ""),
+                license_str, "pypi", author)
+
+    for nm_root in (
+        build_dir / "dist" / "backend" / "node_modules",
+        repo / "frontend" / "node_modules",
+    ):
+        for pkg_dir in _iter_node_package_dirs(nm_root):
+            try:
+                data: dict[str, Any] = json.loads(
+                    (pkg_dir / "package.json").read_text(encoding="utf-8")
+                )
+            except (json.JSONDecodeError, OSError):
+                continue
+            author_raw: Any = data.get("author")
+            author_name: str
+            if isinstance(author_raw, dict):
+                author_name = str(author_raw.get("name", ""))
+            elif isinstance(author_raw, str):
+                author_name = author_raw
+            else:
+                author_name = ""
+            add(str(data.get("name") or pkg_dir.name),
+                str(data.get("version") or ""),
+                _npm_license_string(data.get("license") or data.get("licenses")),
+                "npm", author_name)
+
+    offenders: list[str] = _strong_copyleft_offenders(components)
+    if offenders:
+        for offender in offenders:
+            _log(f"Strong copyleft in shipped component: {offender}", err=True)
+        _log(
+            "Refusing to build: strong-copyleft transitive dependencies "
+            "found. Replace the dependency or document an exception.",
+            err=True,
+        )
+        sys.exit(1)
+
+    return {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.6",
+        "version": 1,
+        "metadata": {
+            "component": {
+                "type": "application",
+                "name": repo.name,
+                "bom-ref": "synapseforge-artifact",
+            },
+            "note": (
+                "Generated by pipeline/launch/forge.py from the shipped "
+                "embedded-Python site-packages and node_modules trees "
+                "(direct + transitive). License strings are as declared "
+                "by each package."
+            ),
+        },
+        "components": sorted(components.values(), key=lambda c: c["purl"]),
+    }
+
+
+# ---------------------------------------------------------------------------
 # Step 5: Build zip
 # ---------------------------------------------------------------------------
 def _build_zip(repo_path: str, exe_path: Path, exe_name: str) -> Path:
@@ -521,6 +919,8 @@ def _build_zip(repo_path: str, exe_path: Path, exe_name: str) -> Path:
     - .env             (from repo)
     - LICENSE          (from repo)
     - NOTICE           (from repo, when present)
+    - THIRD_PARTY_NOTICES.md (from repo, when present)
+    - THIRD_PARTY_LICENSES/ + sbom.cdx.json (generated from shipped packages)
     - README.md        (from repo)
 
     Args:
@@ -603,6 +1003,31 @@ def _build_zip(repo_path: str, exe_path: Path, exe_name: str) -> Path:
             zf.write(str(notice_file), "NOTICE")
             entry_count += 1
             _log(f"  Added: NOTICE")
+
+        # 7b. THIRD_PARTY_NOTICES.md (committed direct-dependency inventory)
+        notices_inv = repo / "THIRD_PARTY_NOTICES.md"
+        if notices_inv.is_file():
+            zf.write(str(notices_inv), "THIRD_PARTY_NOTICES.md")
+            entry_count += 1
+            _log("  Added: THIRD_PARTY_NOTICES.md")
+
+        # 7c. THIRD_PARTY_LICENSES/ + sbom.cdx.json, generated from the
+        # shipped trees (embedded Python site-packages and node_modules),
+        # covering transitive dependencies and full license texts.
+        build_dir: Path = repo / BUILD_DIR_NAME
+        # Build (and policy-check) the SBOM first: _build_artifact_sbom
+        # exits on strong-copyleft transitives, before anything is added.
+        sbom: dict[str, Any] = _build_artifact_sbom(repo, build_dir)
+        for arcname, src in _collect_artifact_licenses(repo, build_dir):
+            if isinstance(src, Path):
+                zf.write(str(src), arcname)
+            else:  # generated text (e.g. libvips source offer)
+                zf.writestr(arcname, src)
+            entry_count += 1
+        _log("  Added: THIRD_PARTY_LICENSES/ (generated from shipped packages)")
+        zf.writestr("sbom.cdx.json", json.dumps(sbom, indent=2, ensure_ascii=False))
+        entry_count += 1
+        _log(f"  Added: sbom.cdx.json ({len(sbom['components'])} components)")
 
         # 8. README.md
         readme_file = repo / "README.md"

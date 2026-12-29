@@ -34,29 +34,39 @@ def setup_venv(target: Path, repo_name: str) -> Path:
 
 
 def install_requirements(venv_path: Path, target: Path) -> None:
-    """Run ``pip install -r requirements.txt`` inside the venv.
+    """Install the project's dependency files inside the venv.
+
+    This runs in a developer's checkout (``synapseForge init`` /
+    ``synapseForge update``), so it installs both the runtime
+    ``requirements.txt`` and, when present, ``requirements-dev.txt``
+    (test/eval tooling). The distributed artifact does NOT use this
+    function: ``forge.py`` installs only ``requirements.txt`` into
+    the shipped embedded Python.
 
     Args:
         venv_path: Path to the virtual environment root.
-        target: Project root (where ``requirements.txt`` lives).
+        target: Project root (where the requirements files live).
     """
-    req_file = target / "requirements.txt"
-    if not req_file.is_file():
+    req_files: list[Path] = [
+        req_file
+        for req_file in (target / "requirements.txt", target / "requirements-dev.txt")
+        if req_file.is_file()
+    ]
+    if not req_files:
         print("  WARNING: requirements.txt not found, skipping install")
         return
 
-    python = _venv_python(venv_path)
-    result = subprocess.run(
-        [str(python), "-m", "pip", "install", "-r", str(req_file)],
-        capture_output=True,
-        text=True,
-    )
+    python: Path = _venv_python(venv_path)
+    args: list[str] = [str(python), "-m", "pip", "install"]
+    for req_file in req_files:
+        args.extend(["-r", str(req_file)])
+    result = subprocess.run(args, capture_output=True, text=True)
     if result.returncode != 0:
         print(f"  WARNING: pip install failed:\n{result.stderr.strip()}")
         return
 
     # Print last line of pip output (usually "Successfully installed ...")
-    last_line = result.stdout.strip().splitlines()[-1] if result.stdout.strip() else ""
+    last_line: str = result.stdout.strip().splitlines()[-1] if result.stdout.strip() else ""
     if last_line:
         print(f"  {last_line}")
     else:

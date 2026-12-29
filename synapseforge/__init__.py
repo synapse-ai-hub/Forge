@@ -1,3 +1,3 @@
 """synapseForge CLI — scaffold and distribute AI agent projects."""
 
-__version__ = "0.1.3.dev0"
+__version__ = "0.1.3.dev1"

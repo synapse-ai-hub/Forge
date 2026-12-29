@@ -8,6 +8,36 @@
 
 ---
 
+## [0.1.3.dev1](https://github.com/synapse-ai-hub/synapseForge/compare/v0.1.3.dev0...v0.1.3.dev1) (2026-12-29)
+
+### Añadido
+
+- Gobernanza de licencias de terceros: `THIRD_PARTY_NOTICES.md` generado y verificado (dependencias directas por scope runtime/build/dev, versiones exactas desde `package-lock.json` en Node), con CI bloqueante (`--strict` + chequeo de drift contra manifiestos y contra `template/`)
+- Clasificador de licencias SPDX real: paréntesis y precedencia `AND`/`OR`, excepciones `WITH` acotadas, matching por palabra completa (sin falsos positivos por substring), reintentos de red en las consultas a PyPI/npm
+- Distribuciones con bundle legal completo: el zip de Forge y la imagen Docker incluyen `LICENSE`, `NOTICE`, el inventario y `THIRD_PARTY_LICENSES/` con los textos completos de todo lo shipeado (directas y transitivas, desde el árbol instalado) más `sbom.cdx.json` (CycloneDX); el build falla ante transitivas con copyleft fuerte, con la excepción documentada de `html2text` (GPL-3.0, vía markitdown) con textos y oferta de fuente
+- Recolección de licencias de PDFium: se incluyen todos los textos bajo `dist-info/licenses/` (`BUILD_LICENSES/` y `LICENSES/`)
+- `docker/collect_licenses.py`: genera el mismo bundle legal y SBOM dentro de la imagen (incluido el merge del frontend en el target autocontenido)
+- `MANIFEST.in`: el sdist de PyPI incluye `LICENSE`, `NOTICE` y `THIRD_PARTY_NOTICES.md`
+- Tests de licencias en `tests/licenses/` (clasificador, deduplicación con fuentes, drift de template y colectores de artefacto)
+
+### Corregido
+
+- Reasoning: vuelve el `default` para modelos que no exponen default en models.dev
+- Activación/desactivación de shell con skills de documentos
+- `LICENSE`: apéndice de copyright decía `SYNASPE AI SAS`; corregido a `SYNAPSE AI SAS`
+- La copia limpia del backend en Forge ya no descarta archivos `LICENSE`/`NOTICE` dentro de `node_modules` al filtrar `.md`/`.txt`
+- La imagen Docker ahora incluye las licencias y el inventario de terceros (antes solo el zip los llevaba)
+- Notas de licencias especiales reescritas y verificadas contra código: libvips se transporta (obligaciones LGPL, DLL reemplazable y oferta de fuente), PyInstaller como build tool con Bootloader-exception, PDFium en `dist-info/licenses/`, y herramientas externas efectivamente invocadas desde código (LibreOffice, Tesseract, Poppler); pandoc ya no se lista como invocado por el producto
+
+### Cambiado
+
+- `NOTICE` reducido a autoría, licencia del producto y notas especiales; el inventario completo se movió a `THIRD_PARTY_NOTICES.md` (generado, no editable a mano)
+- Dependencias separadas por scope: `requirements.txt` (runtime) y `requirements-dev.txt` (pytest/playwright, solo desarrollo); `synapseForge init` y `update` instalan ambos, mientras que el zip y Docker solo instalan el de runtime — pytest, playwright y PyInstaller ya no se shippean en el Python embebido
+- Template regenerado (`pipeline/template.zip`): `NOTICE` nuevo con tags, ambos requirements, `THIRD_PARTY_NOTICES.md`, `Dockerfile` con bundle de licencias, `docker/collect_licenses.py` y `.dockerignore`
+- Versión `0.1.3.dev0` → `0.1.3.dev1`
+
+---
+
 ## [0.1.3.dev0](https://github.com/synapse-ai-hub/synapseForge/compare/v0.1.25.dev3...0.1.3.dev0) (2026-12-28)
 
 ### Añadido

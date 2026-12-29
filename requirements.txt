@@ -1,4 +1,4 @@
-# <nombre>nombre_proyecto</nombre> - Backend Dependencies
+# synapseForge - Backend Dependencies
 # Install: pip install -r requirements.txt
 
 # --- Web Framework ---
@@ -31,9 +31,6 @@ httpx>=0.28.0
 requests>=2.31.0
 
 
-# --- Distribution ---
-pyinstaller>=6.0.0
-
 # --- Vector DB (RAG) ---
 # Embeddings run on Gemini Embedding via the Google provider (cloud) — no local model needed.
 chromadb>=1.0.0
@@ -56,12 +53,6 @@ pypdf>=5.0.0
 pdfplumber>=0.11.0
 pandas>=2.2.0
 markitdown>=0.1.0
-
-# --- Testing ---
-pytest>=9.0.0
-
-# --- Browser-based creator evals ---
-playwright>=1.55.0
 
 # --- MCP (Model Context Protocol) ---
 mcp>=2.0.0

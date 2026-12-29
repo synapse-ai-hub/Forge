@@ -44,6 +44,7 @@ desktop.ini
 *.pdf
 *.md
 !README.md
+!THIRD_PARTY_NOTICES.md
 !backend/agent/seeds/skills/**/*.md
 
 # Logs

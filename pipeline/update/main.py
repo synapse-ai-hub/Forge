@@ -227,6 +227,7 @@ def run_update(target_dir: str) -> None:
             "docker-compose.yaml",
             "Dockerfile",
             "requirements.txt",
+            "requirements-dev.txt",
         ]
         for fname in smart_merge_files:
             backup_file = backup_project / fname
