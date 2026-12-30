@@ -145,6 +145,49 @@ def _serialize_messages(messages: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def _build_last_turn_text(messages: list[dict[str, Any]], last_turn: int) -> str:
+    """Build the literal last-turn block for the summary prompt.
+
+    Includes only the user message and the final assistant answer of the
+    turn (same document indexed into vector memory), without tools or
+    intermediate steps.
+
+    Args:
+        messages: Messages to summarize.
+        last_turn: Turn number of the last saved turn.
+
+    Returns:
+        The literal block text, or an empty string when nothing is found.
+    """
+    from backend.agent.utils.rag_helpers import build_turn_document, strip_media_data_urls
+
+    user_parts: list[str] = []
+    assistant_text = ""
+    for msg in messages:
+        try:
+            if int(msg.get("turn_number") or 0) != last_turn:
+                continue
+        except (TypeError, ValueError):
+            continue
+        role = str(msg.get("role") or "")
+        content = msg.get("content")
+        if not isinstance(content, str):
+            continue
+        text = content.strip()
+        if not text:
+            continue
+        if role == "user":
+            user_parts.append(text)
+        elif role == "assistant":
+            assistant_text = text
+    if not user_parts and not assistant_text:
+        return ""
+    return build_turn_document(
+        "\n\n".join(user_parts),
+        strip_media_data_urls(assistant_text),
+    )
+
+
 async def _call_summarizer(
     agent: Any,
     *,
@@ -280,9 +323,21 @@ async def _summarize_session_impl(
     if prior_content:
         conversation_text = f"Resumen previo:\n{prior_content}\n\n{conversation_text}"
 
+    last_turn = 0
+    for msg in to_summarize:
+        if str(msg.get("role") or "") not in ("user", "assistant"):
+            continue
+        try:
+            last_turn = max(last_turn, int(msg.get("turn_number") or 0))
+        except (TypeError, ValueError):
+            continue
+    last_turn_text = _build_last_turn_text(to_summarize, last_turn) if last_turn else ""
+
     window = resolve_context_window(provider, model)
     # The system template also occupies window space.
-    system_est = _estimate_tokens(agent.prompt("summary", max_tokens=max_tokens))
+    system_est = _estimate_tokens(
+        agent.prompt("summary", max_tokens=max_tokens, ultimo_turno=last_turn_text)
+    )
     estimated_input = _estimate_tokens(conversation_text) + system_est
     effective_max = max_tokens
     if window:
@@ -290,7 +345,9 @@ async def _summarize_session_impl(
         input_budget = min(estimated_input, max(512, window // 2))
         effective_max = max(512, min(max_tokens, window - input_budget))
 
-    system_text = agent.prompt("summary", max_tokens=effective_max)
+    system_text = agent.prompt(
+        "summary", max_tokens=effective_max, ultimo_turno=last_turn_text
+    )
 
     # Usage of every call (partials included) lands in the records below.
     usage_totals = {
