@@ -80,6 +80,7 @@ from backend.agent.utils.loop_helpers import (
     finalize_cancelled_turn,
     load_context_text,
     rollback_cancelled_turn,
+    rollback_failed_turn,
 )
 from backend.agent.utils.media_content import (
     extract_assistant_media,
@@ -1198,6 +1199,10 @@ class AgentLoop:
                                 yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
                                 yield "data: [DONE]\n\n"
                                 return
+                            if not is_creator:
+                                rollback_failed_turn(
+                                    session_manager, session_id, turn_number
+                                )
                             session_manager.save_message(
                                 session_id, "assistant", content=budget_msg,
                                 model=model, provider=effective_provider,
@@ -1274,6 +1279,10 @@ class AgentLoop:
                                 yield "data: [DONE]\n\n"
                                 return
                             err_msg = str(result.get("message") or "Image generation failed.")
+                            if not is_creator:
+                                rollback_failed_turn(
+                                    session_manager, session_id, turn_number
+                                )
                             session_manager.save_message(
                                 session_id, "assistant", content=f"*Error generando imagen: {err_msg}*",
                                 model=model, provider=effective_provider,
@@ -1302,6 +1311,16 @@ class AgentLoop:
                                 yield "data: [DONE]\n\n"
                                 return
                             log_error(str(exc), source="loop.py:run(image)")
+                            if not is_creator:
+                                rollback_failed_turn(
+                                    session_manager, session_id, turn_number
+                                )
+                                session_manager.save_message(
+                                    session_id, "assistant", content=f"*Error generando imagen: {exc}*",
+                                    model=model, provider=effective_provider,
+                                    turn_number=turn_number, step=step,
+                                    status="error", message="image_error",
+                                )
                             yield f"data: {json.dumps({'type': 'error', 'content': str(exc)}, ensure_ascii=False)}\n\n"
                             yield "data: [DONE]\n\n"
                             return
@@ -1406,6 +1425,10 @@ class AgentLoop:
                                 yield "data: [DONE]\n\n"
                                 return
                             err_msg = str(speech_result.get("message") or "Speech generation failed.")
+                            if not is_creator:
+                                rollback_failed_turn(
+                                    session_manager, session_id, turn_number
+                                )
                             session_manager.save_message(
                                 session_id, "assistant", content=f"*Error generando audio: {err_msg}*",
                                 model=model, provider=effective_provider,
@@ -1434,6 +1457,16 @@ class AgentLoop:
                                 yield "data: [DONE]\n\n"
                                 return
                             log_error(str(exc), source="loop.py:run(audio)")
+                            if not is_creator:
+                                rollback_failed_turn(
+                                    session_manager, session_id, turn_number
+                                )
+                                session_manager.save_message(
+                                    session_id, "assistant", content=f"*Error generando audio: {exc}*",
+                                    model=model, provider=effective_provider,
+                                    turn_number=turn_number, step=step,
+                                    status="error", message="audio_error",
+                                )
                             yield f"data: {json.dumps({'type': 'error', 'content': str(exc)}, ensure_ascii=False)}\n\n"
                             yield "data: [DONE]\n\n"
                             return
@@ -1491,6 +1524,10 @@ class AgentLoop:
                                 yield "data: [DONE]\n\n"
                                 return
                             err_msg = str(video_result.get("message") or "Video generation failed.")
+                            if not is_creator:
+                                rollback_failed_turn(
+                                    session_manager, session_id, turn_number
+                                )
                             session_manager.save_message(
                                 session_id, "assistant", content=f"*Error generando video: {err_msg}*",
                                 model=model, provider=effective_provider,
@@ -1519,6 +1556,16 @@ class AgentLoop:
                                 yield "data: [DONE]\n\n"
                                 return
                             log_error(str(exc), source="loop.py:run(video)")
+                            if not is_creator:
+                                rollback_failed_turn(
+                                    session_manager, session_id, turn_number
+                                )
+                                session_manager.save_message(
+                                    session_id, "assistant", content=f"*Error generando video: {exc}*",
+                                    model=model, provider=effective_provider,
+                                    turn_number=turn_number, step=step,
+                                    status="error", message="video_error",
+                                )
                             yield f"data: {json.dumps({'type': 'error', 'content': str(exc)}, ensure_ascii=False)}\n\n"
                             yield "data: [DONE]\n\n"
                             return
@@ -1731,6 +1778,15 @@ class AgentLoop:
                                 agent._record_spend(effective_provider, model, usage_data)
                             except Exception:
                                 pass
+                            # Failed turn: purge every persisted row of the
+                            # turn (assistant/tool) so nothing poisons the
+                            # history — only the friendly message saved below
+                            # may remain. Spend and error_log are separate
+                            # records and stay untouched.
+                            if not is_creator:
+                                rollback_failed_turn(
+                                    session_manager, session_id, turn_number
+                                )
                             # The row carries only the current attempt's usage:
                             # failed attempts count toward spend, never toward
                             # the context-window gauge. Only the friendly
@@ -1818,6 +1874,10 @@ class AgentLoop:
                         # the error event below makes the UI replace whatever
                         # was rendered with it. A failed save must not break
                         # the stream: the friendly message still reaches the UI.
+                        if not is_creator:
+                            rollback_failed_turn(
+                                session_manager, session_id, turn_number
+                            )
                         try:
                             session_manager.save_message(
                                 session_id, "assistant", content=final_msg, model=model,
@@ -2668,6 +2728,10 @@ class AgentLoop:
                         yield f"data: {json.dumps({'type': 'cancelled', 'content': {}}, ensure_ascii=False)}\n\n"
                         yield "data: [DONE]\n\n"
                         return
+                    if not is_creator:
+                        rollback_failed_turn(
+                            session_manager, session_id, turn_number
+                        )
                     session_manager.save_message(
                         session_id, "assistant", content=final_msg,
                         model=model,
@@ -2867,6 +2931,10 @@ class AgentLoop:
             max_iter_msg = "*El agente alcanzó el límite de iteraciones.*"
             # Persisted like any other closing message so the history shows
             # why the turn ended.
+            if not is_creator:
+                rollback_failed_turn(
+                    session_manager, session_id, turn_number
+                )
             session_manager.save_message(
                 session_id, "assistant", content=max_iter_msg,
                 model=model,
@@ -2924,8 +2992,24 @@ class AgentLoop:
                 log_error(f"{type(exc).__name__}: {exc}", source="loop.py:run(unhandled)")
             except Exception:
                 pass
+            _friendly_error = 'En este momento no se puede ejecutar la solicitud. Por favor, intentá más tarde.'
             try:
-                yield f"data: {json.dumps({'type': 'error', 'content': 'En este momento no se puede ejecutar la solicitud. Por favor, intentá más tarde.'}, ensure_ascii=False)}\n\n"
+                if not is_creator:
+                    rollback_failed_turn(
+                        session_manager, session_id, turn_number
+                    )
+                session_manager.save_message(
+                    session_id, "assistant", content=_friendly_error,
+                    model=locals().get("model"),
+                    provider=locals().get("effective_provider"),
+                    turn_number=turn_number,
+                    step=int(locals().get("step") or 0),
+                    status="error", message=str(exc)[:500],
+                )
+            except Exception:
+                pass
+            try:
+                yield f"data: {json.dumps({'type': 'error', 'content': _friendly_error}, ensure_ascii=False)}\n\n"
             except Exception:
                 pass
             try:

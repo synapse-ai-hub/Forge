@@ -572,7 +572,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   const modelChangeSequenceRef = useRef(0);
   const tokensUsedRef = useRef<number | null>(null);
   /** Turn in flight, kept so a user cancellation can roll it back. */
-  const cancelledTurnRef = useRef<{ userId: string; assistantId: string; text: string; sessionId: string } | null>(null);
+  const cancelledTurnRef = useRef<{ userId: string; assistantId: string; text: string; sessionId: string; files: File[]; recordedAudio: File | null } | null>(null);
   const keepCancelledRef = useRef(false);
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
 
@@ -588,6 +588,8 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       { id: generateId(), type: "system", content: "Conversación cancelada" },
     ]);
     setInput(pending.text);
+    setFiles(pending.files);
+    if (pending.recordedAudio) setRecordedAudioFile(pending.recordedAudio);
   }, []);
 
   const scrollToBraintom = useCallback((behavior: ScrollBehavior = "smooth") => {
@@ -1261,7 +1263,17 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     };
     // console.log(`[DEBUG_TIEMPO_SSE] assistantMessage id: ${assistantMessage.id} — t=${performance.now()}`);
     setMessages((prev) => [...prev, assistantMessage]);
-    cancelledTurnRef.current = { userId: userMessage.id, assistantId, text: trimmed, sessionId: activeSessionId };
+    const nativeAudioFile = nativeAudioFilename
+      ? currentFiles.find((f) => f.name === nativeAudioFilename) ?? null
+      : null;
+    cancelledTurnRef.current = {
+      userId: userMessage.id,
+      assistantId,
+      text: trimmed,
+      sessionId: activeSessionId,
+      files: nativeAudioFile ? currentFiles.filter((f) => f !== nativeAudioFile) : currentFiles,
+      recordedAudio: nativeAudioFile,
+    };
     wheelUpRef.current = false;
     setAutoScrollEnabled(true);
     setIsStreaming(true);

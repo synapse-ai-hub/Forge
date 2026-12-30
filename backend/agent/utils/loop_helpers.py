@@ -1061,6 +1061,50 @@ def rollback_cancelled_turn(
         log_error(str(exc), source="loop_helpers.py:rollback_cancelled_turn")
 
 
+def rollback_failed_turn(
+    session_manager: SessionManager,
+    session_id: str,
+    turn_number: int,
+) -> None:
+    """Delete every non-user persisted row of a failed turn.
+
+    Unlike a cancelled turn (which leaves no trace at all), a failed
+    turn keeps the user's message: the assistant/tool rows persisted
+    during the turn are removed so they cannot poison the history of
+    later turns, while the user row and its attachments stay. Spend
+    and error_log rows are historical records and stay untouched, so
+    only the user-friendly assistant message saved afterwards by the
+    caller remains as the turn's answer.
+
+    Args:
+        session_manager: Session manager owning the session DB.
+        session_id: Session the failed turn belongs to.
+        turn_number: Turn to clean.
+    """
+    conn = None
+    try:
+        conn = session_manager._get_connection()
+        with session_manager._lock:
+            conn.execute(
+                "DELETE FROM messages WHERE session_id = ? AND turn_number = ? AND role <> 'user'",
+                (session_id, turn_number),
+            )
+            conn.commit()
+    except Exception as exc:
+        logger.warning("No se pudo limpiar el turno fallido %s: %s", turn_number, exc)
+        log_error(str(exc), source="loop_helpers.py:rollback_failed_turn")
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+    _delete_turn_rows(
+        session_manager, session_id, turn_number,
+        ("message_feedback", "step_frontier"),
+    )
+
+
 CANCELLED_SUFFIX = "\n\nRespuesta cancelada por el usuario."
 
 # Active streams by session id: (cancel event, keep event). The cancel
