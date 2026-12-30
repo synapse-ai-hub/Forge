@@ -524,6 +524,13 @@ export function ConfigTab({
 
   const handleModelChange = (value: string) => {
     setPendingModel(value);
+    // Changing model discards the previous model's reasoning selection:
+    // the new model starts on its exposed default, or on "Default" when
+    // it exposes none (reasoningDefault ?? "default" in the select).
+    setPendingParams((prev) =>
+      prev.reasoning === null ? prev : { ...prev, reasoning: null },
+    );
+    setReasoningDefault(null);
     // Fetch reasoning options for the selected model
     if (value && selectedProvider) {
       void fetchReasoningOptions(value, selectedProvider);
@@ -564,6 +571,12 @@ export function ConfigTab({
 
   const handleSearchSelect = async (provider: string, modelId: string) => {
     setSelectedProvider(provider);
+    // Same rule as handleModelChange: a newly selected model starts on
+    // its exposed reasoning default, or "Default" when it exposes none.
+    setPendingParams((prev) =>
+      prev.reasoning === null ? prev : { ...prev, reasoning: null },
+    );
+    setReasoningDefault(null);
     await load(provider);
     setPendingModel(modelId);
     void fetchReasoningOptions(modelId, provider);
@@ -572,6 +585,11 @@ export function ConfigTab({
   const clearModelInfo = useCallback(() => {
     setReasoningOptions([{ value: "default", label: "Default" }]);
     setReasoningDefault(null);
+    // No model info: no reasoning selection from a previous model may
+    // survive — the select falls back to "Default".
+    setPendingParams((prev) =>
+      prev.reasoning === null ? prev : { ...prev, reasoning: null },
+    );
     setReasoningSupported(null);
     setResponseFormatSupported(null);
     setReasoningParam(null);
@@ -625,10 +643,20 @@ export function ConfigTab({
       }
       setReasoningOptions(fetchedOptions);
       setReasoningDefault(modelDefault);
-      // Never overwrite the pending reasoning here: it holds the saved
-      // session value, and the select falls back to the model's default
-      // (or "Default") only for display while pending stays null. "Default"
-      // is sent as null, so no reasoning argument reaches the API.
+      // The pending reasoning holds the saved session value for the
+      // session's current model and is preserved while it is a valid
+      // option for the fetched model. Model changes clear it up front
+      // (handleModelChange / handleSearchSelect / clearModelInfo); this
+      // is the safety net for other paths (initial load, external model
+      // change): a stale value this model does not offer is discarded,
+      // so the select falls back to the model's exposed default, or to
+      // "Default" (sent as null) when it exposes none.
+      setPendingParams((prev) => {
+        if (prev.reasoning === null) return prev;
+        return fetchedOptions.some((opt) => opt.value === String(prev.reasoning))
+          ? prev
+          : { ...prev, reasoning: null };
+      });
       setReasoningSupported(response.reasoning_supported ?? true);
       setResponseFormatSupported(response.response_format_supported ?? null);
       setReasoningParam(response.reasoning_param ?? null);

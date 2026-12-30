@@ -1209,7 +1209,12 @@ class AgentLoop:
                                 turn_number=turn_number, step=step,
                                 status="error", message="spend_limit",
                             )
-                            yield f"data: {json.dumps({'type': 'chunk', 'content': budget_msg}, ensure_ascii=False)}\n\n"
+                            # Root non-creator turns roll back to only this
+                            # closing row in the DB; emit "error" (not "chunk")
+                            # so the UI replaces the streamed partial with it
+                            # at runtime instead of appending. Subagent/creator
+                            # consumers still accumulate "chunk" text as before.
+                            yield f"data: {json.dumps({'type': 'error' if depth == 0 and not is_creator else 'chunk', 'content': budget_msg}, ensure_ascii=False)}\n\n"
                             yield "data: [DONE]\n\n"
                             return
 
@@ -2746,7 +2751,9 @@ class AgentLoop:
                             "time_to_first_token": (usage_data or {}).get("time_to_first_token"),
                         },
                     )
-                    yield f"data: {json.dumps({'type': 'chunk', 'content': final_msg}, ensure_ascii=False)}\n\n"
+                    # Same runtime/DB parity as the spend-limit close above:
+                    # "error" replaces the streamed partial in the UI.
+                    yield f"data: {json.dumps({'type': 'error' if depth == 0 and not is_creator else 'chunk', 'content': final_msg}, ensure_ascii=False)}\n\n"
                     yield "data: [DONE]\n\n"
                     _schedule_latency()
                     if parent_model and model != parent_model and parent_is_local and child_is_local:
@@ -2942,7 +2949,10 @@ class AgentLoop:
                 turn_number=turn_number, step=step + 1,
                 status="error", message="max_iterations",
             )
-            yield f"data: {json.dumps({'type': 'chunk', 'content': '\n\n' + max_iter_msg})}\n\n"
+            # Same runtime/DB parity as the other failed-turn closes:
+            # "error" replaces the streamed partial in the UI (no separator).
+            _is_root_turn = depth == 0 and not is_creator
+            yield f"data: {json.dumps({'type': 'error' if _is_root_turn else 'chunk', 'content': max_iter_msg if _is_root_turn else '\n\n' + max_iter_msg}, ensure_ascii=False)}\n\n"
             yield "data: [DONE]\n\n"
             _schedule_latency()
             if parent_model and model != parent_model and parent_is_local and child_is_local:
