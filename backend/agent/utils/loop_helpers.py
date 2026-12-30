@@ -1066,15 +1066,19 @@ def rollback_failed_turn(
     session_id: str,
     turn_number: int,
 ) -> None:
-    """Delete every non-user persisted row of a failed turn.
+    """Surgically clean a failed turn: keep completed steps, drop the rest.
 
-    Unlike a cancelled turn (which leaves no trace at all), a failed
-    turn keeps the user's message: the assistant/tool rows persisted
-    during the turn are removed so they cannot poison the history of
-    later turns, while the user row and its attachments stay. Spend
-    and error_log rows are historical records and stay untouched, so
-    only the user-friendly assistant message saved afterwards by the
-    caller remains as the turn's answer.
+    A step is complete when its assistant row's ``tool_calls`` are all
+    answered by persisted ``tool`` rows of the same step. Completed
+    steps stay — their external side effects already happened, and the
+    transcript is the only record of them for later turns. Only
+    incomplete steps are deleted (assistant row, its tool rows and its
+    frontier rows): a dangling tool call in the history would poison
+    the next turn's request. Title-tracking rows are not steps and are
+    removed as before. The partial text of the failed attempt was
+    never persisted, and spend/error_log rows stay untouched, so the
+    only new row afterwards is the user-friendly assistant message
+    saved by the caller, closing the turn after the kept steps.
 
     Args:
         session_manager: Session manager owning the session DB.
@@ -1085,10 +1089,59 @@ def rollback_failed_turn(
     try:
         conn = session_manager._get_connection()
         with session_manager._lock:
+            # Title-tracking rows carry no step semantics; drop them.
             conn.execute(
-                "DELETE FROM messages WHERE session_id = ? AND turn_number = ? AND role <> 'user'",
+                "DELETE FROM messages WHERE session_id = ? AND turn_number = ? AND role = 'title'",
                 (session_id, turn_number),
             )
+            call_rows = conn.execute(
+                "SELECT step, tool_calls FROM messages "
+                "WHERE session_id = ? AND turn_number = ? "
+                "AND role = 'assistant' AND tool_calls IS NOT NULL "
+                "AND tool_calls NOT IN ('', '[]')",
+                (session_id, turn_number),
+            ).fetchall()
+            incomplete_steps: list[Any] = []
+            for row in call_rows:
+                step = row[0]
+                raw_calls = row[1]
+                try:
+                    calls = (
+                        json.loads(raw_calls)
+                        if isinstance(raw_calls, str)
+                        else raw_calls
+                    )
+                except (json.JSONDecodeError, TypeError):
+                    calls = None
+                if not isinstance(calls, list) or not calls:
+                    continue
+                call_ids = {
+                    str(c.get("id") or c.get("tool_call_id"))
+                    for c in calls
+                    if isinstance(c, dict) and (c.get("id") or c.get("tool_call_id"))
+                }
+                tool_rows = conn.execute(
+                    "SELECT tool_call_id FROM messages "
+                    "WHERE session_id = ? AND turn_number = ? AND step = ? "
+                    "AND role = 'tool'",
+                    (session_id, turn_number, step),
+                ).fetchall()
+                answered_ids = {
+                    str(r[0]) for r in tool_rows if r[0]
+                }
+                if len(tool_rows) < len(calls) or not call_ids.issubset(answered_ids):
+                    incomplete_steps.append(step)
+            for step in incomplete_steps:
+                conn.execute(
+                    "DELETE FROM messages WHERE session_id = ? "
+                    "AND turn_number = ? AND step = ? AND role <> 'user'",
+                    (session_id, turn_number, step),
+                )
+                conn.execute(
+                    "DELETE FROM step_frontier WHERE session_id = ? "
+                    "AND turn_number = ? AND step = ?",
+                    (session_id, turn_number, step),
+                )
             conn.commit()
     except Exception as exc:
         logger.warning("No se pudo limpiar el turno fallido %s: %s", turn_number, exc)
@@ -1101,7 +1154,7 @@ def rollback_failed_turn(
                 pass
     _delete_turn_rows(
         session_manager, session_id, turn_number,
-        ("message_feedback", "step_frontier"),
+        ("message_feedback",),
     )
 
 

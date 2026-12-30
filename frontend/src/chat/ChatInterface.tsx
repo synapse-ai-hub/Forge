@@ -1308,6 +1308,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
     };
     let requestAccepted = false;
     let hadRetries = false;
+    let sawTerminalError = false;
     let streamedTurn: number | null = null;
 
     /** Helper: agrega/actualiza el último bloque reasoning con el contenido acumulado */
@@ -1728,8 +1729,12 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
             break;
 
           case "error": {
-            // Terminal LLM failure: discard whatever partial content was
-            // rendered and show only the user-friendly message.
+            // Terminal failure: show the user-friendly message right away.
+            // The backend keeps completed steps and only drops the
+            // in-flight attempt, so after the loop the message is
+            // reconciled from the DB (see sawTerminalError below) to
+            // restore the kept steps above this closing text.
+            sawTerminalError = true;
             const errorText = String(event.content || "Error desconocido");
             accumulatedContent = errorText;
             accumulatedReasoning = "";
@@ -1846,7 +1851,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
         }
       }
 
-      if (hadRetries && activeSessionId && streamedTurn !== null) {
+      if ((hadRetries || sawTerminalError) && activeSessionId && streamedTurn !== null) {
         try {
           const session = await sessionService.getSession(activeSessionId);
           const finalTurn = [...session.messages]
@@ -1892,7 +1897,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
           );
         } catch (error) {
           console.error(
-            "Could not reconcile the assistant response after an LLM retry.",
+            "Could not reconcile the assistant response after a terminal stream failure.",
             error,
           );
         }
