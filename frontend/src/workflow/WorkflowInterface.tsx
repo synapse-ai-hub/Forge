@@ -149,7 +149,8 @@ export function WorkflowInterface() {
   const userInteractionRef = useRef(false);
   const wheelUpRef = useRef(false);
   const isProgrammaticScrollRef = useRef(false);
-  const programmaticScrollTimeoutRef = useRef<number | null>(null);
+  const programmaticScrollTargetRef = useRef<number | null>(null);
+  const scrollFrameRef = useRef<number | null>(null);
 
   useEffect(() => {
     if (!createdWorkflowName) {
@@ -191,27 +192,27 @@ export function WorkflowInterface() {
   }, [createdWorkflowName]);
 
   const scrollToBottom = useCallback((behavior: ScrollBehavior = "smooth") => {
-    if (messagesContainerRef.current) {
-      isProgrammaticScrollRef.current = true;
-      messagesContainerRef.current.scrollTo({
-        top: messagesContainerRef.current.scrollHeight,
-        behavior,
-      });
-      if (programmaticScrollTimeoutRef.current) {
-        clearTimeout(programmaticScrollTimeoutRef.current);
-      }
-      programmaticScrollTimeoutRef.current = window.setTimeout(() => {
-        isProgrammaticScrollRef.current = false;
-        programmaticScrollTimeoutRef.current = null;
-      }, 350);
-    }
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    isProgrammaticScrollRef.current = true;
+    programmaticScrollTargetRef.current = el.scrollHeight;
+    el.scrollTo({ top: el.scrollHeight, behavior });
   }, []);
 
   useEffect(() => {
-    if (autoScrollEnabled) {
-      scrollToBottom("smooth");
-    }
-  }, [messages, autoScrollEnabled, scrollToBottom]);
+    if (!autoScrollEnabled) return;
+    if (scrollFrameRef.current !== null) cancelAnimationFrame(scrollFrameRef.current);
+    scrollFrameRef.current = requestAnimationFrame(() => {
+      scrollFrameRef.current = null;
+      scrollToBottom(isStreaming ? "auto" : "smooth");
+    });
+    return () => {
+      if (scrollFrameRef.current !== null) {
+        cancelAnimationFrame(scrollFrameRef.current);
+        scrollFrameRef.current = null;
+      }
+    };
+  }, [messages, autoScrollEnabled, isStreaming, scrollToBottom]);
 
   const handleMessagesScroll = useCallback(() => {
     const el = messagesContainerRef.current;
@@ -222,12 +223,30 @@ export function WorkflowInterface() {
       setAutoScrollEnabled(wheelUpRef.current ? false : nearBottom);
       return;
     }
-    if (!isProgrammaticScrollRef.current) {
-      setAutoScrollEnabled(nearBottom);
+    if (isProgrammaticScrollRef.current) {
+      const target = programmaticScrollTargetRef.current;
+      const reachedTarget = target != null && el.scrollTop + el.clientHeight >= target - 1;
+      if (nearBottom || reachedTarget) {
+        isProgrammaticScrollRef.current = false;
+        programmaticScrollTargetRef.current = null;
+      }
+      return;
     }
+    setAutoScrollEnabled(nearBottom);
+  }, []);
+
+  const handleMessagesPointerDown = useCallback(() => {
+    isProgrammaticScrollRef.current = false;
+    programmaticScrollTargetRef.current = null;
+    userInteractionRef.current = true;
+    setTimeout(() => {
+      userInteractionRef.current = false;
+    }, 300);
   }, []);
 
   const handleMessagesWheel = useCallback((e: { deltaY: number }) => {
+    isProgrammaticScrollRef.current = false;
+    programmaticScrollTargetRef.current = null;
     userInteractionRef.current = true;
     setTimeout(() => {
       userInteractionRef.current = false;
@@ -1201,6 +1220,7 @@ export function WorkflowInterface() {
               ref={messagesContainerRef}
               onScroll={handleMessagesScroll}
               onWheel={handleMessagesWheel}
+              onPointerDown={handleMessagesPointerDown}
               className="h-full overflow-y-auto px-3 sm:px-4 py-4 sm:py-6 pr-3 sm:pr-5"
               style={{
                 scrollbarWidth: "thin",

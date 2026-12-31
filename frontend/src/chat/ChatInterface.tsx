@@ -567,7 +567,8 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   const userInteractionRef = useRef(false);
   const wheelUpRef = useRef(false);
   const isProgrammaticScrollRef = useRef(false);
-  const programmaticScrollTimeoutRef = useRef<number | null>(null);
+  const programmaticScrollTargetRef = useRef<number | null>(null);
+  const scrollFrameRef = useRef<number | null>(null);
   const contextLoadSequenceRef = useRef(0);
   const modelChangeSequenceRef = useRef(0);
   const tokensUsedRef = useRef<number | null>(null);
@@ -593,20 +594,11 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   }, []);
 
   const scrollToBraintom = useCallback((behavior: ScrollBehavior = "smooth") => {
-    if (messagesContainerRef.current) {
-      isProgrammaticScrollRef.current = true;
-      messagesContainerRef.current.scrollTo({
-        top: messagesContainerRef.current.scrollHeight,
-        behavior,
-      });
-      if (programmaticScrollTimeoutRef.current) {
-        clearTimeout(programmaticScrollTimeoutRef.current);
-      }
-      programmaticScrollTimeoutRef.current = window.setTimeout(() => {
-        isProgrammaticScrollRef.current = false;
-        programmaticScrollTimeoutRef.current = null;
-      }, 350);
-    }
+    const el = messagesContainerRef.current;
+    if (!el) return;
+    isProgrammaticScrollRef.current = true;
+    programmaticScrollTargetRef.current = el.scrollHeight;
+    el.scrollTo({ top: el.scrollHeight, behavior });
   }, []);
 
   // Opening a session always lands at the bottom, even if the user had
@@ -623,10 +615,19 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   }, [sessionId, scrollToBraintom]);
 
   useEffect(() => {
-    if (autoScrollEnabled) {
-      scrollToBraintom("smooth");
-    }
-  }, [messages, autoScrollEnabled, scrollToBraintom]);
+    if (!autoScrollEnabled) return;
+    if (scrollFrameRef.current !== null) cancelAnimationFrame(scrollFrameRef.current);
+    scrollFrameRef.current = requestAnimationFrame(() => {
+      scrollFrameRef.current = null;
+      scrollToBraintom(isStreaming ? "auto" : "smooth");
+    });
+    return () => {
+      if (scrollFrameRef.current !== null) {
+        cancelAnimationFrame(scrollFrameRef.current);
+        scrollFrameRef.current = null;
+      }
+    };
+  }, [messages, autoScrollEnabled, isStreaming, scrollToBraintom]);
 
   // Load the model's context window (in tokens) so the gauge info shows it
   // immediately instead of waiting for the first token_counter event.
@@ -788,13 +789,32 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
       setAutoScrollEnabled(wheelUpRef.current ? false : nearBraintom);
       return;
     }
-    // Solo cambiar autoScroll si NO es scroll programático.
-    if (!isProgrammaticScrollRef.current) {
-      setAutoScrollEnabled(nearBraintom);
+    // Scroll programático: no toca autoScroll; se marca como terminado
+    // recién cuando llega al fondo o al objetivo pedido.
+    if (isProgrammaticScrollRef.current) {
+      const target = programmaticScrollTargetRef.current;
+      const reachedTarget = target != null && el.scrollTop + el.clientHeight >= target - 1;
+      if (nearBraintom || reachedTarget) {
+        isProgrammaticScrollRef.current = false;
+        programmaticScrollTargetRef.current = null;
+      }
+      return;
     }
+    setAutoScrollEnabled(nearBraintom);
+  }, []);
+
+  const handleMessagesPointerDown = useCallback(() => {
+    isProgrammaticScrollRef.current = false;
+    programmaticScrollTargetRef.current = null;
+    userInteractionRef.current = true;
+    setTimeout(() => {
+      userInteractionRef.current = false;
+    }, 300);
   }, []);
 
   const handleMessagesWheel = useCallback((e: { deltaY: number }) => {
+    isProgrammaticScrollRef.current = false;
+    programmaticScrollTargetRef.current = null;
     // Marcar interacción de usuario (sincrónico) para que el scroll handler mande.
     userInteractionRef.current = true;
     setTimeout(() => {
@@ -815,9 +835,9 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
   useEffect(() => {
     return () => {
       chatService.cancelStream();
-      if (programmaticScrollTimeoutRef.current) {
-        clearTimeout(programmaticScrollTimeoutRef.current);
-        programmaticScrollTimeoutRef.current = null;
+      if (scrollFrameRef.current !== null) {
+        cancelAnimationFrame(scrollFrameRef.current);
+        scrollFrameRef.current = null;
       }
     };
   }, []);
@@ -2974,6 +2994,7 @@ export const ChatInterface = forwardRef<ChatInterfaceHandle, ChatInterfaceProps>
           ref={messagesContainerRef}
           onScroll={handleMessagesScroll}
           onWheel={handleMessagesWheel}
+          onPointerDown={handleMessagesPointerDown}
           className="h-full overflow-y-auto px-3 sm:px-4 py-4 sm:py-6 pr-3 sm:pr-5"
           style={{
             scrollbarWidth: "thin",
